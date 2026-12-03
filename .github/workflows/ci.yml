@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   build-and-test:
-    name: Build & Test (macOS 15 Apple Silicon)
+    name: Build, Test & Package (macOS 15 Apple Silicon)
     runs-on: macos-15
     steps:
       - name: Checkout repository
@@ -23,8 +23,17 @@ jobs:
           swift --version
           xcodebuild -version
 
-      - name: Build all targets
-        run: swift build -v
-
       - name: Run unit tests
         run: swift test --enable-code-coverage
+
+      - name: Build release & package gdb-ui.app
+        run: |
+          chmod +x scripts/package_app.sh
+          ./scripts/package_app.sh "0.1.0-${GITHUB_SHA::7}"
+
+      - name: Upload macOS app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gdb-ui-macos-arm64
+          path: dist/gdb-ui-macos-arm64.zip
+          retention-days: 30
