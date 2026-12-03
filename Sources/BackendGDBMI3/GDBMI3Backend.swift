@@ -29,6 +29,7 @@ public actor GDBMI3Backend: DebuggerBackend {
     private var activeWatches: [String: String] = [:] // handle -> expression
     private var isConnected = false
     private var isConnecting = false
+    private var isRemoteSession = false
 
     public static var descriptor: BackendDescriptor {
         BackendDescriptor(
@@ -155,8 +156,11 @@ public actor GDBMI3Backend: DebuggerBackend {
                     pcDetail += " (PC: \(addr))"
                 }
                 checks.append(ConnectionTestCheck(label: "Remote Target", passed: true, detail: pcDetail))
-                // Detach cleanly so QEMU / gdbserver remains alive for the real session
-                _ = try? await probe.send("-target-detach")
+                // Disconnect without detaching so QEMU / gdbserver stays paused at its current PC
+                let discResp = try? await probe.send("-target-disconnect")
+                if discResp == nil || discResp?.isError == true {
+                    _ = try? await probe.send("-target-detach")
+                }
             }
 
             return ConnectionTestResult(success: true, summary: "Connection test succeeded", checks: checks)
@@ -190,6 +194,7 @@ public actor GDBMI3Backend: DebuggerBackend {
 
         startRecordPump()
         isConnected = true
+        isRemoteSession = config.transport != .localProcess
         currentArch = config.architecture
 
         // Prevent GDB from hanging on interactive debuginfod prompts or pagination
@@ -246,6 +251,11 @@ public actor GDBMI3Backend: DebuggerBackend {
         if isConnected {
             if killTarget {
                 _ = try? await runMI("-interpreter-exec console \"kill\"")
+            } else if isRemoteSession {
+                // Use -target-disconnect so remote targets (QEMU) remain paused instead of resuming
+                if (try? await runMI("-target-disconnect")) == nil {
+                    _ = try? await runMI("-target-detach")
+                }
             } else {
                 _ = try? await runMI("-target-detach")
             }
@@ -254,6 +264,7 @@ public actor GDBMI3Backend: DebuggerBackend {
         readerTask = nil
         await transport.stop()
         isConnected = false
+        isRemoteSession = false
         registerNames.removeAll()
         activeWatches.removeAll()
         eventContinuation.yield(.disconnected(reason: "Disconnected"))

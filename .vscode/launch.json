@@ -1,0 +1,24 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:gdb-ui}",
+            "name": "Debug GDBUIApp",
+            "target": "GDBUIApp",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug GDBUIApp"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder:gdb-ui}",
+            "name": "Release GDBUIApp",
+            "target": "GDBUIApp",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release GDBUIApp"
+        }
+    ]
+}

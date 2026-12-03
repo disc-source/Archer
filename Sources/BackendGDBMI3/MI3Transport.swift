@@ -38,11 +38,13 @@ public actor MI3Transport {
 
     private var lineBuffer = Data()
     private let parser = MI3Parser()
+    private let logTraffic: Bool
 
     private let recordContinuation: AsyncStream<MI3Record>.Continuation
     public nonisolated let records: AsyncStream<MI3Record>
 
-    public init() {
+    public init(logTraffic: Bool = true) {
+        self.logTraffic = logTraffic
         var cont: AsyncStream<MI3Record>.Continuation!
         self.records = AsyncStream<MI3Record> { continuation in
             cont = continuation
@@ -164,6 +166,7 @@ public actor MI3Transport {
             activeContinuation = continuation
             if let data = wireLine.data(using: .utf8) {
                 do {
+                    self.logWire(direction: ">>>", line: "\(token)\(command)")
                     try stdinPipe.fileHandleForWriting.write(contentsOf: data)
                 } catch {
                     self.finishActiveCommand(throwing: BackendError.protocolError("Write failed: \(error.localizedDescription)"))
@@ -188,6 +191,7 @@ public actor MI3Transport {
 
         if let proc = process, proc.isRunning {
             if let data = "-gdb-exit\n".data(using: .utf8) {
+                logWire(direction: ">>>", line: "-gdb-exit")
                 try? stdinPipe?.fileHandleForWriting.write(contentsOf: data)
             }
             proc.terminate()
@@ -208,6 +212,9 @@ public actor MI3Transport {
             lineBuffer.removeSubrange(lineBuffer.startIndex...newlineIndex)
             guard let line = String(data: lineData, encoding: .utf8) else { continue }
             let record = parser.parseLine(line)
+            if record != .prompt {
+                logWire(direction: "<<<", line: line)
+            }
             dispatch(record)
         }
     }
@@ -240,6 +247,7 @@ public actor MI3Transport {
 
     private func timeoutCommand(token: UInt64, command: String) {
         guard activeToken == token else { return }
+        logWire(direction: "!!!", line: "Timed out waiting for token \(token): \(command)")
         finishActiveCommand(throwing: BackendError.commandFailed(
             command: command,
             message: "Timed out waiting for GDB/MI3 response"
@@ -273,7 +281,22 @@ public actor MI3Transport {
         }
     }
 
+    private func logWire(direction: String, line: String) {
+        guard logTraffic else { return }
+        let clean = line.trimmingCharacters(in: .newlines)
+        guard !clean.isEmpty else { return }
+        let formatted = "[MI3 \(direction)] \(clean)"
+        print(formatted)
+        fflush(stdout)
+        recordContinuation.yield(.logStream(formatted + "\n"))
+    }
+
     private func emitLog(_ text: String) {
+        let clean = text.trimmingCharacters(in: .newlines)
+        if logTraffic && !clean.isEmpty {
+            print("[MI3 stderr] \(clean)")
+            fflush(stdout)
+        }
         recordContinuation.yield(.logStream(text))
     }
 

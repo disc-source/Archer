@@ -8,12 +8,31 @@ import BackendGDBMI3
 @main
 struct GDBUIApp: App {
     @State private var store: DebugStore
+    @State private var didAutoConnect: Bool = false
+    private let autoConnectConfig: TargetConnectionConfig?
 
     init() {
+        let cli = LaunchArguments.parse(CommandLine.arguments)
+        if cli.showHelp {
+            print(LaunchArguments.usage)
+            Foundation.exit(0)
+        }
+
         let registry = BackendRegistry()
         registry.register(GDBMI3Backend.descriptor)
         registry.register(MockBackend.descriptor)
-        _store = State(initialValue: DebugStore(registry: registry))
+
+        let debugStore = DebugStore(registry: registry)
+        let mergedConfig = cli.apply(to: debugStore.connectionConfig)
+        debugStore.connectionConfig = mergedConfig
+
+        if cli.backendID != nil {
+            self.autoConnectConfig = mergedConfig
+        } else {
+            self.autoConnectConfig = nil
+        }
+
+        _store = State(initialValue: debugStore)
     }
 
     var body: some Scene {
@@ -24,6 +43,11 @@ struct GDBUIApp: App {
                     // Ensure native foreground activation when launched via `swift run GDBUIApp`
                     NSApplication.shared.setActivationPolicy(.regular)
                     NSApplication.shared.activate(ignoringOtherApps: true)
+
+                    if !didAutoConnect, let config = autoConnectConfig {
+                        didAutoConnect = true
+                        await store.connect(config: config)
+                    }
                 }
         }
         .commands {
