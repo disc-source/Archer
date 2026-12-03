@@ -566,9 +566,10 @@ public actor LLDBBackend: DebuggerBackend {
                 ])
                 guard let bankVars = bankResp?.body["variables"]?.arrayValue else { continue }
                 for reg in bankVars {
-                    guard let name = reg["name"]?.stringValue, !name.isEmpty else { continue }
+                    guard let rawName = reg["name"]?.stringValue, !rawName.isEmpty else { continue }
                     let rawValue = reg["value"]?.stringValue ?? "0x0"
-                    let (hexPart, annotation) = Self.splitRegisterValue(rawValue)
+                    let (hexPart, valueNote) = Self.splitRegisterValue(rawValue)
+                    let (name, annotation) = Self.canonicalRegister(name: rawName, annotation: valueNote, architecture: currentArch)
                     var group = RegisterClassifier.classify(name: name, architecture: currentArch)
                     if group == .general && (bankName.contains("floating") || bankName.contains("vector") || bankName.contains("simd")) {
                         group = .simd
@@ -578,9 +579,10 @@ public actor LLDBBackend: DebuggerBackend {
                     out.append(RegisterValue(number: regNum, name: name, rawHex: hexPart, group: group, annotation: annotation))
                     regNum += 1
                 }
-            } else if let name = entry["name"]?.stringValue, !name.isEmpty {
+            } else if let rawName = entry["name"]?.stringValue, !rawName.isEmpty {
                 let rawValue = entry["value"]?.stringValue ?? "0x0"
-                let (hexPart, annotation) = Self.splitRegisterValue(rawValue)
+                let (hexPart, valueNote) = Self.splitRegisterValue(rawValue)
+                let (name, annotation) = Self.canonicalRegister(name: rawName, annotation: valueNote, architecture: currentArch)
                 let group = RegisterClassifier.classify(name: name, architecture: currentArch)
                 out.append(RegisterValue(number: regNum, name: name, rawHex: hexPart, group: group, annotation: annotation))
                 regNum += 1
@@ -1187,6 +1189,28 @@ public actor LLDBBackend: DebuggerBackend {
         default:
             return nil
         }
+    }
+
+    /// LLDB reports AArch64 x29/x30 under their ABI aliases `fp`/`lr`. Map them back to the
+    /// architectural names so the register list reads x0…x30 contiguously, keeping the role as an annotation.
+    /// LLDB accepts both spellings for `register write`, so the canonical name stays writable.
+    public static func canonicalRegister(
+        name: String,
+        annotation: String?,
+        architecture: TargetArchitecture
+    ) -> (name: String, annotation: String?) {
+        guard architecture == .aarch64 else { return (name, annotation) }
+        let role: String
+        let canonical: String
+        switch name.lowercased() {
+        case "fp": canonical = "x29"; role = "FP"
+        case "lr": canonical = "x30"; role = "LR"
+        default: return (name, annotation)
+        }
+        if let note = annotation, !note.isEmpty {
+            return (canonical, "\(role) \(note)")
+        }
+        return (canonical, role)
     }
 
     public static func splitRegisterValue(_ raw: String) -> (hex: String, annotation: String?) {
