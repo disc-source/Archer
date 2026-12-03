@@ -6,10 +6,14 @@ on:
   pull_request:
     branches: [ main ]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
-    name: Build & Test (macOS Apple Silicon)
-    runs-on: macos-latest
+    name: Build & Test (macOS 15 Apple Silicon)
+    runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
