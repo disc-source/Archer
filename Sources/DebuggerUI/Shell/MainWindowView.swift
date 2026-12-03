@@ -12,10 +12,14 @@ public struct MainWindowView: View {
 
     public var body: some View {
         ZStack {
-            VStack(spacing: 0) {
-                workspaceContent
-                Divider()
-                ValueInspectorFooter(store: store)
+            if store.status.isConnected {
+                VStack(spacing: 0) {
+                    workspaceContent
+                    Divider()
+                    ValueInspectorFooter(store: store)
+                }
+            } else {
+                StartupConnectionView(store: store)
             }
 
             if store.isCommandPalettePresented {
@@ -391,83 +395,6 @@ public struct MainWindowView: View {
                 MemoryMapPanel(store: store)
             }
         }
-    }
-}
-
-// MARK: - Connection Sheet (Mock + GDB/MI3 Remote QEMU/SSH)
-
-public struct ConnectionSheet: View {
-    @Bindable var store: DebugStore
-    @State private var config: TargetConnectionConfig = TargetConnectionConfig()
-
-    public init(store: DebugStore) {
-        self.store = store
-    }
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Connect Debugger Backend")
-                .font(.title2.bold())
-
-            Form {
-                Picker("Backend Driver", selection: $config.backendID) {
-                    ForEach(store.registry.allDescriptors()) { desc in
-                        Text(desc.displayName).tag(desc.id)
-                    }
-                }
-
-                if config.backendID == "mock" {
-                    Picker("Kernel Fixture", selection: $config.fixtureID) {
-                        Text("QEMU AArch64 Kernel (MMU Setup)").tag("aarch64-kernel-boot")
-                        Text("QEMU x86-64 Kernel (Page Fault Handler)").tag("x86_64-kernel-paging")
-                    }
-                } else {
-                    Picker("Transport", selection: $config.transport) {
-                        Text("Remote TCP (QEMU / gdbserver)").tag(TargetConnectionConfig.TransportKind.remoteTCP)
-                        Text("SSH Remote GDB").tag(TargetConnectionConfig.TransportKind.sshRemote)
-                    }
-                    TextField("GDB Binary", text: $config.gdbBinaryPath)
-                        .font(.system(.body, design: .monospaced))
-                    if config.transport == .sshRemote {
-                        TextField("SSH Target (user@host)", text: $config.sshTarget)
-                            .font(.system(.body, design: .monospaced))
-                    }
-                    HStack {
-                        TextField("Host", text: $config.host)
-                        TextField("Port", value: $config.port, format: .number)
-                            .frame(width: 90)
-                    }
-                    TextField("ELF Symbol File (optional)", text: $config.symbolFilePath)
-                        .font(.system(.body, design: .monospaced))
-                    Picker("Architecture", selection: $config.architecture) {
-                        ForEach([TargetArchitecture.aarch64, .x86_64, .x86_32, .x86_16, .riscv64]) { arch in
-                            Text(arch.displayName).tag(arch)
-                        }
-                    }
-                    Toggle("Use extended-remote", isOn: $config.useExtendedRemote)
-                }
-            }
-            .formStyle(.grouped)
-
-            HStack {
-                if store.status.isConnected {
-                    Button("Disconnect", role: .destructive) {
-                        Task { await store.disconnect(killTarget: false) }
-                        store.isConnectionSheetPresented = false
-                    }
-                }
-                Spacer()
-                Button("Cancel") { store.isConnectionSheetPresented = false }
-                Button("Connect") {
-                    store.isConnectionSheetPresented = false
-                    Task { await store.connect(config: config) }
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(20)
-        .frame(width: 520)
-        .onAppear { config = store.connectionConfig }
     }
 }
 

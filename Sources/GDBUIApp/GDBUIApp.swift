@@ -11,8 +11,8 @@ struct GDBUIApp: App {
 
     init() {
         let registry = BackendRegistry()
-        registry.register(MockBackend.descriptor)
         registry.register(GDBMI3Backend.descriptor)
+        registry.register(MockBackend.descriptor)
         _store = State(initialValue: DebugStore(registry: registry))
     }
 
@@ -24,16 +24,6 @@ struct GDBUIApp: App {
                     // Ensure native foreground activation when launched via `swift run GDBUIApp`
                     NSApplication.shared.setActivationPolicy(.regular)
                     NSApplication.shared.activate(ignoringOtherApps: true)
-
-                    // Auto-connect to the built-in AArch64 QEMU Kernel Mock fixture so UI is immediately interactive
-                    if store.status == .disconnected {
-                        await store.connect(config: TargetConnectionConfig(
-                            backendID: "mock",
-                            transport: .mockFixture,
-                            architecture: .aarch64,
-                            fixtureID: "aarch64-kernel-boot"
-                        ))
-                    }
                 }
         }
         .commands {

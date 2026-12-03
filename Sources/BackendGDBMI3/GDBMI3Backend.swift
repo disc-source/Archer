@@ -53,6 +53,118 @@ public actor GDBMI3Backend: DebuggerBackend {
 
     // MARK: - Session Lifecycle
 
+    public func testConnection(config: TargetConnectionConfig) async -> ConnectionTestResult {
+        var checks: [ConnectionTestCheck] = []
+        let fm = FileManager.default
+
+        if config.transport == .sshRemote {
+            let trimmedSSH = config.sshTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedSSH.isEmpty {
+                checks.append(ConnectionTestCheck(label: "SSH Target", passed: false, detail: "Enter user@host for SSH remote GDB."))
+                return ConnectionTestResult(success: false, summary: "SSH target is missing", checks: checks)
+            }
+            checks.append(ConnectionTestCheck(label: "SSH Target", passed: true, detail: trimmedSSH))
+        } else {
+            let bin = config.gdbBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            if bin.isEmpty || !fm.isExecutableFile(atPath: bin) {
+                checks.append(ConnectionTestCheck(
+                    label: "GDB Binary",
+                    passed: false,
+                    detail: "Not found or not executable: \(bin.isEmpty ? "(empty)" : bin)"
+                ))
+                return ConnectionTestResult(success: false, summary: "GDB binary not found", checks: checks)
+            }
+            checks.append(ConnectionTestCheck(label: "GDB Binary", passed: true, detail: bin))
+        }
+
+        if !config.symbolFilePath.isEmpty {
+            let exists = fm.fileExists(atPath: config.symbolFilePath)
+            checks.append(ConnectionTestCheck(
+                label: "Symbol File",
+                passed: exists,
+                detail: exists ? config.symbolFilePath : "File not found: \(config.symbolFilePath)"
+            ))
+            if !exists {
+                return ConnectionTestResult(success: false, summary: "Symbol file does not exist", checks: checks)
+            }
+        }
+
+        let probe = MI3Transport()
+        let executable: String
+        let args: [String]
+        if config.transport == .sshRemote {
+            executable = "/usr/bin/ssh"
+            args = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", config.sshTarget, config.gdbBinaryPath, "--interpreter=mi3", "--quiet", "--nx"]
+        } else {
+            executable = config.gdbBinaryPath
+            args = ["--interpreter=mi3", "--quiet", "--nx"]
+        }
+
+        do {
+            try await probe.start(
+                executable: executable,
+                arguments: args,
+                workingDirectory: config.workingDirectory.isEmpty ? nil : config.workingDirectory
+            )
+        } catch {
+            checks.append(ConnectionTestCheck(label: "GDB/MI3 Handshake", passed: false, detail: error.localizedDescription))
+            return ConnectionTestResult(success: false, summary: "Failed to launch GDB", checks: checks)
+        }
+
+        defer {
+            Task { await probe.stop() }
+        }
+
+        do {
+            _ = try? await probe.send("-gdb-set pagination off")
+            _ = try? await probe.send("-gdb-set confirm off")
+            _ = try? await probe.send("-gdb-set debuginfod enabled off")
+            _ = try? await probe.send("-gdb-set remotetimeout 4")
+
+            let verResp = try await probe.send("-gdb-version", captureConsole: true)
+            let firstVerLine = verResp.capturedConsole
+                .components(separatedBy: .newlines)
+                .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? "GDB/MI3 responded"
+            checks.append(ConnectionTestCheck(label: "GDB/MI3 Handshake", passed: true, detail: firstVerLine))
+
+            if config.architecture != .unknown {
+                let archResp = try await probe.send("-gdb-set architecture \(config.architecture.rawValue)")
+                if archResp.isError {
+                    checks.append(ConnectionTestCheck(label: "Architecture (\(config.architecture.displayName))", passed: false, detail: archResp.errorMessage))
+                    return ConnectionTestResult(success: false, summary: "GDB does not support \(config.architecture.displayName)", checks: checks)
+                }
+                checks.append(ConnectionTestCheck(label: "Architecture", passed: true, detail: config.architecture.displayName))
+            }
+
+            if config.transport == .remoteTCP || (config.transport == .sshRemote && !config.host.isEmpty && config.port > 0) {
+                let mode = config.useExtendedRemote ? "extended-remote" : "remote"
+                let targetResp = try await probe.send("-target-select \(mode) \(config.host):\(config.port)")
+                if targetResp.isError {
+                    checks.append(ConnectionTestCheck(
+                        label: "Remote Target (\(config.host):\(config.port))",
+                        passed: false,
+                        detail: targetResp.errorMessage
+                    ))
+                    return ConnectionTestResult(success: false, summary: "Remote target unreachable", checks: checks)
+                }
+
+                var pcDetail = "Connected via \(mode) to \(config.host):\(config.port)"
+                if let frameResp = try? await probe.send("-stack-list-frames 0 0"),
+                   let addr = frameResp.results["stack"]?.namedListValue?.first?.1["addr"]?.stringValue {
+                    pcDetail += " (PC: \(addr))"
+                }
+                checks.append(ConnectionTestCheck(label: "Remote Target", passed: true, detail: pcDetail))
+                // Detach cleanly so QEMU / gdbserver remains alive for the real session
+                _ = try? await probe.send("-target-detach")
+            }
+
+            return ConnectionTestResult(success: true, summary: "Connection test succeeded", checks: checks)
+        } catch {
+            checks.append(ConnectionTestCheck(label: "GDB/MI3 Probe", passed: false, detail: error.localizedDescription))
+            return ConnectionTestResult(success: false, summary: "Connection test failed", checks: checks)
+        }
+    }
+
     public func connect(config: TargetConnectionConfig) async throws -> SessionInfo {
         let executable: String
         let args: [String]

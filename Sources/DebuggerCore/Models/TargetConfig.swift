@@ -26,9 +26,9 @@ public struct TargetConnectionConfig: Codable, Sendable, Equatable {
     public var useExtendedRemote: Bool
 
     public init(
-        backendID: String = "mock",
-        transport: TransportKind = .mockFixture,
-        gdbBinaryPath: String = "/opt/homebrew/bin/aarch64-elf-gdb",
+        backendID: String = "gdb-mi3",
+        transport: TransportKind = .remoteTCP,
+        gdbBinaryPath: String = GDBPathDetector.defaultPath(),
         host: String = "127.0.0.1",
         port: Int = 1234,
         sshTarget: String = "",
@@ -53,6 +53,66 @@ public struct TargetConnectionConfig: Codable, Sendable, Equatable {
         self.disassemblySyntax = disassemblySyntax
         self.fixtureID = fixtureID
         self.useExtendedRemote = useExtendedRemote
+    }
+}
+
+public struct ConnectionTestCheck: Identifiable, Sendable, Equatable {
+    public let id = UUID()
+    public let label: String
+    public let passed: Bool
+    public let detail: String
+
+    public init(label: String, passed: Bool, detail: String) {
+        self.label = label
+        self.passed = passed
+        self.detail = detail
+    }
+}
+
+public struct ConnectionTestResult: Sendable, Equatable {
+    public let success: Bool
+    public let summary: String
+    public let checks: [ConnectionTestCheck]
+
+    public init(success: Bool, summary: String, checks: [ConnectionTestCheck]) {
+        self.success = success
+        self.summary = summary
+        self.checks = checks
+    }
+}
+
+/// Discovers installed cross-GDB and GNU GDB binaries on macOS (Homebrew / PATH).
+public enum GDBPathDetector {
+    public static let candidateNames = [
+        "aarch64-elf-gdb",
+        "x86_64-elf-gdb",
+        "arm-none-eabi-gdb",
+        "riscv64-elf-gdb",
+        "gdb-multiarch",
+        "gdb"
+    ]
+
+    public static func discoverInstalledBinaries() -> [String] {
+        let searchDirs = [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/usr/bin"
+        ]
+        var found: [String] = []
+        let fm = FileManager.default
+        for dir in searchDirs {
+            for name in candidateNames {
+                let path = "\(dir)/\(name)"
+                if fm.isExecutableFile(atPath: path), !found.contains(path) {
+                    found.append(path)
+                }
+            }
+        }
+        return found
+    }
+
+    public static func defaultPath() -> String {
+        discoverInstalledBinaries().first ?? "/opt/homebrew/bin/aarch64-elf-gdb"
     }
 }
 

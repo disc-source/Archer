@@ -38,6 +38,7 @@ public protocol DebuggerBackend: Actor {
     nonisolated var events: AsyncStream<DebugEvent> { get }
 
     // MARK: - Session & Target Lifecycle
+    func testConnection(config: TargetConnectionConfig) async -> ConnectionTestResult
     func connect(config: TargetConnectionConfig) async throws -> SessionInfo
     func disconnect(killTarget: Bool) async throws
     func loadSymbols(path: String, textOffset: Address?) async throws

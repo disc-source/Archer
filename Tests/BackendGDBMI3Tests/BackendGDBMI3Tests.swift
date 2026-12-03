@@ -49,4 +49,17 @@ final class BackendGDBMI3Tests: XCTestCase {
         }
         XCTAssertEqual(text, "Breakpoint 1, \"main\" ()\n")
     }
+
+    func testConnectionReportsMissingGDBBinary() async {
+        let backend = GDBMI3Backend()
+        let config = TargetConnectionConfig(
+            backendID: "gdb-mi3",
+            transport: .remoteTCP,
+            gdbBinaryPath: "/nonexistent/path/to/gdb"
+        )
+        let result = await backend.testConnection(config: config)
+        XCTAssertFalse(result.success)
+        XCTAssertEqual(result.checks.first?.label, "GDB Binary")
+        XCTAssertEqual(result.checks.first?.passed, false)
+    }
 }

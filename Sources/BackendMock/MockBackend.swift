@@ -53,6 +53,18 @@ public actor MockBackend: DebuggerBackend {
         self.eventContinuation = cont
     }
 
+    public func testConnection(config: TargetConnectionConfig) async -> ConnectionTestResult {
+        let selected = MockKernelFixtures.fixture(id: config.fixtureID)
+        return ConnectionTestResult(
+            success: true,
+            summary: "Mock backend ready (\(selected.title))",
+            checks: [
+                ConnectionTestCheck(label: "Mock Driver", passed: true, detail: "In-process deterministic sandbox"),
+                ConnectionTestCheck(label: "Fixture", passed: true, detail: "\(selected.title) · \(selected.architecture.displayName) (\(selected.instructions.count) instructions)")
+            ]
+        )
+    }
+
     public func connect(config: TargetConnectionConfig) async throws -> SessionInfo {
         fixture = MockKernelFixtures.fixture(id: config.fixtureID)
         registers = fixture.initialRegisters

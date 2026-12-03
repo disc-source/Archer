@@ -29,5 +29,13 @@ final class BackendMockTests: XCTestCase {
 
         let memOut = try await backend.executeMonitorCommand("info mem")
         XCTAssertTrue(memOut.contains("ffff800000100000"))
+
+        let probe = await backend.testConnection(config: TargetConnectionConfig(
+            backendID: "mock",
+            transport: .mockFixture,
+            fixtureID: "x86_64-kernel-paging"
+        ))
+        XCTAssertTrue(probe.success)
+        XCTAssertTrue(probe.summary.contains("x86-64"))
     }
 }

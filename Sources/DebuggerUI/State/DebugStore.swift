@@ -130,15 +130,52 @@ public final class DebugStore {
     // MARK: - Console
     public var consoleLines: [ConsoleLine] = []
 
+    // MARK: - Connection Test State
+    public var isTestingConnection: Bool = false
+    public var lastTestResult: ConnectionTestResult?
+
+    private static let savedConfigKey = "dev.sahayaraj.gdb-ui.lastConnectionConfig"
+
     public init(registry: BackendRegistry) {
         self.registry = registry
+        if let data = UserDefaults.standard.data(forKey: Self.savedConfigKey),
+           let decoded = try? JSONDecoder().decode(TargetConnectionConfig.self, from: data) {
+            self.connectionConfig = decoded
+        }
+    }
+
+    public func saveConnectionConfig(_ config: TargetConnectionConfig) {
+        connectionConfig = config
+        if let data = try? JSONEncoder().encode(config) {
+            UserDefaults.standard.set(data, forKey: Self.savedConfigKey)
+        }
     }
 
     // MARK: - Session Lifecycle
 
+    public func testConnection(config: TargetConnectionConfig) async {
+        saveConnectionConfig(config)
+        isTestingConnection = true
+        lastTestResult = nil
+        defer { isTestingConnection = false }
+
+        guard let probeBackend = registry.makeBackend(id: config.backendID) else {
+            lastTestResult = ConnectionTestResult(
+                success: false,
+                summary: "Unknown backend '\(config.backendID)'",
+                checks: []
+            )
+            return
+        }
+
+        let result = await probeBackend.testConnection(config: config)
+        lastTestResult = result
+    }
+
     public func connect(config: TargetConnectionConfig) async {
         await disconnect(killTarget: false)
-        connectionConfig = config
+        saveConnectionConfig(config)
+        lastTestResult = nil
         status = .connecting
 
         guard let newBackend = registry.makeBackend(id: config.backendID) else {
@@ -160,6 +197,8 @@ public final class DebugStore {
             }
             await refreshAll(forceFull: true)
         } catch {
+            try? await newBackend.disconnect(killTarget: false)
+            backend = nil
             status = .error(error.localizedDescription)
             appendConsole(.log, "Connection failed: \(error.localizedDescription)\n")
         }
