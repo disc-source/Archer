@@ -45,6 +45,23 @@ final class DebuggerCoreTests: XCTestCase {
         XCTAssertEqual(arrows[0].evaluation, .taken)
     }
 
+    func testBranchAnalyzerIncludesCallArrows() {
+        let items: [DisassemblyItem] = [
+            DisassemblyItem(instruction: DisassemblyInstruction(address: Address(0x2000), opcodes: "", fullText: "bl 0x2008 <helper>")),
+            DisassemblyItem(instruction: DisassemblyInstruction(address: Address(0x2004), opcodes: "", fullText: "bl 0x100003f50 ; symbol stub for: printf")),
+            DisassemblyItem(instruction: DisassemblyInstruction(address: Address(0x2008), opcodes: "", fullText: "ret"))
+        ]
+        let arrows = BranchAnalyzer.analyze(items: items, architecture: .aarch64, activePC: nil, registers: [])
+        XCTAssertEqual(arrows.count, 2)
+        let local = arrows.first { $0.sourceAddress == Address(0x2000) }
+        XCTAssertEqual(local?.kind, .call)
+        XCTAssertEqual(local?.targetRow, 2)
+        let external = arrows.first { $0.sourceAddress == Address(0x2004) }
+        XCTAssertEqual(external?.kind, .call)
+        XCTAssertNil(external?.targetRow)
+        XCTAssertEqual(external?.targetAddress, Address(0x100003f50))
+    }
+
     func testNavigationHistoryBackAndForward() {
         var hist = NavigationHistory()
         hist.push(Address(0x1000))

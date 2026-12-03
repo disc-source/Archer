@@ -992,7 +992,7 @@ final class DisassemblyNSView: NSView {
                         clipRect.clip()
 
                         var infoX = commentsFrame.minX + 8
-                        if let arrow = branchArrows.first(where: { $0.sourceAddress == ins.address && $0.evaluation != .unknown }) {
+                        if let arrow = branchArrows.first(where: { $0.sourceAddress == ins.address && $0.kind != .call && $0.evaluation != .unknown }) {
                             let isTaken = arrow.evaluation == .taken
                             let badge = isTaken ? "✓ TAKEN" : "✗ NOT TAKEN"
                             let bg = isTaken ? NSColor.systemGreen.withAlphaComponent(0.22) : NSColor.systemGray.withAlphaComponent(0.22)
@@ -1046,6 +1046,37 @@ final class DisassemblyNSView: NSView {
         for arrow in branchArrows {
             let isActive = (arrow.sourceAddress == activePC || arrow.sourceAddress == selectedAddress)
             let y1 = CGFloat(arrow.sourceRow) * rowHeight + rowHeight * 0.5
+            let laneX = max(bpRight + 5, rightEdge - CGFloat(arrow.lane + 1) * laneSpacing)
+
+            // Calls whose target is outside the loaded window: draw a short stub that leaves the
+            // source row and points toward the callee (up = lower address, down = higher address).
+            if arrow.kind == .call && arrow.targetRow == nil {
+                if y1 < dirtyRect.minY - rowHeight || y1 > dirtyRect.maxY + rowHeight { continue }
+                let color = isActive
+                    ? NSColor.systemPurple
+                    : NSColor(calibratedRed: 0.72, green: 0.55, blue: 0.95, alpha: 0.65)
+                let dir: CGFloat = arrow.isBackward ? -1 : 1
+                let tipY = y1 + dir * rowHeight * 0.45
+
+                let stub = NSBezierPath()
+                stub.lineWidth = isActive ? 2.0 : 1.15
+                stub.lineJoinStyle = .round
+                stub.move(to: NSPoint(x: rightEdge, y: y1))
+                stub.line(to: NSPoint(x: laneX, y: y1))
+                stub.line(to: NSPoint(x: laneX, y: tipY))
+                color.setStroke()
+                stub.stroke()
+
+                let head = NSBezierPath()
+                head.move(to: NSPoint(x: laneX, y: tipY + dir * 3.5))
+                head.line(to: NSPoint(x: laneX - 3, y: tipY - dir * 1.0))
+                head.line(to: NSPoint(x: laneX + 3, y: tipY - dir * 1.0))
+                head.close()
+                color.setFill()
+                head.fill()
+                continue
+            }
+
             let targetRow = arrow.targetRow ?? (arrow.isBackward ? 0 : max(0, items.count - 1))
             let y2 = CGFloat(targetRow) * rowHeight + rowHeight * 0.5
 
@@ -1053,7 +1084,6 @@ final class DisassemblyNSView: NSView {
             let maxY = max(y1, y2)
             if maxY < dirtyRect.minY - 20 || minY > dirtyRect.maxY + 20 { continue }
 
-            let laneX = max(bpRight + 5, rightEdge - CGFloat(arrow.lane + 1) * laneSpacing)
             let path = NSBezierPath()
             path.lineWidth = isActive ? 2.0 : 1.15
             path.lineJoinStyle = .round
@@ -1069,7 +1099,11 @@ final class DisassemblyNSView: NSView {
             }
 
             let color: NSColor
-            if isActive {
+            if arrow.kind == .call {
+                color = isActive
+                    ? NSColor.systemPurple
+                    : NSColor(calibratedRed: 0.72, green: 0.55, blue: 0.95, alpha: 0.65)
+            } else if isActive {
                 color = arrow.evaluation == .notTaken ? NSColor.systemGray : (arrow.isBackward ? NSColor.systemOrange : NSColor.systemGreen)
             } else {
                 color = arrow.isBackward

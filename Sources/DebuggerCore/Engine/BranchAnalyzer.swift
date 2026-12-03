@@ -44,8 +44,8 @@ public enum BranchAnalyzer {
             guard let (kind, target) = parseBranch(instruction: ins, architecture: architecture) else {
                 continue
             }
-            // Only draw arrows for jumps/branches (exclude calls to keep gutter clean)
-            guard kind != .call else { continue }
+            // Calls (bl / call) are included too. Their targets usually live outside the visible
+            // window, in which case the canvas renders a short off-screen stub instead of a full arrow.
             let targetRow = addressToRow[target]
             let isCurrentPC = (activePC == ins.address)
             let eval: BranchEvaluation
@@ -74,10 +74,21 @@ public enum BranchAnalyzer {
         rawEdges.sort { $0.span < $1.span }
         var laneOccupancy: [[ClosedRange<Int>]] = []
         var arrows: [BranchArrow] = []
+        let lastRow = max(0, items.count - 1)
 
         for edge in rawEdges {
-            let low = min(edge.sourceRow, edge.targetRow ?? edge.sourceRow)
-            let high = max(edge.sourceRow, edge.targetRow ?? edge.sourceRow)
+            // Off-screen jumps are drawn to the top/bottom edge, so reserve that whole span.
+            // Off-screen calls only draw a stub at the source row.
+            let farRow: Int
+            if let t = edge.targetRow {
+                farRow = t
+            } else if edge.kind == .call {
+                farRow = edge.sourceRow
+            } else {
+                farRow = edge.targetAddress < edge.sourceAddress ? 0 : lastRow
+            }
+            let low = min(edge.sourceRow, farRow)
+            let high = max(edge.sourceRow, farRow)
             let range = low...high
 
             var chosenLane = 0
@@ -170,7 +181,7 @@ public enum BranchAnalyzer {
         architecture: TargetArchitecture,
         registers: [String: UInt64]
     ) -> BranchEvaluation {
-        if kind == .unconditional { return .taken }
+        if kind == .unconditional || kind == .call { return .taken }
         let mn = instruction.mnemonic.lowercased()
 
         switch architecture {
