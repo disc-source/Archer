@@ -6,6 +6,7 @@ import DebuggerCore
 public struct MainWindowView: View {
     @Bindable var store: DebugStore
     @State private var hexAddressInput: String = ""
+    @State private var isColumnsPopoverPresented: Bool = false
 
     public init(store: DebugStore) {
         self.store = store
@@ -314,9 +315,18 @@ public struct MainWindowView: View {
                 .pickerStyle(.segmented)
                 .frame(width: 150)
 
-                Toggle("Bytes", isOn: $store.showOpcodes)
-                    .toggleStyle(.checkbox)
-                    .font(.caption)
+                Button {
+                    isColumnsPopoverPresented.toggle()
+                } label: {
+                    Label("Columns", systemImage: "tablecells")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Configure visible disassembly columns")
+                .popover(isPresented: $isColumnsPopoverPresented, arrowEdge: .bottom) {
+                    DisassemblyColumnsPopover(store: store)
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
@@ -333,12 +343,16 @@ public struct MainWindowView: View {
                 highlightedSourceLine: store.highlightedSourceLine,
                 highlightedToken: store.highlightedToken,
                 breakpointAddresses: bpAddrs,
-                showOpcodes: store.showOpcodes,
+                visibleColumns: store.visibleDisassemblyColumns,
+                architecture: store.architecture,
+                disassemblySyntax: store.disassemblySyntax,
                 addressWidth: store.architecture.hexAddressWidth,
                 onSelectInstruction: { store.selectDisassemblyInstruction($0) },
                 onToggleBreakpoint: { store.toggleAddressBreakpoint(address: $0) },
                 onHighlightToken: { store.highlightedToken = $0 },
-                onFollowAddress: { store.followInDisassembly($0) }
+                onFollowAddress: { store.followInDisassembly($0) },
+                onToggleColumn: { store.toggleDisassemblyColumn($0) },
+                onResetColumns: { store.resetDisassemblyColumns() }
             )
         }
     }
@@ -461,6 +475,15 @@ public struct CommandPaletteOverlay: View {
             PaletteAction(title: "Toggle Mixed Source/Disassembly", subtitle: "Interleave source lines inside disassembly") {
                 store.setDisassemblyMode(store.disassemblyMode == .mixedSourceAndAssembly ? .assemblyOnly : .mixedSourceAndAssembly)
             },
+            PaletteAction(title: "Toggle Documentation Column", subtitle: "Show or hide instruction syntax & description in Disassembly") {
+                store.toggleDisassemblyColumn(.documentation)
+            },
+            PaletteAction(title: "Toggle Bytes Column", subtitle: "Show or hide raw instruction opcodes in Disassembly") {
+                store.toggleDisassemblyColumn(.opcodes)
+            },
+            PaletteAction(title: "Reset Disassembly Columns", subtitle: "Restore all default Disassembly columns") {
+                store.resetDisassemblyColumns()
+            },
             PaletteAction(title: "QEMU Monitor: info mem", subtitle: "Dump live MMU page table mappings") {
                 store.activeBottomTab = .console
                 store.executeMonitor("info mem")
@@ -545,5 +568,58 @@ public struct CommandPaletteOverlay: View {
             .padding(.top, 70)
         }
         .onExitCommand { store.isCommandPalettePresented = false }
+    }
+}
+
+// MARK: - Disassembly Column Chooser Popover
+
+private struct DisassemblyColumnsPopover: View {
+    @Bindable var store: DebugStore
+
+    var body: some View {
+        let activeCount = DisassemblyColumn.orderedVisible(from: store.visibleDisassemblyColumns).count
+
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Disassembly Columns")
+                .font(.system(size: 12, weight: .semibold))
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(DisassemblyColumn.allCases) { col in
+                    let isOn = store.isDisassemblyColumnVisible(col)
+                    Toggle(
+                        col.title,
+                        isOn: Binding(
+                            get: { store.isDisassemblyColumnVisible(col) },
+                            set: { store.setDisassemblyColumn(col, visible: $0) }
+                        )
+                    )
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 12))
+                    .disabled(isOn && activeCount <= 1)
+                }
+            }
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Button("Show All") {
+                    store.showAllDisassemblyColumns()
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+
+                Spacer()
+
+                Button("Reset") {
+                    store.resetDisassemblyColumns()
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+            }
+        }
+        .padding(12)
+        .frame(width: 195)
     }
 }

@@ -536,23 +536,64 @@ public struct MemoryMapPanel: View {
 // MARK: - Console & QEMU Monitor Panel
 
 public struct ConsolePanel: View {
+    private enum StreamFilter: String, CaseIterable, Identifiable {
+        case all = "All"
+        case debugger = "Console"
+        case target = "Target"
+        case logs = "Wire / Logs"
+
+        var id: String { rawValue }
+    }
+
     @Bindable var store: DebugStore
     @State private var input: String = ""
     @State private var isMonitorMode: Bool = false
+    @State private var streamFilter: StreamFilter = .all
+    @State private var prettyPrint: Bool = true
 
     public init(store: DebugStore) {
         self.store = store
+    }
+
+    private var isLLDBSession: Bool {
+        store.sessionInfo?.backendID == "lldb-dap"
+    }
+
+    private var consolePrompt: String {
+        if isMonitorMode { return "(qemu)" }
+        return isLLDBSession ? "(lldb)" : "(gdb)"
+    }
+
+    private var filteredLines: [ConsoleLine] {
+        switch streamFilter {
+        case .all:
+            return store.consoleLines
+        case .debugger:
+            return store.consoleLines.filter { $0.stream == .debugger || $0.stream == .monitor }
+        case .target:
+            return store.consoleLines.filter { $0.stream == .target }
+        case .logs:
+            return store.consoleLines.filter { $0.stream == .log }
+        }
     }
 
     public var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Picker("", selection: $isMonitorMode) {
-                    Text("GDB Console").tag(false)
+                    Text(isLLDBSession ? "LLDB Console" : "GDB Console").tag(false)
                     Text("QEMU Monitor").tag(true)
                 }
                 .pickerStyle(.segmented)
                 .frame(width: 220)
+
+                Picker("", selection: $streamFilter) {
+                    ForEach(StreamFilter.allCases) { f in
+                        Text(f.rawValue).tag(f)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 260)
 
                 if store.capabilities.contains(.monitorCommands) {
                     Button("info mem") { store.executeMonitor("info mem") }
@@ -566,6 +607,10 @@ public struct ConsolePanel: View {
                         .controlSize(.small)
                 }
                 Spacer()
+                Toggle("Pretty", isOn: $prettyPrint)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                    .help("Pretty-print structured GDB/MI3 and LLDB/DAP logs")
                 Button("Clear") { store.consoleLines.removeAll() }
                     .buttonStyle(.borderless)
                     .font(.caption)
@@ -577,12 +622,16 @@ public struct ConsolePanel: View {
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(store.consoleLines) { entry in
-                            Text(entry.text)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(color(for: entry.stream))
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        ForEach(filteredLines) { entry in
+                            let spans = prettyPrint ? entry.prettySpans : entry.compactSpans
+                            Text(attributedText(from: spans))
                                 .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 2)
+                                .padding(.horizontal, 6)
+                                .background(rowBackground(for: entry.stream))
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
                                 .id(entry.id)
                         }
                     }
@@ -591,7 +640,7 @@ public struct ConsolePanel: View {
                 }
                 .background(Color(nsColor: NSColor(calibratedRed: 0.08, green: 0.09, blue: 0.11, alpha: 1.0)))
                 .onChange(of: store.consoleLines.count) { _, _ in
-                    if let last = store.consoleLines.last {
+                    if let last = filteredLines.last {
                         proxy.scrollTo(last.id, anchor: .bottom)
                     }
                 }
@@ -600,10 +649,13 @@ public struct ConsolePanel: View {
             Divider()
 
             HStack(spacing: 8) {
-                Text(isMonitorMode ? "(qemu)" : "(gdb)")
+                Text(consolePrompt)
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundStyle(isMonitorMode ? Color.purple : Color.accentColor)
-                TextField(isMonitorMode ? "Enter QEMU monitor command…" : "Enter GDB command…", text: $input)
+                    .foregroundStyle(isMonitorMode ? Color.purple : (isLLDBSession ? Color.pink : Color.accentColor))
+                TextField(
+                    isMonitorMode ? "Enter QEMU monitor command…" : (isLLDBSession ? "Enter LLDB command…" : "Enter GDB command…"),
+                    text: $input
+                )
                     .textFieldStyle(.plain)
                     .font(.system(size: 12, design: .monospaced))
                     .onSubmit(submit)
@@ -623,12 +675,62 @@ public struct ConsolePanel: View {
         }
     }
 
-    private func color(for stream: ConsoleStream) -> Color {
+    private func rowBackground(for stream: ConsoleStream) -> Color {
         switch stream {
-        case .debugger: return .primary
-        case .target: return .green
-        case .monitor: return .purple
-        case .log: return .orange
+        case .log:      return Color.white.opacity(0.025)
+        case .monitor:  return Color.purple.opacity(0.06)
+        case .target:   return Color.green.opacity(0.05)
+        case .debugger: return Color.clear
+        }
+    }
+
+    private func attributedText(from spans: [StyledLogSpan]) -> AttributedString {
+        var result = AttributedString()
+        for span in spans {
+            var part = AttributedString(span.text)
+            part.font = .system(size: 11.5, weight: fontWeight(for: span.kind), design: .monospaced)
+            part.foregroundColor = color(for: span.kind)
+            result.append(part)
+        }
+        return result
+    }
+
+    private func fontWeight(for kind: LogTokenKind) -> Font.Weight {
+        switch kind {
+        case .badgeGDB, .badgeLLDB, .badgeMonitor, .badgeTarget, .badgeSystem,
+             .directionOut, .directionIn, .directionErr, .prompt, .command,
+             .statusOK, .statusWarn, .statusError:
+            return .semibold
+        default:
+            return .regular
+        }
+    }
+
+    private func color(for kind: LogTokenKind) -> Color {
+        switch kind {
+        case .plain:        return Color(white: 0.88)
+        case .timestamp:    return Color(white: 0.48)
+        case .badgeGDB:     return Color(red: 0.35, green: 0.82, blue: 0.96)
+        case .badgeLLDB:    return Color(red: 0.92, green: 0.52, blue: 0.88)
+        case .badgeMonitor: return Color(red: 0.72, green: 0.58, blue: 0.98)
+        case .badgeTarget:  return Color(red: 0.45, green: 0.86, blue: 0.52)
+        case .badgeSystem:  return Color(red: 0.96, green: 0.76, blue: 0.36)
+        case .directionOut: return Color(red: 0.45, green: 0.72, blue: 1.00)
+        case .directionIn:  return Color(red: 0.42, green: 0.88, blue: 0.56)
+        case .directionErr: return Color(red: 1.00, green: 0.42, blue: 0.42)
+        case .prompt:       return Color(red: 0.38, green: 0.84, blue: 0.98)
+        case .command:      return Color.white
+        case .statusOK:     return Color(red: 0.38, green: 0.88, blue: 0.50)
+        case .statusWarn:   return Color(red: 0.98, green: 0.75, blue: 0.30)
+        case .statusError:  return Color(red: 1.00, green: 0.44, blue: 0.44)
+        case .key:          return Color(red: 0.46, green: 0.82, blue: 0.94)
+        case .string:       return Color(red: 0.56, green: 0.86, blue: 0.58)
+        case .number:       return Color(red: 0.84, green: 0.64, blue: 0.98)
+        case .address:      return Color(red: 0.98, green: 0.84, blue: 0.44)
+        case .boolean:      return Color(red: 0.52, green: 0.74, blue: 1.00)
+        case .nullValue:    return Color(white: 0.52)
+        case .punctuation:  return Color(white: 0.50)
+        case .dimmed:       return Color(white: 0.64)
         }
     }
 }

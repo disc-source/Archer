@@ -106,6 +106,28 @@ struct GDBUIApp: App {
 
                 Divider()
 
+                Menu("Disassembly Columns") {
+                    let activeCount = DisassemblyColumn.orderedVisible(from: store.visibleDisassemblyColumns).count
+                    ForEach(DisassemblyColumn.allCases) { col in
+                        let isOn = store.isDisassemblyColumnVisible(col)
+                        Toggle(
+                            col.title,
+                            isOn: Binding(
+                                get: { store.isDisassemblyColumnVisible(col) },
+                                set: { store.setDisassemblyColumn(col, visible: $0) }
+                            )
+                        )
+                        .disabled(isOn && activeCount <= 1)
+                    }
+
+                    Divider()
+
+                    Button("Show All Columns") { store.showAllDisassemblyColumns() }
+                    Button("Reset Default Columns") { store.resetDisassemblyColumns() }
+                }
+
+                Divider()
+
                 Button("Navigate Back") { store.navigateBack() }
                     .keyboardShortcut("[", modifiers: [.command])
                     .disabled(!store.navigationHistory.canGoBack)

@@ -62,8 +62,29 @@ public enum BottomDrawerTab: String, CaseIterable, Identifiable, Sendable {
 
 public struct ConsoleLine: Identifiable, Sendable {
     public let id = UUID()
+    public let timestamp: Date
     public let stream: ConsoleStream
     public let text: String
+    public let prettySpans: [StyledLogSpan]
+    public let compactSpans: [StyledLogSpan]
+
+    public init(stream: ConsoleStream, text: String, timestamp: Date = Date()) {
+        self.timestamp = timestamp
+        self.stream = stream
+        self.text = text
+        self.prettySpans = LogPrettyFormatter.formatConsoleEntry(
+            stream: stream,
+            text: text,
+            timestamp: timestamp,
+            prettyPrint: true
+        )
+        self.compactSpans = LogPrettyFormatter.formatConsoleEntry(
+            stream: stream,
+            text: text,
+            timestamp: timestamp,
+            prettyPrint: false
+        )
+    }
 }
 
 /// Central @Observable @MainActor state container driving the SwiftUI shell and AppKit canvases.
@@ -83,8 +104,14 @@ public final class DebugStore {
     public var architecture: TargetArchitecture = .aarch64
     public var disassemblyMode: DisassemblyMode = .assemblyOnly
     public var disassemblySyntax: DisassemblySyntax = .intel
-    public var showOpcodes: Bool = true
+    public var visibleDisassemblyColumns: Set<DisassemblyColumn> = DisassemblyColumn.defaultVisible
     public var connectionConfig: TargetConnectionConfig = TargetConnectionConfig()
+
+    /// Convenience accessor backed by `visibleDisassemblyColumns`.
+    public var showOpcodes: Bool {
+        get { visibleDisassemblyColumns.contains(.opcodes) }
+        set { setDisassemblyColumn(.opcodes, visible: newValue) }
+    }
 
     // MARK: - Workspace & Navigation State
     public var perspective: WorkspacePerspective = .hybrid
@@ -135,12 +162,54 @@ public final class DebugStore {
     public var lastTestResult: ConnectionTestResult?
 
     private static let savedConfigKey = "dev.sahayaraj.gdb-ui.lastConnectionConfig"
+    private static let savedDisassemblyColumnsKey = "dev.sahayaraj.gdb-ui.visibleDisassemblyColumns"
 
     public init(registry: BackendRegistry) {
         self.registry = registry
         if let data = UserDefaults.standard.data(forKey: Self.savedConfigKey),
            let decoded = try? JSONDecoder().decode(TargetConnectionConfig.self, from: data) {
             self.connectionConfig = decoded
+        }
+        if let data = UserDefaults.standard.data(forKey: Self.savedDisassemblyColumnsKey),
+           let decoded = try? JSONDecoder().decode([DisassemblyColumn].self, from: data) {
+            let valid = Set(decoded)
+            self.visibleDisassemblyColumns = valid.isEmpty ? DisassemblyColumn.defaultVisible : valid
+        }
+    }
+
+    public func isDisassemblyColumnVisible(_ column: DisassemblyColumn) -> Bool {
+        visibleDisassemblyColumns.contains(column)
+    }
+
+    public func setDisassemblyColumn(_ column: DisassemblyColumn, visible: Bool) {
+        if visible {
+            visibleDisassemblyColumns.insert(column)
+        } else {
+            // Keep at least one column visible so the disassembly view is never empty.
+            guard visibleDisassemblyColumns.count > 1 || !visibleDisassemblyColumns.contains(column) else { return }
+            visibleDisassemblyColumns.remove(column)
+        }
+        persistDisassemblyColumns()
+    }
+
+    public func toggleDisassemblyColumn(_ column: DisassemblyColumn) {
+        setDisassemblyColumn(column, visible: !visibleDisassemblyColumns.contains(column))
+    }
+
+    public func showAllDisassemblyColumns() {
+        visibleDisassemblyColumns = Set(DisassemblyColumn.allCases)
+        persistDisassemblyColumns()
+    }
+
+    public func resetDisassemblyColumns() {
+        visibleDisassemblyColumns = DisassemblyColumn.defaultVisible
+        persistDisassemblyColumns()
+    }
+
+    private func persistDisassemblyColumns() {
+        let ordered = DisassemblyColumn.orderedVisible(from: visibleDisassemblyColumns)
+        if let data = try? JSONEncoder().encode(ordered) {
+            UserDefaults.standard.set(data, forKey: Self.savedDisassemblyColumnsKey)
         }
     }
 
@@ -493,7 +562,8 @@ public final class DebugStore {
     public func executeConsole(_ command: String) {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        appendConsole(.debugger, "(gdb) \(trimmed)\n")
+        let prompt = (sessionInfo?.backendID == "lldb-dap") ? "(lldb)" : "(gdb)"
+        appendConsole(.debugger, "\(prompt) \(trimmed)\n")
         runBackendAction { backend in
             let out = try await backend.executeConsoleCommand(trimmed)
             if !out.isEmpty {
@@ -755,7 +825,9 @@ public final class DebugStore {
     }
 
     private func appendConsole(_ stream: ConsoleStream, _ text: String) {
-        consoleLines.append(ConsoleLine(stream: stream, text: text))
+        let line = ConsoleLine(stream: stream, text: text)
+        guard !line.prettySpans.isEmpty else { return }
+        consoleLines.append(line)
         if consoleLines.count > 2000 {
             consoleLines.removeFirst(consoleLines.count - 2000)
         }

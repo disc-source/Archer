@@ -285,19 +285,21 @@ public actor MI3Transport {
         guard logTraffic else { return }
         let clean = line.trimmingCharacters(in: .newlines)
         guard !clean.isEmpty else { return }
-        let formatted = "[MI3 \(direction)] \(clean)"
-        print(formatted)
+        let spans = LogPrettyFormatter.formatMI3(direction: direction, line: clean)
+        print(LogPrettyFormatter.renderANSI(spans))
         fflush(stdout)
-        recordContinuation.yield(.logStream(formatted + "\n"))
+        recordContinuation.yield(.logStream("[MI3 \(direction)] \(clean)\n"))
     }
 
     private func emitLog(_ text: String) {
         let clean = text.trimmingCharacters(in: .newlines)
-        if logTraffic && !clean.isEmpty {
-            print("[MI3 stderr] \(clean)")
+        guard !clean.isEmpty else { return }
+        if logTraffic {
+            let spans = LogPrettyFormatter.formatStderr(source: .gdb, text: clean)
+            print(LogPrettyFormatter.renderANSI(spans))
             fflush(stdout)
         }
-        recordContinuation.yield(.logStream(text))
+        recordContinuation.yield(.logStream("[MI3 stderr] \(clean)\n"))
     }
 
     private func handleTermination(status: Int32) {

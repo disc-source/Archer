@@ -56,4 +56,129 @@ final class DebuggerCoreTests: XCTestCase {
         XCTAssertEqual(hist.goBack(), Address(0x1000))
         XCTAssertEqual(hist.goForward(), Address(0x2000))
     }
+
+    func testAArch64InstructionDocumentationLookup() {
+        let fixtureMnemonics = [
+            "stp", "mov", "cmp", "b.hs", "add", "cbz", "orr",
+            "str", "b.lo", "dsb", "tlbi", "isb", "ldp", "ret"
+        ]
+        for mn in fixtureMnemonics {
+            let doc = InstructionDocumentationProvider.lookup(mnemonic: mn, architecture: .aarch64)
+            XCTAssertNotNil(doc, "Expected documentation for AArch64 mnemonic '\(mn)'")
+            XCTAssertFalse(doc?.syntax.isEmpty ?? true)
+            XCTAssertFalse(doc?.summary.isEmpty ?? true)
+        }
+
+        let bhs = InstructionDocumentationProvider.lookup(mnemonic: "b.hs", architecture: .aarch64)
+        XCTAssertEqual(bhs?.syntax, "b.hs <label>")
+        XCTAssertTrue(bhs?.summary.localizedCaseInsensitiveContains("higher or same") ?? false)
+
+        let adds = InstructionDocumentationProvider.lookup(mnemonic: "adds", architecture: .aarch64)
+        XCTAssertNotNil(adds)
+        XCTAssertTrue(adds?.summary.localizedCaseInsensitiveContains("flags") ?? false)
+    }
+
+    func testX86InstructionDocumentationIntelATTAndPrefixes() {
+        let fixtureMnemonics = [
+            "push", "mov", "movabs", "cmp", "jb", "shr", "and",
+            "test", "jne", "or", "xor", "pop", "ret"
+        ]
+        for mn in fixtureMnemonics {
+            let doc = InstructionDocumentationProvider.lookup(mnemonic: mn, architecture: .x86_64, syntax: .intel)
+            XCTAssertNotNil(doc, "Expected documentation for x86_64 mnemonic '\(mn)'")
+        }
+
+        // Intel vs AT&T operand ordering
+        let intelMov = InstructionDocumentationProvider.lookup(mnemonic: "mov", architecture: .x86_64, syntax: .intel)
+        let attMovq = InstructionDocumentationProvider.lookup(mnemonic: "movq", architecture: .x86_64, syntax: .att)
+        XCTAssertEqual(intelMov?.syntax, "mov dst, src")
+        XCTAssertEqual(attMovq?.syntax, "movq src, dst")
+
+        // AT&T zero-extending move
+        let movzbl = InstructionDocumentationProvider.lookup(mnemonic: "movzbl", architecture: .x86_64, syntax: .att)
+        XCTAssertNotNil(movzbl)
+        XCTAssertTrue(movzbl?.summary.localizedCaseInsensitiveContains("zero-extension") ?? false)
+
+        // Prefixed instructions (lock / rep)
+        let lockIns = DisassemblyInstruction(address: Address(0x1000), opcodes: "", fullText: "lock cmpxchg [rdi], rsi")
+        let lockDoc = InstructionDocumentationProvider.lookup(instruction: lockIns, architecture: .x86_64, syntax: .intel)
+        XCTAssertNotNil(lockDoc)
+        XCTAssertEqual(lockDoc?.mnemonic, "LOCK CMPXCHG")
+        XCTAssertTrue(lockDoc?.summary.localizedCaseInsensitiveContains("atomically") ?? false)
+
+        let repIns = DisassemblyInstruction(address: Address(0x1008), opcodes: "", fullText: "rep movsb")
+        let repDoc = InstructionDocumentationProvider.lookup(instruction: repIns, architecture: .x86_64, syntax: .intel)
+        XCTAssertNotNil(repDoc)
+        XCTAssertEqual(repDoc?.mnemonic, "REP MOVSB")
+    }
+
+    func testRISCVAndARM32InstructionDocumentationLookup() {
+        let addi = InstructionDocumentationProvider.lookup(mnemonic: "c.addi", architecture: .riscv64)
+        XCTAssertNotNil(addi)
+        XCTAssertTrue(addi?.summary.localizedCaseInsensitiveContains("compressed") ?? false)
+
+        let mv = InstructionDocumentationProvider.lookup(mnemonic: "mv", architecture: .riscv64)
+        XCTAssertNotNil(mv)
+
+        let addeq = InstructionDocumentationProvider.lookup(mnemonic: "addeq", architecture: .arm32)
+        XCTAssertNotNil(addeq)
+        XCTAssertTrue(addeq?.summary.localizedCaseInsensitiveContains("equal") ?? false)
+
+        let ldrw = InstructionDocumentationProvider.lookup(mnemonic: "ldr.w", architecture: .arm32)
+        XCTAssertNotNil(ldrw)
+    }
+
+    func testDisassemblyColumnOrderingAndPersistence() throws {
+        // Canonical ordering regardless of Set order
+        let subset: Set<DisassemblyColumn> = [.comments, .mnemonic, .documentation, .address]
+        XCTAssertEqual(
+            DisassemblyColumn.orderedVisible(from: subset),
+            [.address, .mnemonic, .documentation, .comments]
+        )
+
+        // Empty set falls back safely to at least one column
+        XCTAssertEqual(DisassemblyColumn.orderedVisible(from: []), [.mnemonic])
+
+        // Codable round-trip
+        let original = DisassemblyColumn.orderedVisible(from: [.flow, .address, .mnemonic, .operands, .documentation])
+        let encoded = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode([DisassemblyColumn].self, from: encoded)
+        XCTAssertEqual(decoded, original)
+    }
+
+    func testLogPrettyFormatterMI3AndDAPAndANSI() {
+        // GDB/MI3 incoming result record pretty-printing
+        let mi3Spans = LogPrettyFormatter.formatMI3(
+            direction: "<<<",
+            line: #"12^done,frame={addr="0xffff800000102400",func="kmain"}"#,
+            timestamp: nil,
+            prettyPrint: true
+        )
+        let mi3Plain = LogPrettyFormatter.renderPlain(mi3Spans)
+        XCTAssertTrue(mi3Plain.contains("[GDB/MI3] <<< #12 ^done"))
+        XCTAssertTrue(mi3Plain.contains("frame = {\n"))
+        XCTAssertTrue(mi3Spans.contains(where: { $0.kind == .address && $0.text == "\"0xffff800000102400\"" }))
+        XCTAssertTrue(mi3Spans.contains(where: { $0.kind == .statusOK && $0.text == "^done" }))
+
+        let mi3ANSI = LogPrettyFormatter.renderANSI(mi3Spans, useColor: true)
+        XCTAssertTrue(mi3ANSI.contains("\u{1B}["))
+        XCTAssertEqual(LogPrettyFormatter.renderANSI(mi3Spans, useColor: false), mi3Plain)
+
+        // LLDB/DAP response JSON pretty-printing
+        let dapPayload = #"{"type":"response","request_seq":4,"command":"disassemble","success":true,"body":{"instructions":[{"address":"0x100003f40","instruction":"ret"}]}}"#
+        let dapSpans = LogPrettyFormatter.formatDAP(direction: "<<<", payload: dapPayload, timestamp: nil, prettyPrint: true)
+        let dapPlain = LogPrettyFormatter.renderPlain(dapSpans)
+        XCTAssertTrue(dapPlain.contains("[LLDB/DAP] <<< res #4  disassemble  OK"))
+        XCTAssertTrue(dapPlain.contains("\n  {\n"))
+        XCTAssertTrue(dapSpans.contains(where: { $0.kind == .statusOK && $0.text == "OK" }))
+        XCTAssertTrue(dapSpans.contains(where: { $0.kind == .address && $0.text == "\"0x100003f40\"" }))
+
+        // Console entry routing for tagged wire logs & inline prompts/addresses
+        let routed = LogPrettyFormatter.formatConsoleEntry(stream: .log, text: "[DAP <<<] \(dapPayload)\n")
+        XCTAssertTrue(routed.contains(where: { $0.kind == .badgeLLDB }))
+
+        let promptSpans = LogPrettyFormatter.formatConsoleEntry(stream: .debugger, text: "(lldb) memory read 0x100003f40\n")
+        XCTAssertTrue(promptSpans.contains(where: { $0.kind == .prompt && $0.text == "(lldb)" }))
+        XCTAssertTrue(promptSpans.contains(where: { $0.kind == .address && $0.text == "0x100003f40" }))
+    }
 }

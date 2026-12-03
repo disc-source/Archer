@@ -1075,7 +1075,7 @@ public actor LLDBBackend: DebuggerBackend {
             let stream: ConsoleStream
             switch category {
             case "stdout": stream = .target
-            case "stderr": stream = .log
+            case "stderr", "wire": stream = .log
             default: stream = .debugger
             }
             eventContinuation.yield(.consoleOutput(stream, text))

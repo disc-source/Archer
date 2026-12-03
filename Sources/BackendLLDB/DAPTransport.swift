@@ -368,20 +368,28 @@ public actor DAPTransport {
 
     private func logWire(direction: String, payload: String) {
         guard logTraffic else { return }
-        let formatted = "[DAP \(direction)] \(payload)"
-        print(formatted)
+        let clean = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let spans = LogPrettyFormatter.formatDAP(direction: direction, payload: clean)
+        print(LogPrettyFormatter.renderANSI(spans))
         fflush(stdout)
+        eventContinuation.yield(DAPEvent(event: "output", body: [
+            "category": .string("wire"),
+            "output": .string("[DAP \(direction)] \(clean)\n")
+        ]))
     }
 
     private func emitStderr(_ text: String) {
         let clean = text.trimmingCharacters(in: .newlines)
-        if logTraffic && !clean.isEmpty {
-            print("[DAP stderr] \(clean)")
+        guard !clean.isEmpty else { return }
+        if logTraffic {
+            let spans = LogPrettyFormatter.formatStderr(source: .lldb, text: clean)
+            print(LogPrettyFormatter.renderANSI(spans))
             fflush(stdout)
         }
         eventContinuation.yield(DAPEvent(event: "output", body: [
             "category": .string("stderr"),
-            "output": .string(text)
+            "output": .string("[DAP stderr] \(clean)\n")
         ]))
     }
 

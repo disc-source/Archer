@@ -124,3 +124,56 @@ public struct BranchArrow: Identifiable, Hashable, Sendable {
         self.evaluation = evaluation
     }
 }
+
+/// Configurable columns rendered by the Disassembly view.
+public enum DisassemblyColumn: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
+    case flow
+    case address
+    case opcodes
+    case mnemonic
+    case operands
+    case documentation
+    case comments
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .flow: return "Flow"
+        case .address: return "Address"
+        case .opcodes: return "Bytes"
+        case .mnemonic: return "Mnemonic"
+        case .operands: return "Operands"
+        case .documentation: return "Documentation"
+        case .comments: return "Comments"
+        }
+    }
+
+    public static let defaultVisible: Set<DisassemblyColumn> = Set(allCases)
+
+    /// Returns selected columns in canonical left-to-right order, ensuring at least one column stays visible.
+    public static func orderedVisible(from selected: Set<DisassemblyColumn>) -> [DisassemblyColumn] {
+        let filtered = allCases.filter { selected.contains($0) }
+        return filtered.isEmpty ? [.mnemonic] : filtered
+    }
+}
+
+/// Architecture-aware reference documentation for a disassembled machine instruction.
+public struct InstructionDocumentation: Hashable, Sendable {
+    public let mnemonic: String
+    public let syntax: String
+    public let summary: String
+    public let details: String?
+
+    public init(mnemonic: String, syntax: String, summary: String, details: String? = nil) {
+        self.mnemonic = mnemonic
+        self.syntax = syntax
+        self.summary = summary
+        self.details = details
+    }
+
+    /// Single-line combined display string.
+    public var inlineText: String {
+        "\(syntax) — \(summary)"
+    }
+}

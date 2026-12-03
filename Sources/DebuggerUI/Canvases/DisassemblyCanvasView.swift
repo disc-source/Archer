@@ -3,7 +3,7 @@ import AppKit
 import DebuggerCore
 
 /// AppKit-backed OllyDbg/x64dbg-style Disassembly canvas with sticky resizable column headers,
-/// Bezier jump arrows, taken/not-taken badges, and token highlighting.
+/// Bezier jump arrows, taken/not-taken badges, instruction documentation, and token highlighting.
 public struct DisassemblyCanvasView: NSViewRepresentable {
     public let items: [DisassemblyItem]
     public let branchArrows: [BranchArrow]
@@ -12,13 +12,17 @@ public struct DisassemblyCanvasView: NSViewRepresentable {
     public let highlightedSourceLine: Int?
     public let highlightedToken: String?
     public let breakpointAddresses: Set<Address>
-    public let showOpcodes: Bool
+    public let visibleColumns: Set<DisassemblyColumn>
+    public let architecture: TargetArchitecture
+    public let disassemblySyntax: DisassemblySyntax
     public let addressWidth: Int
 
     public let onSelectInstruction: (DisassemblyInstruction) -> Void
     public let onToggleBreakpoint: (Address) -> Void
     public let onHighlightToken: (String?) -> Void
     public let onFollowAddress: (Address) -> Void
+    public let onToggleColumn: (DisassemblyColumn) -> Void
+    public let onResetColumns: () -> Void
 
     public init(
         items: [DisassemblyItem],
@@ -28,12 +32,16 @@ public struct DisassemblyCanvasView: NSViewRepresentable {
         highlightedSourceLine: Int?,
         highlightedToken: String?,
         breakpointAddresses: Set<Address>,
-        showOpcodes: Bool,
+        visibleColumns: Set<DisassemblyColumn> = DisassemblyColumn.defaultVisible,
+        architecture: TargetArchitecture = .aarch64,
+        disassemblySyntax: DisassemblySyntax = .intel,
         addressWidth: Int = 16,
         onSelectInstruction: @escaping (DisassemblyInstruction) -> Void,
         onToggleBreakpoint: @escaping (Address) -> Void,
         onHighlightToken: @escaping (String?) -> Void,
-        onFollowAddress: @escaping (Address) -> Void
+        onFollowAddress: @escaping (Address) -> Void,
+        onToggleColumn: @escaping (DisassemblyColumn) -> Void = { _ in },
+        onResetColumns: @escaping () -> Void = {}
     ) {
         self.items = items
         self.branchArrows = branchArrows
@@ -42,12 +50,16 @@ public struct DisassemblyCanvasView: NSViewRepresentable {
         self.highlightedSourceLine = highlightedSourceLine
         self.highlightedToken = highlightedToken
         self.breakpointAddresses = breakpointAddresses
-        self.showOpcodes = showOpcodes
+        self.visibleColumns = visibleColumns
+        self.architecture = architecture
+        self.disassemblySyntax = disassemblySyntax
         self.addressWidth = addressWidth
         self.onSelectInstruction = onSelectInstruction
         self.onToggleBreakpoint = onToggleBreakpoint
         self.onHighlightToken = onHighlightToken
         self.onFollowAddress = onFollowAddress
+        self.onToggleColumn = onToggleColumn
+        self.onResetColumns = onResetColumns
     }
 
     public func makeNSView(context: Context) -> DisassemblyContainerView {
@@ -63,37 +75,23 @@ public struct DisassemblyCanvasView: NSViewRepresentable {
             highlightedSourceLine: highlightedSourceLine,
             highlightedToken: highlightedToken,
             breakpointAddresses: breakpointAddresses,
-            showOpcodes: showOpcodes,
+            visibleColumns: visibleColumns,
+            architecture: architecture,
+            disassemblySyntax: disassemblySyntax,
             addressWidth: addressWidth,
             onSelectInstruction: onSelectInstruction,
             onToggleBreakpoint: onToggleBreakpoint,
             onHighlightToken: onHighlightToken,
-            onFollowAddress: onFollowAddress
+            onFollowAddress: onFollowAddress,
+            onToggleColumn: onToggleColumn,
+            onResetColumns: onResetColumns
         )
     }
 }
 
 // MARK: - Shared Column Layout Model
 
-enum DisassemblyColumn: CaseIterable, Equatable {
-    case flow
-    case address
-    case opcodes
-    case mnemonic
-    case operands
-    case comments
-
-    var title: String {
-        switch self {
-        case .flow: return "Flow"
-        case .address: return "Address"
-        case .opcodes: return "Bytes"
-        case .mnemonic: return "Mnemonic"
-        case .operands: return "Operands"
-        case .comments: return "Comments"
-        }
-    }
-
+extension DisassemblyColumn {
     var minWidth: CGFloat {
         switch self {
         case .flow: return 48
@@ -101,6 +99,7 @@ enum DisassemblyColumn: CaseIterable, Equatable {
         case .opcodes: return 56
         case .mnemonic: return 52
         case .operands: return 90
+        case .documentation: return 140
         case .comments: return 90
         }
     }
@@ -112,6 +111,7 @@ enum DisassemblyColumn: CaseIterable, Equatable {
         case .opcodes: return 420
         case .mnemonic: return 260
         case .operands: return 900
+        case .documentation: return 1100
         case .comments: return 900
         }
     }
@@ -131,16 +131,15 @@ final class DisassemblyColumnLayout {
         .opcodes: 130,
         .mnemonic: 88,
         .operands: 280,
+        .documentation: 360,
         .comments: 240
     ]
     private var customWidths: [DisassemblyColumn: CGFloat] = [:]
 
     var activeResizeColumn: DisassemblyColumn?
 
-    func visibleColumns(showOpcodes: Bool) -> [DisassemblyColumn] {
-        showOpcodes
-            ? [.flow, .address, .opcodes, .mnemonic, .operands, .comments]
-            : [.flow, .address, .mnemonic, .operands, .comments]
+    func visibleColumns(from selected: Set<DisassemblyColumn>) -> [DisassemblyColumn] {
+        DisassemblyColumn.orderedVisible(from: selected)
     }
 
     func width(for column: DisassemblyColumn) -> CGFloat {
@@ -156,12 +155,18 @@ final class DisassemblyColumnLayout {
         customWidths.removeValue(forKey: column)
     }
 
+    func resetAllWidths() {
+        customWidths.removeAll()
+    }
+
     func updateAutoWidths(
         items: [DisassemblyItem],
+        documentationByAddress: [Address: InstructionDocumentation],
         addressWidth: Int,
         monoFont: NSFont,
         boldMonoFont: NSFont,
-        smallMonoFont: NSFont
+        smallMonoFont: NSFont,
+        docSummaryFont: NSFont
     ) {
         let addrSample = String(repeating: "0", count: max(addressWidth, 8)) as NSString
         autoWidths[.address] = ceil(addrSample.size(withAttributes: [.font: monoFont]).width) + 28
@@ -169,9 +174,12 @@ final class DisassemblyColumnLayout {
         var maxOpcodeW: CGFloat = 84
         var maxMnemonicW: CGFloat = 56
         var maxOperandsW: CGFloat = 200
+        var maxDocW: CGFloat = 240
         let smallAttrs: [NSAttributedString.Key: Any] = [.font: smallMonoFont]
         let boldAttrs: [NSAttributedString.Key: Any] = [.font: boldMonoFont]
         let monoAttrs: [NSAttributedString.Key: Any] = [.font: monoFont]
+        let summaryAttrs: [NSAttributedString.Key: Any] = [.font: docSummaryFont]
+        let sepWidth = ("  —  " as NSString).size(withAttributes: summaryAttrs).width
 
         for item in items {
             if case .instruction(let ins) = item.kind {
@@ -187,18 +195,25 @@ final class DisassemblyColumnLayout {
                     let w = (ins.operands as NSString).size(withAttributes: monoAttrs).width
                     if w > maxOperandsW { maxOperandsW = w }
                 }
+                if let doc = documentationByAddress[ins.address] {
+                    let synW = (doc.syntax as NSString).size(withAttributes: smallAttrs).width
+                    let sumW = (doc.summary as NSString).size(withAttributes: summaryAttrs).width
+                    let totalW = synW + sepWidth + sumW
+                    if totalW > maxDocW { maxDocW = totalW }
+                }
             }
         }
 
         autoWidths[.opcodes] = min(220, max(96, ceil(maxOpcodeW) + 20))
         autoWidths[.mnemonic] = min(124, max(76, ceil(maxMnemonicW) + 18))
         autoWidths[.operands] = min(380, max(220, ceil(maxOperandsW) + 24))
+        autoWidths[.documentation] = min(520, max(260, ceil(maxDocW) + 22))
     }
 
-    func columnFrames(showOpcodes: Bool) -> [ColumnFrame] {
+    func columnFrames(visibleColumns selected: Set<DisassemblyColumn>) -> [ColumnFrame] {
         var x: CGFloat = 0
         var frames: [ColumnFrame] = []
-        for col in visibleColumns(showOpcodes: showOpcodes) {
+        for col in visibleColumns(from: selected) {
             let w = width(for: col)
             frames.append(ColumnFrame(column: col, minX: x, width: w))
             x += w
@@ -206,12 +221,12 @@ final class DisassemblyColumnLayout {
         return frames
     }
 
-    func frame(for column: DisassemblyColumn, showOpcodes: Bool) -> ColumnFrame? {
-        columnFrames(showOpcodes: showOpcodes).first { $0.column == column }
+    func frame(for column: DisassemblyColumn, visibleColumns selected: Set<DisassemblyColumn>) -> ColumnFrame? {
+        columnFrames(visibleColumns: selected).first { $0.column == column }
     }
 
-    func totalWidth(showOpcodes: Bool) -> CGFloat {
-        visibleColumns(showOpcodes: showOpcodes).reduce(0) { $0 + width(for: $1) }
+    func totalWidth(visibleColumns selected: Set<DisassemblyColumn>) -> CGFloat {
+        visibleColumns(from: selected).reduce(0) { $0 + width(for: $1) }
     }
 }
 
@@ -223,6 +238,10 @@ public final class DisassemblyContainerView: NSView {
     private let headerView: DisassemblyHeaderNSView
     private let scrollView: NSScrollView
     private let canvas: DisassemblyNSView
+
+    private var cachedDocArch: TargetArchitecture?
+    private var cachedDocSyntax: DisassemblySyntax?
+    private var cachedDocItems: [DisassemblyItem] = []
 
     override public var isFlipped: Bool { true }
 
@@ -297,14 +316,37 @@ public final class DisassemblyContainerView: NSView {
         highlightedSourceLine: Int?,
         highlightedToken: String?,
         breakpointAddresses: Set<Address>,
-        showOpcodes: Bool,
+        visibleColumns: Set<DisassemblyColumn>,
+        architecture: TargetArchitecture,
+        disassemblySyntax: DisassemblySyntax,
         addressWidth: Int,
         onSelectInstruction: @escaping (DisassemblyInstruction) -> Void,
         onToggleBreakpoint: @escaping (Address) -> Void,
         onHighlightToken: @escaping (String?) -> Void,
-        onFollowAddress: @escaping (Address) -> Void
+        onFollowAddress: @escaping (Address) -> Void,
+        onToggleColumn: @escaping (DisassemblyColumn) -> Void,
+        onResetColumns: @escaping () -> Void
     ) {
         let pcChanged = canvas.activePC != activePC
+
+        if cachedDocArch != architecture || cachedDocSyntax != disassemblySyntax || cachedDocItems != items {
+            var docMap: [Address: InstructionDocumentation] = [:]
+            docMap.reserveCapacity(items.count)
+            for item in items {
+                if case .instruction(let ins) = item.kind,
+                   let doc = InstructionDocumentationProvider.lookup(
+                       instruction: ins,
+                       architecture: architecture,
+                       syntax: disassemblySyntax
+                   ) {
+                    docMap[ins.address] = doc
+                }
+            }
+            canvas.documentationByAddress = docMap
+            cachedDocArch = architecture
+            cachedDocSyntax = disassemblySyntax
+            cachedDocItems = items
+        }
 
         canvas.items = items
         canvas.branchArrows = branchArrows
@@ -313,21 +355,25 @@ public final class DisassemblyContainerView: NSView {
         canvas.highlightedSourceLine = highlightedSourceLine
         canvas.highlightedToken = highlightedToken
         canvas.breakpointAddresses = breakpointAddresses
-        canvas.showOpcodes = showOpcodes
+        canvas.visibleColumns = visibleColumns
         canvas.addressWidth = addressWidth
         canvas.onSelectInstruction = onSelectInstruction
         canvas.onToggleBreakpoint = onToggleBreakpoint
         canvas.onHighlightToken = onHighlightToken
         canvas.onFollowAddress = onFollowAddress
 
-        headerView.showOpcodes = showOpcodes
+        headerView.visibleColumns = visibleColumns
+        headerView.onToggleColumn = onToggleColumn
+        headerView.onResetColumns = onResetColumns
 
         columnLayout.updateAutoWidths(
             items: items,
+            documentationByAddress: canvas.documentationByAddress,
             addressWidth: addressWidth,
             monoFont: canvas.monoFont,
             boldMonoFont: canvas.boldMonoFont,
-            smallMonoFont: canvas.smallMonoFont
+            smallMonoFont: canvas.smallMonoFont,
+            docSummaryFont: canvas.docSummaryFont
         )
 
         updateCanvasGeometry()
@@ -346,7 +392,7 @@ public final class DisassemblyContainerView: NSView {
     }
 
     private func updateCanvasGeometry() {
-        let minWidth = max(scrollView.contentSize.width, columnLayout.totalWidth(showOpcodes: canvas.showOpcodes) + 24)
+        let minWidth = max(scrollView.contentSize.width, columnLayout.totalWidth(visibleColumns: canvas.visibleColumns) + 24)
         let height = max(scrollView.contentSize.height, CGFloat(max(canvas.items.count, 1)) * canvas.rowHeight + 24)
         if canvas.frame.width != minWidth || canvas.frame.height != height {
             canvas.frame = NSRect(x: 0, y: 0, width: minWidth, height: height)
@@ -361,9 +407,11 @@ public final class DisassemblyContainerView: NSView {
 
 final class DisassemblyHeaderNSView: NSView {
     let columnLayout: DisassemblyColumnLayout
-    var showOpcodes: Bool = true
+    var visibleColumns: Set<DisassemblyColumn> = DisassemblyColumn.defaultVisible
     var horizontalScrollOffset: CGFloat = 0
     var onColumnsChanged: (() -> Void)?
+    var onToggleColumn: ((DisassemblyColumn) -> Void)?
+    var onResetColumns: (() -> Void)?
 
     private var hoveredDivider: DisassemblyColumn?
     private var resizingColumn: DisassemblyColumn?
@@ -407,9 +455,64 @@ final class DisassemblyHeaderNSView: NSView {
         trackingArea = area
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu(title: "Disassembly Columns")
+        menu.autoenablesItems = false
+
+        let activeCount = DisassemblyColumn.orderedVisible(from: visibleColumns).count
+        for col in DisassemblyColumn.allCases {
+            let item = NSMenuItem(
+                title: col.title,
+                action: #selector(handleToggleColumnMenuItem(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = col.rawValue
+            let isVisible = visibleColumns.contains(col)
+            item.state = isVisible ? .on : .off
+            item.isEnabled = !(isVisible && activeCount <= 1)
+            menu.addItem(item)
+        }
+
+        menu.addItem(.separator())
+
+        let resetWidthsItem = NSMenuItem(
+            title: "Reset Column Widths",
+            action: #selector(handleResetWidthsMenuItem(_:)),
+            keyEquivalent: ""
+        )
+        resetWidthsItem.target = self
+        menu.addItem(resetWidthsItem)
+
+        let resetColumnsItem = NSMenuItem(
+            title: "Reset Default Columns",
+            action: #selector(handleResetColumnsMenuItem(_:)),
+            keyEquivalent: ""
+        )
+        resetColumnsItem.target = self
+        menu.addItem(resetColumnsItem)
+
+        return menu
+    }
+
+    @objc private func handleToggleColumnMenuItem(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let col = DisassemblyColumn(rawValue: raw) else { return }
+        onToggleColumn?(col)
+    }
+
+    @objc private func handleResetWidthsMenuItem(_ sender: NSMenuItem) {
+        columnLayout.resetAllWidths()
+        onColumnsChanged?()
+    }
+
+    @objc private func handleResetColumnsMenuItem(_ sender: NSMenuItem) {
+        onResetColumns?()
+    }
+
     private func dividerColumn(at viewX: CGFloat) -> DisassemblyColumn? {
         let contentX = viewX + horizontalScrollOffset
-        let frames = columnLayout.columnFrames(showOpcodes: showOpcodes)
+        let frames = columnLayout.columnFrames(visibleColumns: visibleColumns)
         var best: (column: DisassemblyColumn, distance: CGFloat)?
         for frame in frames {
             let dist = abs(contentX - frame.maxX)
@@ -497,7 +600,7 @@ final class DisassemblyHeaderNSView: NSView {
         NSColor(calibratedRed: 0.14, green: 0.15, blue: 0.19, alpha: 1.0).setFill()
         dirtyRect.fill()
 
-        let frames = columnLayout.columnFrames(showOpcodes: showOpcodes)
+        let frames = columnLayout.columnFrames(visibleColumns: visibleColumns)
         let titleAttrs: [NSAttributedString.Key: Any] = [
             .font: headerFont,
             .foregroundColor: NSColor(white: 0.84, alpha: 1.0),
@@ -561,7 +664,8 @@ final class DisassemblyNSView: NSView {
     var highlightedSourceLine: Int?
     var highlightedToken: String?
     var breakpointAddresses: Set<Address> = []
-    var showOpcodes: Bool = true
+    var visibleColumns: Set<DisassemblyColumn> = DisassemblyColumn.defaultVisible
+    var documentationByAddress: [Address: InstructionDocumentation] = [:]
     var addressWidth: Int = 16
 
     var onSelectInstruction: ((DisassemblyInstruction) -> Void)?
@@ -572,6 +676,10 @@ final class DisassemblyNSView: NSView {
     let monoFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     let boldMonoFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
     let smallMonoFont = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+    let docSummaryFont = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+
+    private var hoverTrackingArea: NSTrackingArea?
+    private var lastTooltipKey: String?
 
     override var isFlipped: Bool { true }
 
@@ -585,6 +693,65 @@ final class DisassemblyNSView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = hoverTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        let row = Int(pt.y / rowHeight)
+        guard row >= 0, row < items.count,
+              case .instruction(let ins) = items[row].kind,
+              let doc = documentationByAddress[ins.address] else {
+            clearTooltipIfNeeded()
+            return
+        }
+
+        let frames = columnLayout.columnFrames(visibleColumns: visibleColumns)
+        let inDoc = frames.first { $0.column == .documentation }.map { pt.x >= $0.minX && pt.x < $0.maxX } ?? false
+        let inMnemonic = frames.first { $0.column == .mnemonic }.map { pt.x >= $0.minX && pt.x < $0.maxX } ?? false
+
+        guard inDoc || inMnemonic else {
+            clearTooltipIfNeeded()
+            return
+        }
+
+        let key = "\(ins.address.rawValue):\(doc.mnemonic)"
+        guard key != lastTooltipKey else { return }
+        lastTooltipKey = key
+
+        var lines: [String] = [
+            "\(doc.mnemonic) — \(doc.summary)",
+            "Syntax: \(doc.syntax)"
+        ]
+        if let details = doc.details, !details.isEmpty {
+            lines.append(details)
+        }
+        self.toolTip = lines.joined(separator: "\n")
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        clearTooltipIfNeeded()
+    }
+
+    private func clearTooltipIfNeeded() {
+        if lastTooltipKey != nil || self.toolTip != nil {
+            lastTooltipKey = nil
+            self.toolTip = nil
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         let row = Int(pt.y / rowHeight)
@@ -592,7 +759,8 @@ final class DisassemblyNSView: NSView {
 
         guard case .instruction(let ins) = items[row].kind else { return }
 
-        if pt.x < bpGutterWidth {
+        let flowFrame = columnLayout.frame(for: .flow, visibleColumns: visibleColumns)
+        if let flowFrame, pt.x >= flowFrame.minX && pt.x < flowFrame.minX + bpGutterWidth {
             onToggleBreakpoint?(ins.address)
             return
         }
@@ -608,7 +776,7 @@ final class DisassemblyNSView: NSView {
         }
 
         // Token highlight heuristic: clicking in operands highlights the first register token
-        if let operandsFrame = columnLayout.frame(for: .operands, showOpcodes: showOpcodes),
+        if let operandsFrame = columnLayout.frame(for: .operands, visibleColumns: visibleColumns),
            pt.x >= operandsFrame.minX && pt.x < operandsFrame.maxX {
             let regToken = ins.operandTokens.first { tok in
                 let clean = tok.lowercased()
@@ -630,12 +798,14 @@ final class DisassemblyNSView: NSView {
         NSColor(calibratedRed: 0.09, green: 0.10, blue: 0.12, alpha: 1.0).setFill()
         dirtyRect.fill()
 
-        let frames = columnLayout.columnFrames(showOpcodes: showOpcodes)
+        let frames = columnLayout.columnFrames(visibleColumns: visibleColumns)
         let flowFrame = frames.first { $0.column == .flow }
-        let gutterTotal = flowFrame?.width ?? 78
+        let gutterTotal = flowFrame?.width ?? 0
 
-        NSColor(calibratedRed: 0.11, green: 0.12, blue: 0.14, alpha: 1.0).setFill()
-        NSRect(x: 0, y: dirtyRect.minY, width: gutterTotal, height: dirtyRect.height).fill()
+        if let flowFrame {
+            NSColor(calibratedRed: 0.11, green: 0.12, blue: 0.14, alpha: 1.0).setFill()
+            NSRect(x: flowFrame.minX, y: dirtyRect.minY, width: flowFrame.width, height: dirtyRect.height).fill()
+        }
 
         // Column guide dividers
         for frame in frames {
@@ -665,13 +835,14 @@ final class DisassemblyNSView: NSView {
         let opcodesFrame = frames.first { $0.column == .opcodes }
         let mnFrame = frames.first { $0.column == .mnemonic }
         let operandsFrame = frames.first { $0.column == .operands }
+        let docFrame = frames.first { $0.column == .documentation }
         let commentsFrame = frames.first { $0.column == .comments }
 
-        // 1. Draw rows (background, breakpoint, address, opcodes, mnemonic, operands, comments)
+        // 1. Draw rows
         if startRow <= endRow {
             for row in startRow...endRow {
                 let y = CGFloat(row) * rowHeight
-                let rowRect = NSRect(x: gutterTotal, y: y, width: bounds.width - gutterTotal, height: rowHeight)
+                let rowRect = NSRect(x: gutterTotal, y: y, width: max(0, bounds.width - gutterTotal), height: rowHeight)
 
                 switch items[row].kind {
                 case .sourceHeader(let file, let line, let text):
@@ -699,10 +870,20 @@ final class DisassemblyNSView: NSView {
                         rowRect.fill()
                     }
 
-                    // Breakpoint dot
+                    // Breakpoint indicator
                     if breakpointAddresses.contains(ins.address) {
                         NSColor.systemRed.setFill()
-                        NSBezierPath(ovalIn: NSRect(x: 6, y: y + 5, width: 10, height: 10)).fill()
+                        if let flowFrame {
+                            NSBezierPath(ovalIn: NSRect(x: flowFrame.minX + 6, y: y + 5, width: 10, height: 10)).fill()
+                        } else {
+                            NSRect(x: 0, y: y + 2, width: 3, height: rowHeight - 4).fill()
+                        }
+                    }
+
+                    // PC edge accent when Address column is hidden
+                    if isPC && addrFrame == nil {
+                        NSColor.systemYellow.setFill()
+                        NSRect(x: gutterTotal, y: y + 1, width: 3, height: rowHeight - 2).fill()
                     }
 
                     // Address column
@@ -731,7 +912,7 @@ final class DisassemblyNSView: NSView {
                     }
 
                     // Bytes / Opcodes column
-                    if showOpcodes, let opcodesFrame {
+                    if let opcodesFrame {
                         let opcodeRect = NSRect(x: opcodesFrame.minX + 8, y: y + 2, width: max(4, opcodesFrame.width - 14), height: rowHeight - 2)
                         (ins.opcodes as NSString).draw(
                             with: opcodeRect,
@@ -759,13 +940,49 @@ final class DisassemblyNSView: NSView {
                         )
                     }
 
-                    // Operands column (clipped to column width so resizing never bleeds into Comments)
+                    // Operands column (clipped to column width so resizing never bleeds into neighbors)
                     if let operandsFrame {
                         let clipRect = NSRect(x: operandsFrame.minX + 8, y: y, width: max(4, operandsFrame.width - 14), height: rowHeight)
                         NSGraphicsContext.saveGraphicsState()
                         clipRect.clip()
                         _ = drawOperands(ins.operandTokens, at: NSPoint(x: operandsFrame.minX + 8, y: y + 2))
                         NSGraphicsContext.restoreGraphicsState()
+                    }
+
+                    // Documentation column (syntax + concise summary)
+                    if let docFrame, let doc = documentationByAddress[ins.address] {
+                        let docRect = NSRect(x: docFrame.minX + 8, y: y + 2, width: max(4, docFrame.width - 14), height: rowHeight - 2)
+                        let attributed = NSMutableAttributedString()
+                        attributed.append(NSAttributedString(
+                            string: doc.syntax,
+                            attributes: [
+                                .font: smallMonoFont,
+                                .foregroundColor: NSColor(calibratedRed: 0.56, green: 0.80, blue: 0.88, alpha: 0.95)
+                            ]
+                        ))
+                        attributed.append(NSAttributedString(
+                            string: "  —  ",
+                            attributes: [
+                                .font: docSummaryFont,
+                                .foregroundColor: NSColor(white: 0.44, alpha: 1.0)
+                            ]
+                        ))
+                        attributed.append(NSAttributedString(
+                            string: doc.summary,
+                            attributes: [
+                                .font: docSummaryFont,
+                                .foregroundColor: NSColor(white: 0.78, alpha: 1.0)
+                            ]
+                        ))
+                        attributed.addAttribute(
+                            .paragraphStyle,
+                            value: truncatingStyle,
+                            range: NSRange(location: 0, length: attributed.length)
+                        )
+                        attributed.draw(
+                            with: docRect,
+                            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
+                        )
                     }
 
                     // Comments / Branch Evaluation column
@@ -812,16 +1029,19 @@ final class DisassemblyNSView: NSView {
         }
 
         // 2. Draw OllyDbg/x64dbg Jump Arrows in the Flow gutter
-        drawJumpArrows(in: dirtyRect, gutterTotal: gutterTotal)
+        if let flowFrame {
+            drawJumpArrows(in: dirtyRect, flowFrame: flowFrame)
+        }
     }
 
-    private func drawJumpArrows(in dirtyRect: NSRect, gutterTotal: CGFloat) {
-        let rightEdge = gutterTotal - 5
-        guard rightEdge > bpGutterWidth + 4 else { return }
+    private func drawJumpArrows(in dirtyRect: NSRect, flowFrame: ColumnFrame) {
+        let bpRight = flowFrame.minX + bpGutterWidth
+        let rightEdge = flowFrame.maxX - 5
+        guard rightEdge > bpRight + 4 else { return }
         let laneSpacing: CGFloat = 9.0
 
         NSGraphicsContext.saveGraphicsState()
-        NSRect(x: bpGutterWidth, y: dirtyRect.minY, width: max(0, gutterTotal - bpGutterWidth), height: dirtyRect.height).clip()
+        NSRect(x: bpRight, y: dirtyRect.minY, width: max(0, flowFrame.maxX - bpRight), height: dirtyRect.height).clip()
 
         for arrow in branchArrows {
             let isActive = (arrow.sourceAddress == activePC || arrow.sourceAddress == selectedAddress)
@@ -833,7 +1053,7 @@ final class DisassemblyNSView: NSView {
             let maxY = max(y1, y2)
             if maxY < dirtyRect.minY - 20 || minY > dirtyRect.maxY + 20 { continue }
 
-            let laneX = max(bpGutterWidth + 5, rightEdge - CGFloat(arrow.lane + 1) * laneSpacing)
+            let laneX = max(bpRight + 5, rightEdge - CGFloat(arrow.lane + 1) * laneSpacing)
             let path = NSBezierPath()
             path.lineWidth = isActive ? 2.0 : 1.15
             path.lineJoinStyle = .round
