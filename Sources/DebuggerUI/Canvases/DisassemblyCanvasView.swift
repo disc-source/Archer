@@ -79,7 +79,7 @@ public struct DisassemblyCanvasView: NSViewRepresentable {
         canvas.onHighlightToken = onHighlightToken
         canvas.onFollowAddress = onFollowAddress
 
-        let minWidth = max(scrollView.contentSize.width, 960)
+        let minWidth = max(scrollView.contentSize.width, 1160)
         let height = max(scrollView.contentSize.height, CGFloat(max(items.count, 1)) * canvas.rowHeight + 24)
         canvas.frame = NSRect(x: 0, y: 0, width: minWidth, height: height)
         canvas.needsDisplay = true
@@ -147,7 +147,7 @@ final class DisassemblyNSView: NSView {
         }
 
         // Token highlight heuristic: clicking in operands highlights the first register token
-        let operandsStartX = bpGutterWidth + arrowGutterWidth + addressColumnWidth + (showOpcodes ? 128 : 0) + 78
+        let operandsStartX = bpGutterWidth + arrowGutterWidth + 8 + addressColumnWidth + (showOpcodes ? opcodeColumnWidth : 0) + mnemonicColumnWidth
         if pt.x >= operandsStartX {
             let regToken = ins.operandTokens.first { tok in
                 let clean = tok.lowercased()
@@ -159,8 +159,39 @@ final class DisassemblyNSView: NSView {
         }
     }
 
+    private var truncatingStyle: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        return style
+    }()
+
     private var addressColumnWidth: CGFloat {
-        CGFloat(addressWidth + 3) * 7.6
+        let sample = String(repeating: "0", count: addressWidth) as NSString
+        return ceil(sample.size(withAttributes: [.font: monoFont]).width) + 22
+    }
+
+    private var opcodeColumnWidth: CGFloat {
+        var maxW: CGFloat = 84
+        let attrs: [NSAttributedString.Key: Any] = [.font: smallMonoFont]
+        for item in items {
+            if case .instruction(let ins) = item.kind, !ins.opcodes.isEmpty {
+                let w = (ins.opcodes as NSString).size(withAttributes: attrs).width
+                if w > maxW { maxW = w }
+            }
+        }
+        return min(220, max(96, ceil(maxW) + 18))
+    }
+
+    private var mnemonicColumnWidth: CGFloat {
+        var maxW: CGFloat = 56
+        let attrs: [NSAttributedString.Key: Any] = [.font: boldMonoFont]
+        for item in items {
+            if case .instruction(let ins) = item.kind, !ins.mnemonic.isEmpty {
+                let w = (ins.mnemonic as NSString).size(withAttributes: attrs).width
+                if w > maxW { maxW = w }
+            }
+        }
+        return min(124, max(76, ceil(maxW) + 16))
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -180,6 +211,10 @@ final class DisassemblyNSView: NSView {
         guard !items.isEmpty else { return }
         let startRow = max(0, Int(floor(dirtyRect.minY / rowHeight)))
         let endRow = min(items.count - 1, Int(ceil(dirtyRect.maxY / rowHeight)))
+
+        let addrColW = addressColumnWidth
+        let opcodeColW = showOpcodes ? opcodeColumnWidth : 0
+        let mnColW = mnemonicColumnWidth
 
         // 1. Draw rows (background, breakpoint, address, opcodes, mnemonic, operands, comments)
         if startRow <= endRow {
@@ -238,24 +273,36 @@ final class DisassemblyNSView: NSView {
                     .font: monoFont,
                     .foregroundColor: isPC ? NSColor.systemYellow : NSColor(white: 0.56, alpha: 1.0)
                 ])
-                x += addressColumnWidth
+                x += addrColW
 
-                // Opcodes
+                // Opcodes (bounded rect with tail truncation so long x86-64 opcodes never overlap mnemonics)
                 if showOpcodes {
-                    (ins.opcodes as NSString).draw(at: NSPoint(x: x, y: y + 2), withAttributes: [
-                        .font: smallMonoFont,
-                        .foregroundColor: NSColor(white: 0.42, alpha: 1.0)
-                    ])
-                    x += 128
+                    let opcodeRect = NSRect(x: x, y: y + 2, width: opcodeColW - 12, height: rowHeight - 2)
+                    (ins.opcodes as NSString).draw(
+                        with: opcodeRect,
+                        options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                        attributes: [
+                            .font: smallMonoFont,
+                            .foregroundColor: NSColor(white: 0.42, alpha: 1.0),
+                            .paragraphStyle: truncatingStyle
+                        ]
+                    )
+                    x += opcodeColW
                 }
 
-                // Mnemonic (semantic coloring: branches purple/orange, calls cyan, stores/loads blue)
+                // Mnemonic (bounded rect with semantic coloring)
                 let mnColor = mnemonicColor(ins.mnemonic)
-                (ins.mnemonic as NSString).draw(at: NSPoint(x: x, y: y + 2), withAttributes: [
-                    .font: boldMonoFont,
-                    .foregroundColor: mnColor
-                ])
-                x += 78
+                let mnRect = NSRect(x: x, y: y + 2, width: mnColW - 8, height: rowHeight - 2)
+                (ins.mnemonic as NSString).draw(
+                    with: mnRect,
+                    options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                    attributes: [
+                        .font: boldMonoFont,
+                        .foregroundColor: mnColor,
+                        .paragraphStyle: truncatingStyle
+                    ]
+                )
+                x += mnColW
 
                 // Operands with interactive token highlighting
                 let opX = drawOperands(ins.operandTokens, at: NSPoint(x: x, y: y + 2))
