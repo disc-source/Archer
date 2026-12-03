@@ -111,6 +111,7 @@ final class HexNSView: NSView {
         let totalRows = (chunk.bytes.count + 15) / 16
         let startRow = max(0, Int(floor(dirtyRect.minY / rowHeight)))
         let endRow = min(totalRows - 1, Int(ceil(dirtyRect.maxY / rowHeight)))
+        guard startRow <= endRow else { return }
         let asciiStartX = byteX(col: 15) + 34
 
         for row in startRow...endRow {

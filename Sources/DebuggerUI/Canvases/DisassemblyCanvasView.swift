@@ -182,6 +182,7 @@ final class DisassemblyNSView: NSView {
         let endRow = min(items.count - 1, Int(ceil(dirtyRect.maxY / rowHeight)))
 
         // 1. Draw rows (background, breakpoint, address, opcodes, mnemonic, operands, comments)
+        if startRow <= endRow {
         for row in startRow...endRow {
             let y = CGFloat(row) * rowHeight
             let rowRect = NSRect(x: gutterTotal, y: y, width: bounds.width - gutterTotal, height: rowHeight)
@@ -285,6 +286,7 @@ final class DisassemblyNSView: NSView {
                     ])
                 }
             }
+        }
         }
 
         // 2. Draw OllyDbg/x64dbg Jump Arrows in the arrow gutter

@@ -121,6 +121,7 @@ final class SourceNSView: NSView {
         guard !lines.isEmpty else { return }
         let startRow = max(0, Int(floor(dirtyRect.minY / rowHeight)))
         let endRow = min(lines.count - 1, Int(ceil(dirtyRect.maxY / rowHeight)))
+        guard startRow <= endRow else { return }
 
         for row in startRow...endRow {
             let lineNum = row + 1
