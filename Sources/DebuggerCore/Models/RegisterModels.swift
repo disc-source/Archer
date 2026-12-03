@@ -56,6 +56,20 @@ public struct RegisterValue: Identifiable, Hashable, Sendable {
         if let val = numericValue {
             return Address(val).formattedHex(width: pointerWidthBytes * 2)
         }
+        if rawHex.count > 48 {
+            // Compact verbose GDB SIMD structs like "{v8_float = ..., v2_int128 = {0x0, 0x0}}"
+            for key in ["uint128 = ", "v2_int128 = ", "v4_int64 = ", "v2_int64 = "] {
+                if let range = rawHex.range(of: key) {
+                    let tail = rawHex[range.upperBound...]
+                    if let end = tail.firstIndex(of: "}") {
+                        let slice = tail.hasPrefix("{") ? tail[...end] : tail[..<end]
+                        return String(slice).trimmingCharacters(in: .whitespaces)
+                    }
+                    return String(tail).trimmingCharacters(in: .whitespaces)
+                }
+            }
+            return String(rawHex.prefix(44)) + "…"
+        }
         return rawHex
     }
 }

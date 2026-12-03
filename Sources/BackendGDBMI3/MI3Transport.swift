@@ -18,17 +18,24 @@ public struct MI3CommandResponse: Sendable {
     }
 }
 
-/// Manages a GDB subprocess (local cross-GDB or SSH GDB) and multiplexes tokenized MI3 commands.
+/// Manages a GDB subprocess (local cross-GDB or SSH GDB) with strictly FIFO stdout framing
+/// and serialized tokenized MI3 command execution so large (>4KB) responses never scramble or race.
 public actor MI3Transport {
     private var process: Process?
     private var stdinPipe: Pipe?
     private var stdoutPipe: Pipe?
     private var stderrPipe: Pipe?
 
+    private var rawStdoutContinuation: AsyncStream<Data>.Continuation?
+    private var stdoutPumpTask: Task<Void, Never>?
+
     private var nextToken: UInt64 = 1
-    private var pending: [UInt64: CheckedContinuation<MI3CommandResponse, Error>] = [:]
-    private var captureTokens: Set<UInt64> = []
+    private var activeToken: UInt64?
+    private var activeContinuation: CheckedContinuation<MI3CommandResponse, Error>?
+    private var captureActiveConsole: Bool = false
     private var captureBuffer: String = ""
+    private var commandWaiters: [CheckedContinuation<Void, Error>] = []
+
     private var lineBuffer = Data()
     private let parser = MI3Parser()
 
@@ -62,13 +69,27 @@ public actor MI3Transport {
         proc.standardOutput = outPipe
         proc.standardError = errPipe
 
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        // Strictly FIFO ordered stream of stdout byte chunks (eliminates Task reordering corruption)
+        var dataCont: AsyncStream<Data>.Continuation!
+        let dataStream = AsyncStream<Data>(bufferingPolicy: .unbounded) { continuation in
+            dataCont = continuation
+        }
+        self.rawStdoutContinuation = dataCont
+
+        self.stdoutPumpTask = Task { [weak self] in
+            for await chunk in dataStream {
+                await self?.handleStdoutData(chunk)
+            }
+        }
+
+        outPipe.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
-            guard !data.isEmpty else {
+            if data.isEmpty {
                 handle.readabilityHandler = nil
+                dataCont.finish()
                 return
             }
-            Task { await self?.handleStdoutData(data) }
+            dataCont.yield(data)
         }
 
         errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -83,12 +104,16 @@ public actor MI3Transport {
         }
 
         proc.terminationHandler = { [weak self] terminated in
+            dataCont.finish()
             Task { await self?.handleTermination(status: terminated.terminationStatus) }
         }
 
         do {
             try proc.run()
         } catch {
+            dataCont.finish()
+            stdoutPumpTask?.cancel()
+            stdoutPumpTask = nil
             throw BackendError.launchFailed("\(executable): \(error.localizedDescription)")
         }
 
@@ -98,27 +123,53 @@ public actor MI3Transport {
         self.stderrPipe = errPipe
     }
 
-    public func send(_ command: String, captureConsole: Bool = false) async throws -> MI3CommandResponse {
+    /// Sends an MI3 command serialized in FIFO order with a safety timeout so GDB never deadlocks the UI.
+    public func send(
+        _ command: String,
+        captureConsole: Bool = false,
+        timeoutSeconds: Double = 15.0
+    ) async throws -> MI3CommandResponse {
+        // Wait until any previous in-flight command finishes
+        while activeToken != nil {
+            try await withCheckedThrowingContinuation { (waiter: CheckedContinuation<Void, Error>) in
+                commandWaiters.append(waiter)
+            }
+        }
+
         guard let stdinPipe, process?.isRunning == true else {
+            resumeNextWaiter()
             throw BackendError.notConnected
         }
 
         let token = nextToken
         nextToken &+= 1
+        activeToken = token
+        captureActiveConsole = captureConsole
+        captureBuffer = ""
+
         let wireLine = "\(token)\(command)\n"
-        if captureConsole {
-            captureTokens.insert(token)
-            captureBuffer = ""
+
+        // Safety timeout guard
+        let timeoutTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            await self?.timeoutCommand(token: token, command: command)
+        }
+
+        defer {
+            timeoutTask.cancel()
         }
 
         return try await withCheckedThrowingContinuation { continuation in
-            pending[token] = continuation
+            activeContinuation = continuation
             if let data = wireLine.data(using: .utf8) {
-                stdinPipe.fileHandleForWriting.write(data)
+                do {
+                    try stdinPipe.fileHandleForWriting.write(contentsOf: data)
+                } catch {
+                    self.finishActiveCommand(throwing: BackendError.protocolError("Write failed: \(error.localizedDescription)"))
+                }
             } else {
-                pending.removeValue(forKey: token)
-                captureTokens.remove(token)
-                continuation.resume(throwing: BackendError.protocolError("Failed to UTF-8 encode command"))
+                self.finishActiveCommand(throwing: BackendError.protocolError("Failed to UTF-8 encode command"))
             }
         }
     }
@@ -130,6 +181,10 @@ public actor MI3Transport {
     public func stop() {
         stdoutPipe?.fileHandleForReading.readabilityHandler = nil
         stderrPipe?.fileHandleForReading.readabilityHandler = nil
+        rawStdoutContinuation?.finish()
+        rawStdoutContinuation = nil
+        stdoutPumpTask?.cancel()
+        stdoutPumpTask = nil
 
         if let proc = process, proc.isRunning {
             if let data = "-gdb-exit\n".data(using: .utf8) {
@@ -160,15 +215,19 @@ public actor MI3Transport {
     private func dispatch(_ record: MI3Record) {
         switch record {
         case .result(let token, let resultClass, let results):
-            if let token, let cont = pending.removeValue(forKey: token) {
-                let captured = captureTokens.remove(token) != nil ? captureBuffer : ""
-                if captureTokens.isEmpty { captureBuffer = "" }
-                cont.resume(returning: MI3CommandResponse(resultClass: resultClass, results: results, capturedConsole: captured))
+            if let activeToken, token == activeToken {
+                let captured = captureActiveConsole ? captureBuffer : ""
+                let response = MI3CommandResponse(
+                    resultClass: resultClass,
+                    results: results,
+                    capturedConsole: captured
+                )
+                finishActiveCommand(returning: response)
             } else {
                 recordContinuation.yield(record)
             }
         case .consoleStream(let text):
-            if !captureTokens.isEmpty {
+            if captureActiveConsole {
                 captureBuffer.append(text)
             }
             recordContinuation.yield(record)
@@ -176,6 +235,41 @@ public actor MI3Transport {
             break
         default:
             recordContinuation.yield(record)
+        }
+    }
+
+    private func timeoutCommand(token: UInt64, command: String) {
+        guard activeToken == token else { return }
+        finishActiveCommand(throwing: BackendError.commandFailed(
+            command: command,
+            message: "Timed out waiting for GDB/MI3 response"
+        ))
+    }
+
+    private func finishActiveCommand(returning response: MI3CommandResponse) {
+        let cont = activeContinuation
+        activeContinuation = nil
+        activeToken = nil
+        captureActiveConsole = false
+        captureBuffer = ""
+        cont?.resume(returning: response)
+        resumeNextWaiter()
+    }
+
+    private func finishActiveCommand(throwing error: Error) {
+        let cont = activeContinuation
+        activeContinuation = nil
+        activeToken = nil
+        captureActiveConsole = false
+        captureBuffer = ""
+        cont?.resume(throwing: error)
+        resumeNextWaiter()
+    }
+
+    private func resumeNextWaiter() {
+        if !commandWaiters.isEmpty {
+            let next = commandWaiters.removeFirst()
+            next.resume()
         }
     }
 
@@ -190,10 +284,17 @@ public actor MI3Transport {
     }
 
     private func failAllPending(with error: Error) {
-        let all = pending
-        pending.removeAll()
-        for (_, cont) in all {
+        if let cont = activeContinuation {
+            activeContinuation = nil
+            activeToken = nil
+            captureActiveConsole = false
+            captureBuffer = ""
             cont.resume(throwing: error)
+        }
+        let waiters = commandWaiters
+        commandWaiters.removeAll()
+        for w in waiters {
+            w.resume(throwing: error)
         }
     }
 }

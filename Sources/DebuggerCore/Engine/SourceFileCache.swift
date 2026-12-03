@@ -1,8 +1,8 @@
 import Foundation
 
-/// Loads and caches source files from disk (with smart search roots) or backend-provided virtual sources.
+/// Loads and caches source files from local disk (with smart search roots) before falling back to backend virtual source.
 public actor SourceFileCache {
-    private var cache: [String: [String]] = [:]
+    private var cache: [String: (resolvedPath: String, lines: [String])] = [:]
 
     public init() {}
 
@@ -13,45 +13,45 @@ public actor SourceFileCache {
         backend: (any DebuggerBackend)?
     ) async -> (resolvedPath: String, lines: [String])? {
         if let cached = cache[fullPath] {
-            return (fullPath, cached)
+            return cached
         }
 
-        // 1. Check backend-provided virtual source (e.g. Mock fixtures)
-        if let virtual = await backend?.fetchVirtualSource(path: fullPath) {
-            let split = virtual.components(separatedBy: .newlines)
-            cache[fullPath] = split
-            return (fullPath, split)
-        }
-        if let rel = relativeFile, rel != fullPath,
-           let virtual = await backend?.fetchVirtualSource(path: rel) {
-            let split = virtual.components(separatedBy: .newlines)
-            cache[fullPath] = split
-            return (rel, split)
-        }
-
-        // 2. Check exact paths on local disk
+        // 1. Check exact paths on local disk FIRST (fast, zero GDB round-trip)
         let fm = FileManager.default
         for direct in [fullPath, relativeFile].compactMap({ $0 }) where !direct.isEmpty {
             if fm.fileExists(atPath: direct),
                let content = try? String(contentsOfFile: direct, encoding: .utf8) {
-                let split = content.components(separatedBy: .newlines)
-                cache[fullPath] = split
-                return (direct, split)
+                let entry = (direct, content.components(separatedBy: .newlines))
+                cache[fullPath] = entry
+                return entry
             }
         }
 
-        // 3. Search relative to symbol directory, working directory, and user-chosen source roots
+        // 2. Search relative to symbol directory, working directory, and user-chosen source roots
         let candidateSuffixes = buildSuffixCandidates(fullPath: fullPath, relativeFile: relativeFile)
         for root in searchRoots where !root.isEmpty {
             for suffix in candidateSuffixes {
                 let candidate = (root as NSString).appendingPathComponent(suffix)
                 if fm.fileExists(atPath: candidate),
                    let content = try? String(contentsOfFile: candidate, encoding: .utf8) {
-                    let split = content.components(separatedBy: .newlines)
-                    cache[fullPath] = split
-                    return (candidate, split)
+                    let entry = (candidate, content.components(separatedBy: .newlines))
+                    cache[fullPath] = entry
+                    return entry
                 }
             }
+        }
+
+        // 3. Fallback to backend-provided virtual source (Mock fixtures or SSH/remote GDB `list`)
+        if let virtual = await backend?.fetchVirtualSource(path: fullPath) {
+            let entry = (fullPath, virtual.components(separatedBy: .newlines))
+            cache[fullPath] = entry
+            return entry
+        }
+        if let rel = relativeFile, rel != fullPath,
+           let virtual = await backend?.fetchVirtualSource(path: rel) {
+            let entry = (rel, virtual.components(separatedBy: .newlines))
+            cache[fullPath] = entry
+            return entry
         }
 
         return nil
@@ -68,7 +68,6 @@ public actor SourceFileCache {
             suffixes.append(cleaned)
         }
         let comps = (fullPath as NSString).pathComponents.filter { $0 != "/" && !$0.isEmpty }
-        // Try trailing 4, 3, 2, 1 path components (handles Docker/VM build path prefixes like /workspace/src/main.c)
         let maxDepth = min(4, comps.count)
         if maxDepth >= 1 {
             for depth in stride(from: maxDepth, through: 1, by: -1) {

@@ -28,6 +28,7 @@ public actor GDBMI3Backend: DebuggerBackend {
     private var currentArch: TargetArchitecture = .aarch64
     private var activeWatches: [String: String] = [:] // handle -> expression
     private var isConnected = false
+    private var isConnecting = false
 
     public static var descriptor: BackendDescriptor {
         BackendDescriptor(
@@ -177,6 +178,9 @@ public actor GDBMI3Backend: DebuggerBackend {
             executable = config.gdbBinaryPath
             args = ["--interpreter=mi3", "--quiet", "--nx"]
         }
+
+        isConnecting = true
+        defer { isConnecting = false }
 
         try await transport.start(
             executable: executable,
@@ -532,8 +536,14 @@ public actor GDBMI3Backend: DebuggerBackend {
 
         if let named = insnsVal.namedListValue {
             var items: [DisassemblyItem] = []
-            for (_, groupVal) in named {
+            for (key, groupVal) in named {
                 guard let group = groupVal.tupleValue else { continue }
+                if key.isEmpty, group["address"] != nil {
+                    if let ins = parseInstructionTuple(group) {
+                        items.append(DisassemblyItem(instruction: ins))
+                    }
+                    continue
+                }
                 let file = group["fullname"]?.stringValue ?? group["file"]?.stringValue ?? ""
                 let line = group["line"]?.stringValue.flatMap(Int.init) ?? 0
                 if mode == .mixedSourceAndAssembly && !file.isEmpty && line > 0 {
@@ -740,6 +750,7 @@ public actor GDBMI3Backend: DebuggerBackend {
                 let tid = results["thread-id"]?.stringValue
                 eventContinuation.yield(.running(threadID: tid))
             } else if asyncClass == "stopped" {
+                guard !isConnecting else { return }
                 let stop = parseStopInfo(results)
                 eventContinuation.yield(.stopped(stop))
             }
@@ -749,14 +760,6 @@ public actor GDBMI3Backend: DebuggerBackend {
             eventContinuation.yield(.consoleOutput(.target, text))
         case .logStream(let text):
             eventContinuation.yield(.consoleOutput(.log, text))
-        case .notifyAsync(_, let cls, _):
-            if cls == "breakpoint-created" || cls == "breakpoint-modified" || cls == "breakpoint-deleted" {
-                Task {
-                    if let bps = try? await self.listBreakpoints() {
-                        self.eventContinuation.yield(.breakpointsChanged(bps))
-                    }
-                }
-            }
         default:
             break
         }
@@ -885,7 +888,7 @@ public actor GDBMI3Backend: DebuggerBackend {
     /// Fallback for SSH/remote GDB sessions where source exists on the GDB host but not locally on macOS.
     public func fetchVirtualSource(path: String) async -> String? {
         guard isConnected, !path.isEmpty else { return nil }
-        guard let output = try? await executeConsoleCommand("list '\(path)':1,1500"),
+        guard let output = try? await executeConsoleCommand("list \(path):1,5000"),
               !output.isEmpty,
               !output.contains("No such file or directory"),
               !output.contains("No source file named")

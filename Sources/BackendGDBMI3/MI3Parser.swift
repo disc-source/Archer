@@ -178,44 +178,46 @@ private struct ScannerState {
             return .list([])
         }
 
-        // Detect whether this is a plain value list (starts with ", {, [) or named result list (key=val)
-        let first = bytes[idx]
-        let isPlainValue = (first == UInt8(ascii: "\"") || first == UInt8(ascii: "{") || first == UInt8(ascii: "["))
+        var plainItems: [MI3Value] = []
+        var namedItems: [(String, MI3Value)] = []
+        var hasNamed = false
+        var hasPlain = false
 
-        if isPlainValue {
-            var items: [MI3Value] = []
-            while idx < bytes.count {
-                if bytes[idx] == UInt8(ascii: "]") {
-                    idx += 1
-                    break
-                }
+        while idx < bytes.count {
+            if bytes[idx] == UInt8(ascii: "]") {
+                idx += 1
+                break
+            }
+            let b = bytes[idx]
+            if b == UInt8(ascii: "\"") || b == UInt8(ascii: "{") || b == UInt8(ascii: "[") {
                 if let val = readValue() {
-                    items.append(val)
+                    hasPlain = true
+                    plainItems.append(val)
+                    namedItems.append(("", val))
                 } else {
                     idx += 1
                 }
-                if idx < bytes.count, bytes[idx] == UInt8(ascii: ",") {
-                    idx += 1
-                }
-            }
-            return .list(items)
-        } else {
-            var pairs: [(String, MI3Value)] = []
-            while idx < bytes.count {
-                if bytes[idx] == UInt8(ascii: "]") {
-                    idx += 1
-                    break
-                }
+            } else {
                 if let pair = readKeyValuePair() {
-                    pairs.append(pair)
+                    hasNamed = true
+                    namedItems.append(pair)
+                    plainItems.append(.tuple([pair.0: pair.1]))
                 } else {
                     idx += 1
                 }
-                if idx < bytes.count, bytes[idx] == UInt8(ascii: ",") {
-                    idx += 1
-                }
             }
-            return .namedList(pairs)
+            if idx < bytes.count, bytes[idx] == UInt8(ascii: ",") {
+                idx += 1
+            }
+        }
+
+        if hasNamed && !hasPlain {
+            return .namedList(namedItems)
+        } else if hasNamed && hasPlain {
+            // Preserve both unnamed tuples and named entries (e.g. mixed asm_insns)
+            return .namedList(namedItems)
+        } else {
+            return .list(plainItems)
         }
     }
 

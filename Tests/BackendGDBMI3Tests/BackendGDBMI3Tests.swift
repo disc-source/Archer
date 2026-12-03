@@ -94,4 +94,24 @@ final class BackendGDBMI3Tests: XCTestCase {
         XCTAssertEqual(mmuRegions[0].start, Address(0xffff800000100000))
         XCTAssertTrue(mmuRegions[1].permissions.contains(.write))
     }
+
+    func testParseHeterogeneousDisassemblyAndLargeRegisters() {
+        let mixedWire = #"5^done,asm_insns=[{address="0x0000555555555040",func-name="_start",offset="0",opcodes="f3 0f 1e fa",inst="endbr64"},src_and_asm_line={line="10",file="kernel.c",fullname="/tmp/kernel.c",line_asm_insn=[{address="0x000055555555516c",func-name="main",offset="12",opcodes="be 14 00 00 00",inst="mov $0x14,%esi"}]}]"#
+        guard case .result(_, "done", let res) = parser.parseLine(mixedWire),
+              let named = res["asm_insns"]?.namedListValue else {
+            return XCTFail("Expected mixed namedList for heterogeneous asm_insns")
+        }
+        XCTAssertEqual(named.count, 2)
+        XCTAssertEqual(named[0].0, "")
+        XCTAssertEqual(named[0].1["address"]?.stringValue, "0x0000555555555040")
+        XCTAssertEqual(named[1].0, "src_and_asm_line")
+
+        let simdReg = RegisterValue(
+            number: 40,
+            name: "xmm0",
+            rawHex: "{v4_float = {0x0, 0x0, 0x0, 0x0}, v2_double = {0x0, 0x0}, uint128 = 0x00000000000000000000000000000000}",
+            group: .simd
+        )
+        XCTAssertEqual(simdReg.formattedValue(), "0x00000000000000000000000000000000")
+    }
 }
