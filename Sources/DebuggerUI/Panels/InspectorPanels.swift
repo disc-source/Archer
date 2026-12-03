@@ -1,0 +1,685 @@
+import SwiftUI
+import Observation
+import DebuggerCore
+
+// MARK: - Registers & Clickable Flags Panel
+
+public struct RegistersPanel: View {
+    @Bindable var store: DebugStore
+    @State private var selectedGroup: RegisterGroup? = nil
+    @State private var editingRegister: RegisterValue?
+    @State private var editHexInput: String = ""
+
+    public init(store: DebugStore) {
+        self.store = store
+    }
+
+    private var filteredRegisters: [RegisterValue] {
+        guard let group = selectedGroup else { return store.registers }
+        return store.registers.filter { $0.group == group }
+    }
+
+    private var primaryFlagRegister: RegisterValue? {
+        store.registers.first { $0.group == .flags }
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            // Filter bar
+            HStack(spacing: 6) {
+                Text("Registers")
+                    .font(.headline)
+                Spacer()
+                Picker("", selection: $selectedGroup) {
+                    Text("All").tag(RegisterGroup?.none)
+                    Text("GPR").tag(RegisterGroup?.some(.general))
+                    Text("System").tag(RegisterGroup?.some(.system))
+                    Text("Flags").tag(RegisterGroup?.some(.flags))
+                    Text("SIMD").tag(RegisterGroup?.some(.simd))
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 240)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color(nsColor: .windowBackgroundColor))
+
+            // Clickable Flag Bits Bar (OllyDbg/x64dbg style)
+            if let flagReg = primaryFlagRegister, let rawVal = flagReg.numericValue {
+                let bits = RegisterClassifier.decodeFlags(value: rawVal, architecture: store.architecture)
+                if !bits.isEmpty {
+                    Divider()
+                    HStack(spacing: 4) {
+                        if store.architecture == .aarch64 {
+                            Text(RegisterClassifier.decodeAArch64ExceptionLevel(cpsr: rawVal))
+                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.purple.opacity(0.25))
+                                .foregroundStyle(.purple)
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                        }
+                        ForEach(bits) { bit in
+                            Button {
+                                store.toggleFlagBit(registerName: flagReg.name, bit: bit)
+                            } label: {
+                                Text("\(bit.name)=\(bit.isSet ? "1" : "0")")
+                                    .font(.system(size: 10.5, weight: bit.isSet ? .bold : .regular, design: .monospaced))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(bit.isSet ? Color.orange.opacity(0.25) : Color.secondary.opacity(0.12))
+                                    .foregroundStyle(bit.isSet ? Color.orange : Color.secondary)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                            }
+                            .buttonStyle(.plain)
+                            .help("\(bit.description) — Click to toggle")
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                }
+            }
+
+            Divider()
+
+            ScrollView {
+                LazyVStack(spacing: 1) {
+                    ForEach(filteredRegisters) { reg in
+                        let isChanged = store.changedRegisterNames.contains(reg.name)
+                        HStack(spacing: 8) {
+                            Text(reg.name)
+                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(reg.group == .system ? Color.purple : Color.cyan)
+                                .frame(width: 78, alignment: .leading)
+
+                            Text(reg.formattedValue(pointerWidthBytes: store.architecture.pointerWidthBytes))
+                                .font(.system(size: 12, weight: isChanged ? .bold : .regular, design: .monospaced))
+                                .foregroundStyle(isChanged ? Color.orange : Color.primary)
+                                .textSelection(.enabled)
+
+                            if let note = reg.annotation {
+                                Text(note)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+
+                            Spacer()
+
+                            if let val = reg.numericValue, val >= 0x1000 {
+                                Button {
+                                    store.followInHex(Address(val))
+                                } label: {
+                                    Image(systemName: "memorychip")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Follow \(reg.name) in Hex Dump")
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3)
+                        .background(isChanged ? Color.orange.opacity(0.14) : Color.clear)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            store.inspectRegisterValue(reg)
+                            store.highlightedToken = reg.name
+                        }
+                        .onTapGesture(count: 2) {
+                            editingRegister = reg
+                            editHexInput = reg.rawHex
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .popover(item: $editingRegister) { reg in
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Edit Register $\(reg.name)")
+                    .font(.headline)
+                TextField("Hex value", text: $editHexInput)
+                    .font(.system(.body, design: .monospaced))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 220)
+                    .onSubmit {
+                        store.writeRegister(name: reg.name, hexValue: editHexInput)
+                        editingRegister = nil
+                    }
+                HStack {
+                    Spacer()
+                    Button("Cancel") { editingRegister = nil }
+                    Button("Apply") {
+                        store.writeRegister(name: reg.name, hexValue: editHexInput)
+                        editingRegister = nil
+                    }
+                    .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(12)
+        }
+    }
+}
+
+// MARK: - Locals & Watches Panel
+
+public struct LocalsAndWatchesPanel: View {
+    @Bindable var store: DebugStore
+    @State private var watchInput: String = ""
+
+    public init(store: DebugStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Locals & Watches")
+                    .font(.headline)
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+
+            Divider()
+
+            List {
+                Section("Locals") {
+                    if store.locals.isEmpty {
+                        Text("No local variables in current frame")
+                            .foregroundStyle(.secondary)
+                            .font(.caption)
+                    } else {
+                        OutlineGroup(store.locals, children: \.children) { node in
+                            variableRow(node)
+                        }
+                    }
+                }
+
+                Section("Watches") {
+                    ForEach(store.watches) { node in
+                        variableRow(node)
+                    }
+                    HStack {
+                        TextField("Add watch expression…", text: $watchInput)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, design: .monospaced))
+                            .onSubmit {
+                                store.addWatch(expression: watchInput)
+                                watchInput = ""
+                            }
+                        Button {
+                            store.addWatch(expression: watchInput)
+                            watchInput = ""
+                        } label: {
+                            Image(systemName: "plus.circle")
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+        }
+    }
+
+    @ViewBuilder
+    private func variableRow(_ node: VariableNode) -> some View {
+        let isChanged = store.changedVariableNames.contains(node.name)
+        HStack(spacing: 6) {
+            Text(node.name)
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.primary)
+            Text("=")
+                .foregroundStyle(.secondary)
+            Text(node.value)
+                .font(.system(size: 12, weight: isChanged ? .bold : .regular, design: .monospaced))
+                .foregroundStyle(isChanged ? Color.orange : Color.green)
+                .lineLimit(1)
+            Spacer()
+            Text(node.typeName)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.vertical, 1)
+    }
+}
+
+// MARK: - Call Stack & SMP vCPU Cores Panel
+
+public struct CallStackAndCoresPanel: View {
+    @Bindable var store: DebugStore
+
+    public init(store: DebugStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Call Stack & vCPUs")
+                    .font(.headline)
+                Spacer()
+                if !store.threads.isEmpty {
+                    Text("\(store.threads.count) core(s)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+
+            Divider()
+
+            List {
+                if !store.threads.isEmpty {
+                    Section("Threads / QEMU vCPUs") {
+                        ForEach(store.threads) { thread in
+                            HStack {
+                                Image(systemName: thread.isCurrent ? "cpu.fill" : "cpu")
+                                    .foregroundStyle(thread.isCurrent ? Color.accentColor : Color.secondary)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(thread.name)
+                                        .font(.system(size: 12, weight: thread.isCurrent ? .semibold : .regular))
+                                    if let fn = thread.functionName, let pc = thread.pc {
+                                        Text("\(fn) · \(pc.shortHex)")
+                                            .font(.system(size: 10.5, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+                            .onTapGesture { store.selectThread(thread) }
+                        }
+                    }
+                }
+
+                Section("Call Stack") {
+                    ForEach(store.stackFrames) { frame in
+                        let isSelected = frame.level == store.selectedFrameIndex
+                        HStack(spacing: 8) {
+                            Text("#\(frame.level)")
+                                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                .foregroundStyle(isSelected ? Color.yellow : Color.secondary)
+                                .frame(width: 24, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(frame.functionName)
+                                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular, design: .monospaced))
+                                HStack(spacing: 6) {
+                                    Text(frame.address.shortHex)
+                                    if let loc = frame.location {
+                                        Text("· \(loc.displayName)")
+                                    }
+                                }
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
+                        .onTapGesture { store.selectFrame(frame) }
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+        }
+    }
+}
+
+// MARK: - Dynamic Stack View (SP-Anchored)
+
+public struct StackViewPanel: View {
+    @Bindable var store: DebugStore
+
+    public init(store: DebugStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Dynamic Stack (\(store.architecture.stackPointerRegister.uppercased()))")
+                    .font(.caption.bold())
+                if let sp = store.stackPointerAddress {
+                    Text(sp.formattedHex(width: store.architecture.hexAddressWidth))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            Divider()
+
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    if let chunk = store.stackChunk {
+                        let wordSize = store.architecture.pointerWidthBytes
+                        let count = chunk.bytes.count / wordSize
+                        ForEach(0..<count, id: \.self) { idx in
+                            let offset = idx * wordSize
+                            let slotAddr = chunk.address.adding(Int64(offset))
+                            let wordVal = readWordLE(chunk.bytes, offset: offset, width: wordSize)
+                            HStack(spacing: 12) {
+                                Text(idx == 0 ? "SP→" : String(format: "+%02x", offset))
+                                    .font(.system(size: 11, weight: idx == 0 ? .bold : .regular, design: .monospaced))
+                                    .foregroundStyle(idx == 0 ? Color.yellow : Color.secondary)
+                                    .frame(width: 34, alignment: .trailing)
+
+                                Text(slotAddr.formattedHex(width: store.architecture.hexAddressWidth))
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+
+                                Text(Address(wordVal).formattedHex(width: store.architecture.hexAddressWidth))
+                                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(.primary)
+
+                                Spacer()
+
+                                if wordVal >= 0x1000 {
+                                    Button("Hex") { store.followInHex(Address(wordVal)) }
+                                        .buttonStyle(.borderless)
+                                        .font(.caption2)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 2)
+                            .background(idx == 0 ? Color.yellow.opacity(0.10) : Color.clear)
+                        }
+                    } else {
+                        Text("Stack memory unavailable")
+                            .foregroundStyle(.secondary)
+                            .padding(12)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
+    private func readWordLE(_ data: Data, offset: Int, width: Int) -> UInt64 {
+        var result: UInt64 = 0
+        for i in 0..<width where offset + i < data.count {
+            result |= UInt64(data[offset + i]) << UInt64(i * 8)
+        }
+        return result
+    }
+}
+
+// MARK: - Breakpoints & Memory Map Panels
+
+public struct BreakpointsPanel: View {
+    @Bindable var store: DebugStore
+    @State private var newLocation: String = ""
+    @State private var newKind: BreakpointKind = .hardware
+
+    public init(store: DebugStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Picker("", selection: $newKind) {
+                    ForEach(BreakpointKind.allCases) { kind in
+                        Text(kind.rawValue).tag(kind)
+                    }
+                }
+                .frame(width: 150)
+
+                TextField("Location (e.g. *0xffff800000102424, kmain, mmu.c:19)", text: $newLocation)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .onSubmit(addBP)
+
+                Button("Add", action: addBP)
+            }
+            .padding(8)
+
+            Divider()
+
+            List(store.breakpoints) { bp in
+                HStack(spacing: 10) {
+                    Toggle("", isOn: Binding(
+                        get: { bp.enabled },
+                        set: { store.setBreakpointEnabled(id: bp.id, enabled: $0) }
+                    ))
+                    .labelsHidden()
+
+                    Text("#\(bp.id)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Text(bp.kind.rawValue)
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(bp.kind == .hardware ? Color.purple.opacity(0.2) : Color.red.opacity(0.2))
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+
+                    Text(bp.symbol ?? bp.originalLocation)
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+
+                    if let addr = bp.address {
+                        Text(addr.shortHex)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text("hits: \(bp.hitCount)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Button(role: .destructive) {
+                        store.removeBreakpoint(id: bp.id)
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+        }
+    }
+
+    private func addBP() {
+        let trimmed = newLocation.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        store.addBreakpoint(BreakpointSpec(kind: newKind, location: trimmed))
+        newLocation = ""
+    }
+}
+
+public struct MemoryMapPanel: View {
+    @Bindable var store: DebugStore
+
+    public init(store: DebugStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        List(store.memoryRegions) { region in
+            HStack(spacing: 12) {
+                Text(region.permissions.badge)
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(region.permissions.contains(.execute) ? Color.blue.opacity(0.22) : Color.green.opacity(0.22))
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+
+                Text("\(region.start.shortHex) – \(region.end.shortHex)")
+                    .font(.system(size: 12, design: .monospaced))
+
+                Text(region.name)
+                    .font(.system(size: 12, weight: .medium))
+
+                if let phys = region.physicalBase {
+                    Text("phys: \(phys.shortHex)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Button("Hex") { store.followInHex(region.start, space: .virtual) }
+                    .buttonStyle(.borderless)
+                if region.permissions.contains(.execute) {
+                    Button("Disasm") { store.followInDisassembly(region.start) }
+                        .buttonStyle(.borderless)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Console & QEMU Monitor Panel
+
+public struct ConsolePanel: View {
+    @Bindable var store: DebugStore
+    @State private var input: String = ""
+    @State private var isMonitorMode: Bool = false
+
+    public init(store: DebugStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Picker("", selection: $isMonitorMode) {
+                    Text("GDB Console").tag(false)
+                    Text("QEMU Monitor").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 220)
+
+                if store.capabilities.contains(.monitorCommands) {
+                    Button("info mem") { store.executeMonitor("info mem") }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    Button("info registers") { store.executeMonitor("info registers") }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    Button("system_reset") { store.executeMonitor("system_reset") }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                Spacer()
+                Button("Clear") { store.consoleLines.removeAll() }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+
+            Divider()
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(store.consoleLines) { entry in
+                            Text(entry.text)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(color(for: entry.stream))
+                                .textSelection(.enabled)
+                                .id(entry.id)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                }
+                .background(Color(nsColor: NSColor(calibratedRed: 0.08, green: 0.09, blue: 0.11, alpha: 1.0)))
+                .onChange(of: store.consoleLines.count) { _, _ in
+                    if let last = store.consoleLines.last {
+                        proxy.scrollTo(last.id, anchor: .bottom)
+                    }
+                }
+            }
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Text(isMonitorMode ? "(qemu)" : "(gdb)")
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .foregroundStyle(isMonitorMode ? Color.purple : Color.accentColor)
+                TextField(isMonitorMode ? "Enter QEMU monitor command…" : "Enter GDB command…", text: $input)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, design: .monospaced))
+                    .onSubmit(submit)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func submit() {
+        let cmd = input
+        input = ""
+        if isMonitorMode {
+            store.executeMonitor(cmd)
+        } else {
+            store.executeConsole(cmd)
+        }
+    }
+
+    private func color(for stream: ConsoleStream) -> Color {
+        switch stream {
+        case .debugger: return .primary
+        case .target: return .green
+        case .monitor: return .purple
+        case .log: return .orange
+        }
+    }
+}
+
+// MARK: - Live Value Inspector Footer Bar
+
+public struct ValueInspectorFooter: View {
+    @Bindable var store: DebugStore
+
+    public init(store: DebugStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        HStack(spacing: 14) {
+            if !store.selectedInspectorBytes.isEmpty {
+                let val = readUInt64LE(store.selectedInspectorBytes)
+                Text(store.selectedInspectorLabel)
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.yellow)
+                Text("hex: \(Address(val).shortHex)")
+                Text("u64: \(val)")
+                Text("i64: \(Int64(bitPattern: val))")
+                Text("bin: \(String(val & 0xFFFF, radix: 2))")
+            } else if let pc = store.activePC {
+                Text("PC: \(pc.formattedHex(width: store.architecture.hexAddressWidth))")
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Ready — Press ⌘K for Command Palette")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let token = store.highlightedToken {
+                Button("Highlight: \(token) ✕") { store.highlightedToken = nil }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.yellow)
+            }
+            Text(store.architecture.displayName)
+                .foregroundStyle(.secondary)
+        }
+        .font(.system(size: 11, design: .monospaced))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func readUInt64LE(_ data: Data) -> UInt64 {
+        var v: UInt64 = 0
+        for (i, b) in data.prefix(8).enumerated() {
+            v |= UInt64(b) << UInt64(i * 8)
+        }
+        return v
+    }
+}

@@ -1,0 +1,586 @@
+import SwiftUI
+import Observation
+import DebuggerCore
+
+public struct MainWindowView: View {
+    @Bindable var store: DebugStore
+    @State private var hexAddressInput: String = ""
+
+    public init(store: DebugStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                workspaceContent
+                Divider()
+                ValueInspectorFooter(store: store)
+            }
+
+            if store.isCommandPalettePresented {
+                CommandPaletteOverlay(store: store)
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
+                Button { store.isConnectionSheetPresented = true } label: {
+                    Label("Connect", systemImage: store.status.isConnected ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle")
+                }
+                .help("Connect to GDB/MI3 or Mock Target (⌘⇧C)")
+
+                Button { store.navigateBack() } label: { Image(systemName: "chevron.left") }
+                    .disabled(!store.navigationHistory.canGoBack)
+                    .help("Navigate Back (⌘[)")
+                Button { store.navigateForward() } label: { Image(systemName: "chevron.right") }
+                    .disabled(!store.navigationHistory.canGoForward)
+                    .help("Navigate Forward (⌘])")
+            }
+
+            ToolbarItemGroup(placement: .principal) {
+                HStack(spacing: 6) {
+                    if store.status == .running {
+                        Button { store.interrupt() } label: {
+                            Image(systemName: "pause.fill")
+                        }
+                        .help("Pause Execution")
+                    } else {
+                        Button { store.continueExecution() } label: {
+                            Image(systemName: "play.fill")
+                                .foregroundStyle(.green)
+                        }
+                        .disabled(!store.status.isConnected)
+                        .help("Continue (F9)")
+                    }
+
+                    Divider().frame(height: 16)
+
+                    Button { store.stepOver(granularity: .sourceLine) } label: {
+                        Image(systemName: "arrow.uturn.right")
+                    }
+                    .disabled(!store.status.isPaused)
+                    .help("Step Over Source Line (F8)")
+
+                    Button { store.stepInto(granularity: .sourceLine) } label: {
+                        Image(systemName: "arrow.down.to.line")
+                    }
+                    .disabled(!store.status.isPaused)
+                    .help("Step Into Source Line (F7)")
+
+                    Button { store.stepOut() } label: {
+                        Image(systemName: "arrow.up.to.line")
+                    }
+                    .disabled(!store.status.isPaused)
+                    .help("Step Out (⇧F8)")
+
+                    Divider().frame(height: 16)
+
+                    Button("ni") { store.stepOver(granularity: .instruction) }
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .disabled(!store.status.isPaused)
+                        .help("Step Over Instruction (⌥F8)")
+
+                    Button("si") { store.stepInto(granularity: .instruction) }
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .disabled(!store.status.isPaused)
+                        .help("Step Into Instruction (⌥F7)")
+                }
+
+                statusBadge
+            }
+
+            ToolbarItemGroup(placement: .primaryAction) {
+                if store.capabilities.contains(.dynamicArchSwitch) {
+                    Menu {
+                        ForEach([TargetArchitecture.aarch64, .x86_64, .x86_32, .x86_16, .riscv64]) { arch in
+                            Button(arch.displayName) { store.setArchitecture(arch) }
+                        }
+                    } label: {
+                        Label(store.architecture.displayName, systemImage: "cpu")
+                    }
+                    .help("Switch Target Architecture / CPU Mode")
+                }
+
+                Picker("Perspective", selection: $store.perspective) {
+                    ForEach(WorkspacePerspective.allCases) { p in
+                        Text(p.title).tag(p)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 210)
+                .help("Switch Workspace Perspective (⌘1 / ⌘2 / ⌘3)")
+
+                Button { store.isCommandPalettePresented.toggle() } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+                .help("Command Palette (⌘K)")
+            }
+        }
+        .sheet(isPresented: $store.isConnectionSheetPresented) {
+            ConnectionSheet(store: store)
+        }
+        .frame(minWidth: 1100, minHeight: 720)
+    }
+
+    @ViewBuilder
+    private var statusBadge: some View {
+        let color: Color = {
+            switch store.status {
+            case .paused: return .orange
+            case .running: return .green
+            case .error: return .red
+            default: return .secondary
+            }
+        }()
+
+        HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(store.sessionInfo?.targetTitle ?? "No Target")
+                .font(.system(size: 11.5, weight: .medium))
+            Text("· \(store.status.label)")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 3)
+        .background(color.opacity(0.14))
+        .clipShape(Capsule())
+    }
+
+    @ViewBuilder
+    private var workspaceContent: some View {
+        switch store.perspective {
+        case .sourceFirst:
+            VSplitView {
+                HSplitView {
+                    sourcePane
+                        .frame(minWidth: 520)
+                    VSplitView {
+                        LocalsAndWatchesPanel(store: store)
+                        CallStackAndCoresPanel(store: store)
+                    }
+                    .frame(minWidth: 280, idealWidth: 340, maxWidth: 460)
+                }
+                bottomDrawer
+                    .frame(minHeight: 180, idealHeight: 230)
+            }
+
+        case .hybrid:
+            VSplitView {
+                HSplitView {
+                    sourcePane
+                        .frame(minWidth: 340)
+                    disassemblyPane
+                        .frame(minWidth: 400)
+                    VSplitView {
+                        RegistersPanel(store: store)
+                        LocalsAndWatchesPanel(store: store)
+                    }
+                    .frame(minWidth: 280, idealWidth: 340, maxWidth: 460)
+                }
+                bottomDrawer
+                    .frame(minHeight: 180, idealHeight: 230)
+            }
+
+        case .reversing:
+            VSplitView {
+                HSplitView {
+                    disassemblyPane
+                        .frame(minWidth: 520)
+                    RegistersPanel(store: store)
+                        .frame(minWidth: 320, idealWidth: 380)
+                }
+                HSplitView {
+                    hexPane
+                        .frame(minWidth: 480)
+                    VSplitView {
+                        StackViewPanel(store: store)
+                        CallStackAndCoresPanel(store: store)
+                    }
+                    .frame(minWidth: 320, idealWidth: 380)
+                }
+                .frame(minHeight: 220, idealHeight: 280)
+            }
+        }
+    }
+
+    // MARK: - Sub-Panes
+
+    private var sourcePane: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Image(systemName: "doc.text")
+                    .foregroundStyle(.secondary)
+                Text(store.activeSourceFile ?? "No Source Loaded")
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                Spacer()
+                if let line = store.activeSourceLine {
+                    Text("Line \(line)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color(nsColor: .windowBackgroundColor))
+
+            Divider()
+
+            let bpLines = Set(store.breakpoints.compactMap { bp -> Int? in
+                guard bp.location?.file == store.activeSourceFile else { return nil }
+                return bp.location?.line
+            })
+            let inlineMap: [Int: String] = {
+                guard let activeLine = store.activeSourceLine, !store.locals.isEmpty else { return [:] }
+                let summary = store.locals.prefix(3).map { "\($0.name)=\($0.value)" }.joined(separator: ", ")
+                return [activeLine: summary]
+            }()
+
+            SourceCanvasView(
+                filePath: store.activeSourceFile ?? "",
+                lines: store.activeSourceLines,
+                activeLine: store.activeSourceLine,
+                highlightedLine: store.highlightedSourceLine,
+                breakpointLines: bpLines,
+                inlineValues: inlineMap,
+                onToggleBreakpoint: { line in
+                    if let file = store.activeSourceFile {
+                        store.toggleSourceBreakpoint(file: file, line: line)
+                    }
+                },
+                onSelectLine: { line in
+                    store.selectSourceLine(line)
+                }
+            )
+        }
+    }
+
+    private var disassemblyPane: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    .foregroundStyle(.secondary)
+                Text("Disassembly")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Picker("", selection: Binding(
+                    get: { store.disassemblyMode },
+                    set: { store.setDisassemblyMode($0) }
+                )) {
+                    ForEach(DisassemblyMode.allCases) { m in
+                        Text(m.rawValue).tag(m)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 150)
+
+                Toggle("Bytes", isOn: $store.showOpcodes)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color(nsColor: .windowBackgroundColor))
+
+            Divider()
+
+            let bpAddrs = Set(store.breakpoints.compactMap(\.address))
+            DisassemblyCanvasView(
+                items: store.disassemblyItems,
+                branchArrows: store.branchArrows,
+                activePC: store.activePC,
+                selectedAddress: store.selectedDisasmAddress,
+                highlightedSourceLine: store.highlightedSourceLine,
+                highlightedToken: store.highlightedToken,
+                breakpointAddresses: bpAddrs,
+                showOpcodes: store.showOpcodes,
+                addressWidth: store.architecture.hexAddressWidth,
+                onSelectInstruction: { store.selectDisassemblyInstruction($0) },
+                onToggleBreakpoint: { store.toggleAddressBreakpoint(address: $0) },
+                onHighlightToken: { store.highlightedToken = $0 },
+                onFollowAddress: { store.followInDisassembly($0) }
+            )
+        }
+    }
+
+    private var hexPane: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                TextField("Address or expr (e.g. 0xffff800000208000 or x0)", text: $hexAddressInput)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .frame(maxWidth: 280)
+                    .onSubmit {
+                        if let addr = Address(hexString: hexAddressInput) {
+                            store.followInHex(addr)
+                        } else {
+                            store.hexLockExpression = hexAddressInput
+                            Task { await store.refreshHexMemory() }
+                        }
+                    }
+
+                if store.capabilities.contains(.physicalMemoryRead) {
+                    Picker("", selection: $store.hexMemorySpace) {
+                        ForEach(MemorySpace.allCases) { sp in
+                            Text(sp.rawValue).tag(sp)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 140)
+                    .onChange(of: store.hexMemorySpace) { _, _ in
+                        Task { await store.refreshHexMemory() }
+                    }
+                }
+
+                Spacer()
+                Text(store.hexBaseAddress.shortHex)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+
+            Divider()
+
+            HexGridView(
+                chunk: store.hexChunk,
+                changedOffsets: store.changedHexOffsets,
+                addressWidth: store.architecture.hexAddressWidth,
+                onSelectBytes: { bytes, label in
+                    store.selectedInspectorBytes = bytes
+                    store.selectedInspectorLabel = label
+                }
+            )
+        }
+    }
+
+    private var bottomDrawer: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                ForEach(BottomDrawerTab.allCases) { tab in
+                    Button {
+                        store.activeBottomTab = tab
+                    } label: {
+                        Text(tab.rawValue)
+                            .font(.system(size: 11.5, weight: store.activeBottomTab == tab ? .semibold : .regular))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(store.activeBottomTab == tab ? Color.accentColor.opacity(0.22) : Color.clear)
+                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color(nsColor: .windowBackgroundColor))
+
+            Divider()
+
+            switch store.activeBottomTab {
+            case .hex:
+                hexPane
+            case .stack:
+                StackViewPanel(store: store)
+            case .console:
+                ConsolePanel(store: store)
+            case .breakpoints:
+                BreakpointsPanel(store: store)
+            case .memoryMap:
+                MemoryMapPanel(store: store)
+            }
+        }
+    }
+}
+
+// MARK: - Connection Sheet (Mock + GDB/MI3 Remote QEMU/SSH)
+
+public struct ConnectionSheet: View {
+    @Bindable var store: DebugStore
+    @State private var config: TargetConnectionConfig = TargetConnectionConfig()
+
+    public init(store: DebugStore) {
+        self.store = store
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Connect Debugger Backend")
+                .font(.title2.bold())
+
+            Form {
+                Picker("Backend Driver", selection: $config.backendID) {
+                    ForEach(store.registry.allDescriptors()) { desc in
+                        Text(desc.displayName).tag(desc.id)
+                    }
+                }
+
+                if config.backendID == "mock" {
+                    Picker("Kernel Fixture", selection: $config.fixtureID) {
+                        Text("QEMU AArch64 Kernel (MMU Setup)").tag("aarch64-kernel-boot")
+                        Text("QEMU x86-64 Kernel (Page Fault Handler)").tag("x86_64-kernel-paging")
+                    }
+                } else {
+                    Picker("Transport", selection: $config.transport) {
+                        Text("Remote TCP (QEMU / gdbserver)").tag(TargetConnectionConfig.TransportKind.remoteTCP)
+                        Text("SSH Remote GDB").tag(TargetConnectionConfig.TransportKind.sshRemote)
+                    }
+                    TextField("GDB Binary", text: $config.gdbBinaryPath)
+                        .font(.system(.body, design: .monospaced))
+                    if config.transport == .sshRemote {
+                        TextField("SSH Target (user@host)", text: $config.sshTarget)
+                            .font(.system(.body, design: .monospaced))
+                    }
+                    HStack {
+                        TextField("Host", text: $config.host)
+                        TextField("Port", value: $config.port, format: .number)
+                            .frame(width: 90)
+                    }
+                    TextField("ELF Symbol File (optional)", text: $config.symbolFilePath)
+                        .font(.system(.body, design: .monospaced))
+                    Picker("Architecture", selection: $config.architecture) {
+                        ForEach([TargetArchitecture.aarch64, .x86_64, .x86_32, .x86_16, .riscv64]) { arch in
+                            Text(arch.displayName).tag(arch)
+                        }
+                    }
+                    Toggle("Use extended-remote", isOn: $config.useExtendedRemote)
+                }
+            }
+            .formStyle(.grouped)
+
+            HStack {
+                if store.status.isConnected {
+                    Button("Disconnect", role: .destructive) {
+                        Task { await store.disconnect(killTarget: false) }
+                        store.isConnectionSheetPresented = false
+                    }
+                }
+                Spacer()
+                Button("Cancel") { store.isConnectionSheetPresented = false }
+                Button("Connect") {
+                    store.isConnectionSheetPresented = false
+                    Task { await store.connect(config: config) }
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+        .onAppear { config = store.connectionConfig }
+    }
+}
+
+// MARK: - Command Palette Overlay (Cmd+K)
+
+public struct CommandPaletteOverlay: View {
+    @Bindable var store: DebugStore
+    @State private var query: String = ""
+
+    public init(store: DebugStore) {
+        self.store = store
+    }
+
+    private struct PaletteAction: Identifiable {
+        let id = UUID()
+        let title: String
+        let subtitle: String
+        let perform: () -> Void
+    }
+
+    private var actions: [PaletteAction] {
+        var list: [PaletteAction] = [
+            PaletteAction(title: "Switch to Source Perspective (⌘1)", subtitle: "Calm source-first layout") { store.perspective = .sourceFirst },
+            PaletteAction(title: "Switch to Hybrid Perspective (⌘2)", subtitle: "Synced Source + Disassembly + Registers") { store.perspective = .hybrid },
+            PaletteAction(title: "Switch to Low-Level Perspective (⌘3)", subtitle: "Classic OllyDbg/x64dbg 4-pane layout") { store.perspective = .reversing },
+            PaletteAction(title: "Step Over Instruction (ni)", subtitle: "Execute next machine instruction") { store.stepOver(granularity: .instruction) },
+            PaletteAction(title: "Step Into Instruction (si)", subtitle: "Step into next machine instruction") { store.stepInto(granularity: .instruction) },
+            PaletteAction(title: "Toggle Mixed Source/Disassembly", subtitle: "Interleave source lines inside disassembly") {
+                store.setDisassemblyMode(store.disassemblyMode == .mixedSourceAndAssembly ? .assemblyOnly : .mixedSourceAndAssembly)
+            },
+            PaletteAction(title: "QEMU Monitor: info mem", subtitle: "Dump live MMU page table mappings") {
+                store.activeBottomTab = .console
+                store.executeMonitor("info mem")
+            },
+            PaletteAction(title: "QEMU Monitor: system_reset", subtitle: "Reset QEMU virtual machine") {
+                store.executeMonitor("system_reset")
+            },
+            PaletteAction(title: "Connect / Switch Backend (⌘⇧C)", subtitle: "Open backend connection dialog") {
+                store.isConnectionSheetPresented = true
+            }
+        ]
+
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let addr = Address(hexString: trimmed) {
+            list.insert(PaletteAction(title: "Jump Disassembly to \(addr.shortHex)", subtitle: "Follow address in Disassembly") {
+                store.followInDisassembly(addr)
+            }, at: 0)
+            list.insert(PaletteAction(title: "Inspect Hex at \(addr.shortHex)", subtitle: "Open address in Hex Dump") {
+                store.followInHex(addr)
+            }, at: 1)
+        }
+
+        if trimmed.isEmpty { return list }
+        return list.filter {
+            $0.title.localizedCaseInsensitiveContains(trimmed) || $0.subtitle.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
+
+    public var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.opacity(0.35)
+                .ignoresSafeArea()
+                .onTapGesture { store.isCommandPalettePresented = false }
+
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("Type a command or hex address (0x…)…", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 14))
+                        .onSubmit {
+                            if let first = actions.first {
+                                first.perform()
+                                store.isCommandPalettePresented = false
+                            }
+                        }
+                }
+                .padding(12)
+
+                Divider()
+
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(actions) { action in
+                            Button {
+                                action.perform()
+                                store.isCommandPalettePresented = false
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(action.title)
+                                        .font(.system(size: 13, weight: .medium))
+                                    Text(action.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .frame(maxHeight: 320)
+            }
+            .frame(width: 520)
+            .background(.regularMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .shadow(radius: 20)
+            .padding(.top, 70)
+        }
+        .onExitCommand { store.isCommandPalettePresented = false }
+    }
+}

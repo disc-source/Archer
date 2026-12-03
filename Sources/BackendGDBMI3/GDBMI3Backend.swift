@@ -1,0 +1,767 @@
+import Foundation
+import DebuggerCore
+
+/// Production GDB/MI3 backend tailored for QEMU, OSDev, embedded, and remote/cross GDB targets.
+public actor GDBMI3Backend: DebuggerBackend {
+    public nonisolated let id: String = "gdb-mi3"
+    public nonisolated let displayName: String = "GDB/MI3 (Remote / Cross / QEMU)"
+    public nonisolated let capabilities: BackendCapabilities = [
+        .hardwareBreakpoints,
+        .hardwareWatchpoints,
+        .mixedDisassembly,
+        .memoryWrite,
+        .registerWrite,
+        .setNextStatement,
+        .rawConsole,
+        .monitorCommands,
+        .physicalMemoryRead,
+        .dynamicArchSwitch,
+        .symbolRelocation
+    ]
+
+    public nonisolated let events: AsyncStream<DebugEvent>
+    private let eventContinuation: AsyncStream<DebugEvent>.Continuation
+
+    private let transport = MI3Transport()
+    private var readerTask: Task<Void, Never>?
+    private var registerNames: [String] = []
+    private var currentArch: TargetArchitecture = .aarch64
+    private var activeWatches: [String: String] = [:] // handle -> expression
+    private var isConnected = false
+
+    public static var descriptor: BackendDescriptor {
+        BackendDescriptor(
+            id: "gdb-mi3",
+            displayName: "GDB/MI3 (Remote / Cross / QEMU)",
+            subtitle: "Connect to QEMU stubs, gdbserver, OpenOCD, or SSH GDB via MI3",
+            capabilities: [
+                .hardwareBreakpoints, .hardwareWatchpoints, .mixedDisassembly,
+                .memoryWrite, .registerWrite, .setNextStatement, .rawConsole,
+                .monitorCommands, .physicalMemoryRead, .dynamicArchSwitch, .symbolRelocation
+            ],
+            factory: { GDBMI3Backend() }
+        )
+    }
+
+    public init() {
+        var cont: AsyncStream<DebugEvent>.Continuation!
+        self.events = AsyncStream<DebugEvent> { continuation in
+            cont = continuation
+        }
+        self.eventContinuation = cont
+    }
+
+    // MARK: - Session Lifecycle
+
+    public func connect(config: TargetConnectionConfig) async throws -> SessionInfo {
+        let executable: String
+        let args: [String]
+
+        switch config.transport {
+        case .sshRemote:
+            executable = "/usr/bin/ssh"
+            args = [config.sshTarget, config.gdbBinaryPath, "--interpreter=mi3", "--quiet", "--nx"]
+        default:
+            executable = config.gdbBinaryPath
+            args = ["--interpreter=mi3", "--quiet", "--nx"]
+        }
+
+        try await transport.start(
+            executable: executable,
+            arguments: args,
+            workingDirectory: config.workingDirectory.isEmpty ? nil : config.workingDirectory
+        )
+
+        startRecordPump()
+        isConnected = true
+        currentArch = config.architecture
+
+        // Prevent GDB from hanging on interactive debuginfod prompts or pagination
+        _ = try? await runMI("-gdb-set pagination off")
+        _ = try? await runMI("-gdb-set confirm off")
+        _ = try? await runMI("-gdb-set debuginfod enabled off")
+
+        if config.architecture != .unknown {
+            _ = try? await runMI("-gdb-set architecture \(config.architecture.rawValue)")
+        }
+
+        if config.architecture == .x86_64 || config.architecture == .x86_32 || config.architecture == .x86_16 {
+            _ = try? await runMI("-gdb-set disassembly-flavor \(config.disassemblySyntax.rawValue)")
+        }
+
+        if !config.symbolFilePath.isEmpty {
+            try await loadSymbols(path: config.symbolFilePath, textOffset: config.symbolTextOffset)
+        }
+
+        switch config.transport {
+        case .remoteTCP:
+            let mode = config.useExtendedRemote ? "extended-remote" : "remote"
+            _ = try await runMI("-target-select \(mode) \(config.host):\(config.port)")
+        case .sshRemote, .localProcess, .mockFixture:
+            if !config.host.isEmpty && config.port > 0 && config.transport == .sshRemote {
+                let mode = config.useExtendedRemote ? "extended-remote" : "remote"
+                _ = try? await runMI("-target-select \(mode) \(config.host):\(config.port)")
+            }
+        }
+
+        try await refreshRegisterNames()
+
+        let frames = (try? await fetchStackFrames(threadID: nil, range: 0..<1)) ?? []
+        let initialPC = frames.first?.address
+        let title: String
+        if !config.symbolFilePath.isEmpty {
+            title = (config.symbolFilePath as NSString).lastPathComponent + " (\(config.host):\(config.port))"
+        } else {
+            title = "Remote \(config.host):\(config.port)"
+        }
+
+        let info = SessionInfo(
+            backendID: id,
+            targetTitle: title,
+            architecture: currentArch,
+            initialPC: initialPC,
+            isRemote: config.transport != .localProcess
+        )
+        eventContinuation.yield(.connected(info))
+        if let pc = initialPC {
+            eventContinuation.yield(.stopped(StopInfo(
+                reason: .paused,
+                address: pc,
+                location: frames.first?.location,
+                functionName: frames.first?.functionName
+            )))
+        }
+        return info
+    }
+
+    public func disconnect(killTarget: Bool) async throws {
+        if isConnected {
+            if killTarget {
+                _ = try? await runMI("-interpreter-exec console \"kill\"")
+            } else {
+                _ = try? await runMI("-target-detach")
+            }
+        }
+        readerTask?.cancel()
+        readerTask = nil
+        await transport.stop()
+        isConnected = false
+        registerNames.removeAll()
+        activeWatches.removeAll()
+        eventContinuation.yield(.disconnected(reason: "Disconnected"))
+    }
+
+    public func loadSymbols(path: String, textOffset: Address?) async throws {
+        let escaped = escapeMI(path)
+        if let offset = textOffset {
+            _ = try await runMI("-interpreter-exec console \"add-symbol-file \\\"\(escaped)\\\" \(offset.shortHex)\"")
+        } else {
+            _ = try await runMI("-file-exec-and-symbols \"\(escaped)\"")
+        }
+        let name = (path as NSString).lastPathComponent
+        eventContinuation.yield(.symbolsLoaded(SymbolModule(name: name, path: path, baseAddress: textOffset, hasDebugSymbols: true)))
+    }
+
+    public func setArchitecture(_ arch: TargetArchitecture) async throws {
+        guard arch != .unknown else { return }
+        _ = try await runMI("-gdb-set architecture \(arch.rawValue)")
+        currentArch = arch
+        try await refreshRegisterNames()
+    }
+
+    public func setDisassemblySyntax(_ syntax: DisassemblySyntax) async throws {
+        _ = try? await runMI("-gdb-set disassembly-flavor \(syntax.rawValue)")
+    }
+
+    // MARK: - Execution Control
+
+    public func continueExecution() async throws {
+        _ = try await runMI("-exec-continue")
+    }
+
+    public func interrupt() async throws {
+        await transport.sendInterruptSignal()
+        _ = try? await runMI("-exec-interrupt")
+    }
+
+    public func stepOver(granularity: StepGranularity) async throws {
+        switch granularity {
+        case .sourceLine:
+            _ = try await runMI("-exec-next")
+        case .instruction:
+            _ = try await runMI("-exec-next-instruction")
+        }
+    }
+
+    public func stepInto(granularity: StepGranularity) async throws {
+        switch granularity {
+        case .sourceLine:
+            _ = try await runMI("-exec-step")
+        case .instruction:
+            _ = try await runMI("-exec-step-instruction")
+        }
+    }
+
+    public func stepOut() async throws {
+        _ = try await runMI("-exec-finish")
+    }
+
+    public func runToAddress(_ address: Address) async throws {
+        _ = try await runMI("-break-insert -t *\(address.shortHex)")
+        _ = try await runMI("-exec-continue")
+    }
+
+    public func setProgramCounter(_ address: Address) async throws {
+        let pcReg = currentArch.programCounterRegister
+        _ = try await runMI("-gdb-set $\(pcReg)=\(address.shortHex)")
+    }
+
+    // MARK: - Breakpoints & Watchpoints
+
+    public func addBreakpoint(_ spec: BreakpointSpec) async throws -> Breakpoint {
+        switch spec.kind {
+        case .watchWrite, .watchRead, .watchAccess:
+            let flag: String
+            switch spec.kind {
+            case .watchWrite: flag = ""
+            case .watchRead: flag = "-r "
+            case .watchAccess: flag = "-a "
+            default: flag = ""
+            }
+            let resp = try await runMI("-break-watch \(flag)\(spec.location)")
+            let wpt = resp.results["wpt"]?.tupleValue ?? resp.results["hw-rwpt"]?.tupleValue ?? resp.results["hw-awpt"]?.tupleValue
+            let num = wpt?["number"]?.stringValue ?? UUID().uuidString
+            return Breakpoint(
+                id: num,
+                kind: spec.kind,
+                originalLocation: spec.location,
+                enabled: true,
+                condition: spec.condition
+            )
+
+        case .software, .hardware, .logpoint:
+            var flags: [String] = []
+            if spec.kind == .hardware { flags.append("-h") }
+            if spec.temporary { flags.append("-t") }
+            if let cond = spec.condition, !cond.isEmpty {
+                flags.append("-c \"\(escapeMI(cond))\"")
+            }
+            let flagStr = flags.isEmpty ? "" : flags.joined(separator: " ") + " "
+            let resp = try await runMI("-break-insert \(flagStr)\(spec.location)")
+            guard let bkptTuple = resp.results["bkpt"]?.tupleValue else {
+                throw BackendError.protocolError("Missing bkpt tuple in -break-insert response")
+            }
+            var bp = parseBreakpointTuple(bkptTuple, overrideKind: spec.kind, logMessage: spec.logMessage)
+            if spec.kind == .logpoint, let msg = spec.logMessage {
+                let escaped = escapeMI(msg)
+                _ = try? await runMI("-break-commands \(bp.id) \"printf \\\"\(escaped)\\\\n\\\"\" \"continue\"")
+                bp.logMessage = msg
+            }
+            return bp
+        }
+    }
+
+    public func removeBreakpoint(id: String) async throws {
+        _ = try await runMI("-break-delete \(id)")
+    }
+
+    public func setBreakpointEnabled(id: String, enabled: Bool) async throws {
+        _ = try await runMI(enabled ? "-break-enable \(id)" : "-break-disable \(id)")
+    }
+
+    public func setBreakpointCondition(id: String, condition: String?) async throws {
+        let expr = condition ?? ""
+        _ = try await runMI("-break-condition \(id) \(expr)")
+    }
+
+    public func listBreakpoints() async throws -> [Breakpoint] {
+        let resp = try await runMI("-break-list")
+        guard let body = resp.results["BreakpointTable"]?["body"] else { return [] }
+        var out: [Breakpoint] = []
+        if let named = body.namedListValue {
+            for (_, value) in named {
+                if let tuple = value.tupleValue {
+                    out.append(parseBreakpointTuple(tuple))
+                }
+            }
+        }
+        return out
+    }
+
+    // MARK: - Threads, Stack, Registers
+
+    public func fetchThreads() async throws -> [ThreadInfo] {
+        let resp = try await runMI("-thread-info")
+        let currentID = resp.results["current-thread-id"]?.stringValue
+        guard let list = resp.results["threads"]?.listValue else { return [] }
+
+        return list.compactMap { entry -> ThreadInfo? in
+            guard let t = entry.tupleValue, let id = t["id"]?.stringValue else { return nil }
+            let targetID = t["target-id"]?.stringValue ?? "CPU \(id)"
+            let name = t["name"]?.stringValue ?? targetID
+            let state = t["state"]?.stringValue ?? "stopped"
+            let core = t["core"]?.stringValue
+            let frame = t["frame"]?.tupleValue
+            let pc = frame?["addr"]?.stringValue.flatMap(Address.init(hexString:))
+            let fn = frame?["func"]?.stringValue
+            return ThreadInfo(
+                id: id,
+                name: name,
+                targetID: targetID,
+                state: state,
+                core: core,
+                pc: pc,
+                functionName: fn,
+                isCurrent: id == currentID
+            )
+        }
+    }
+
+    public func selectThread(id: String) async throws {
+        _ = try await runMI("-thread-select \(id)")
+    }
+
+    public func fetchStackFrames(threadID: String?, range: Range<Int>) async throws -> [StackFrame] {
+        let threadFlag = threadID.map { "--thread \($0) " } ?? ""
+        let low = range.lowerBound
+        let high = max(low, range.upperBound - 1)
+        let resp = try await runMI("-stack-list-frames \(threadFlag)\(low) \(high)")
+
+        guard let stack = resp.results["stack"]?.namedListValue else { return [] }
+        return stack.compactMap { (_, val) -> StackFrame? in
+            guard let t = val.tupleValue,
+                  let levelStr = t["level"]?.stringValue, let level = Int(levelStr),
+                  let addrStr = t["addr"]?.stringValue, let addr = Address(hexString: addrStr)
+            else { return nil }
+
+            let fn = t["func"]?.stringValue ?? "??"
+            let file = t["file"]?.stringValue
+            let full = t["fullname"]?.stringValue ?? file
+            let line = t["line"]?.stringValue.flatMap(Int.init)
+            let loc = (file != nil && line != nil) ? SourceLocation(file: file!, fullPath: full, line: line!) : nil
+            let arch = t["arch"]?.stringValue.map(TargetArchitecture.fromGDBString)
+            return StackFrame(level: level, address: addr, functionName: fn, location: loc, architecture: arch)
+        }
+    }
+
+    public func fetchRegisters(threadID: String?, frameIndex: Int) async throws -> [RegisterValue] {
+        if registerNames.isEmpty {
+            try await refreshRegisterNames()
+        }
+        let threadFlag = threadID.map { "--thread \($0) " } ?? ""
+        let resp = try await runMI("-data-list-register-values \(threadFlag)--frame \(frameIndex) x")
+        guard let values = resp.results["register-values"]?.listValue else { return [] }
+
+        var out: [RegisterValue] = []
+        for entry in values {
+            guard let tuple = entry.tupleValue,
+                  let numStr = tuple["number"]?.stringValue, let num = Int(numStr),
+                  let valStr = tuple["value"]?.stringValue,
+                  num >= 0, num < registerNames.count
+            else { continue }
+
+            let name = registerNames[num]
+            guard !name.isEmpty else { continue }
+            let group = RegisterClassifier.classify(name: name, architecture: currentArch)
+            out.append(RegisterValue(number: num, name: name, rawHex: valStr, group: group))
+        }
+        return out
+    }
+
+    public func writeRegister(name: String, hexValue: String) async throws {
+        _ = try await runMI("-gdb-set $\(name)=\(hexValue)")
+    }
+
+    // MARK: - Disassembly
+
+    public func disassemble(range: DisassemblyRange, mode: DisassemblyMode) async throws -> [DisassemblyItem] {
+        let modeNum = (mode == .mixedSourceAndAssembly) ? 5 : 2
+        let cmd: String
+        switch range {
+        case .aroundAddress(let addr, let before, let after):
+            let start = addr.rawValue > before ? Address(addr.rawValue - before) : Address(0)
+            let end = Address(addr.rawValue &+ after)
+            cmd = "-data-disassemble -s \(start.shortHex) -e \(end.shortHex) -- \(modeNum)"
+        case .addressRange(let start, let end):
+            cmd = "-data-disassemble -s \(start.shortHex) -e \(end.shortHex) -- \(modeNum)"
+        case .sourceFile(let path, let line, let limit):
+            cmd = "-data-disassemble -f \"\(escapeMI(path))\" -l \(line) -n \(limit) -- \(modeNum)"
+        }
+
+        let resp = try await runMI(cmd)
+        guard let insnsVal = resp.results["asm_insns"] else { return [] }
+
+        if let named = insnsVal.namedListValue {
+            var items: [DisassemblyItem] = []
+            for (_, groupVal) in named {
+                guard let group = groupVal.tupleValue else { continue }
+                let file = group["fullname"]?.stringValue ?? group["file"]?.stringValue ?? ""
+                let line = group["line"]?.stringValue.flatMap(Int.init) ?? 0
+                if mode == .mixedSourceAndAssembly && !file.isEmpty && line > 0 {
+                    items.append(DisassemblyItem(sourceFile: file, line: line))
+                }
+                if let subList = group["line_asm_insn"]?.listValue {
+                    for sub in subList {
+                        if let t = sub.tupleValue, let ins = parseInstructionTuple(t, sourceFile: file, sourceLine: line) {
+                            items.append(DisassemblyItem(instruction: ins))
+                        }
+                    }
+                }
+            }
+            return items
+        } else if let flat = insnsVal.listValue {
+            return flat.compactMap { entry in
+                guard let t = entry.tupleValue, let ins = parseInstructionTuple(t) else { return nil }
+                return DisassemblyItem(instruction: ins)
+            }
+        }
+        return []
+    }
+
+    // MARK: - Memory & Regions (Virtual + QEMU Physical)
+
+    public func readMemory(address: Address, count: Int, space: MemorySpace) async throws -> MemoryChunk {
+        switch space {
+        case .virtual:
+            let resp = try await runMI("-data-read-memory-bytes \(address.shortHex) \(count)")
+            guard let list = resp.results["memory"]?.listValue,
+                  let first = list.first?.tupleValue,
+                  let hexContents = first["contents"]?.stringValue
+            else {
+                return MemoryChunk(address: address, space: .virtual, bytes: Data(repeating: 0, count: count), unreadableOffsets: Set(0..<count))
+            }
+            let bytes = decodeHexBytes(hexContents)
+            return MemoryChunk(address: address, space: .virtual, bytes: bytes)
+
+        case .physical:
+            // QEMU monitor physical memory read: `monitor xp/<N>xb <addr>`
+            let raw = try await executeMonitorCommand("xp/\(count)xb \(address.shortHex)")
+            let parsed = parseQEMUPhysicalDump(raw, expectedCount: count)
+            return MemoryChunk(address: address, space: .physical, bytes: parsed)
+        }
+    }
+
+    public func writeMemory(address: Address, bytes: Data) async throws {
+        let hex = bytes.map { String(format: "%02x", $0) }.joined()
+        _ = try await runMI("-data-write-memory-bytes \(address.shortHex) \"\(hex)\"")
+    }
+
+    public func fetchMemoryRegions() async throws -> [MemoryRegion] {
+        // Combine ELF sections (`info files`) and optional QEMU MMU page mappings (`monitor info mem`)
+        var regions: [MemoryRegion] = []
+        if let infoFiles = try? await executeConsoleCommand("info files") {
+            regions.append(contentsOf: parseInfoFilesRegions(infoFiles))
+        }
+        if let qemuMem = try? await executeMonitorCommand("info mem") {
+            let mmuRegions = parseQEMUInfoMem(qemuMem)
+            if !mmuRegions.isEmpty {
+                regions.append(contentsOf: mmuRegions)
+            }
+        }
+        return regions
+    }
+
+    // MARK: - Variables & Expressions
+
+    public func fetchLocals(threadID: String?, frameIndex: Int) async throws -> [VariableNode] {
+        let threadFlag = threadID.map { "--thread \($0) " } ?? ""
+        let resp = try await runMI("-stack-list-variables \(threadFlag)--frame \(frameIndex) --simple-values")
+        guard let list = resp.results["variables"]?.listValue else { return [] }
+        return list.compactMap { entry -> VariableNode? in
+            guard let t = entry.tupleValue, let name = t["name"]?.stringValue else { return nil }
+            let typeName = t["type"]?.stringValue ?? "auto"
+            let value = t["value"]?.stringValue ?? "{...}"
+            let isStructLike = value == "{...}" || typeName.contains("*") || typeName.contains("struct")
+            return VariableNode(
+                id: "local:\(frameIndex):\(name)",
+                name: name,
+                expression: name,
+                typeName: typeName,
+                value: value,
+                childCount: isStructLike ? 1 : 0
+            )
+        }
+    }
+
+    public func createWatch(expression: String, frameIndex: Int) async throws -> VariableNode {
+        let escaped = escapeMI(expression)
+        let resp = try await runMI("-var-create - * \"\(escaped)\"")
+        let handle = resp.results["name"]?.stringValue ?? "var_\(UUID().uuidString.prefix(6))"
+        let value = resp.results["value"]?.stringValue ?? ""
+        let typeName = resp.results["type"]?.stringValue ?? ""
+        let numChild = resp.results["numchild"]?.stringValue.flatMap(Int.init) ?? 0
+        activeWatches[handle] = expression
+        return VariableNode(id: handle, name: expression, expression: expression, typeName: typeName, value: value, childCount: numChild)
+    }
+
+    public func expandVariable(id: String) async throws -> [VariableNode] {
+        // Lazily create a GDB var-object if expanding a local variable for the first time
+        let varHandle: String
+        if id.hasPrefix("local:") {
+            let expr = id.split(separator: ":", maxSplits: 2).last.map(String.init) ?? id
+            let created = try await createWatch(expression: expr, frameIndex: 0)
+            varHandle = created.id
+        } else {
+            varHandle = id
+        }
+
+        let resp = try await runMI("-var-list-children --all-values \"\(escapeMI(varHandle))\"")
+        guard let children = resp.results["children"]?.namedListValue else { return [] }
+        return children.compactMap { (_, val) -> VariableNode? in
+            guard let t = val.tupleValue, let handle = t["name"]?.stringValue else { return nil }
+            let exp = t["exp"]?.stringValue ?? handle
+            let typeName = t["type"]?.stringValue ?? ""
+            let value = t["value"]?.stringValue ?? "{...}"
+            let numChild = t["numchild"]?.stringValue.flatMap(Int.init) ?? 0
+            return VariableNode(id: handle, name: exp, expression: exp, typeName: typeName, value: value, childCount: numChild)
+        }
+    }
+
+    public func updateVariables() async throws -> [VariableDelta] {
+        let resp = try await runMI("-var-update --all-values *")
+        guard let changelist = resp.results["changelist"]?.listValue else { return [] }
+        return changelist.compactMap { entry -> VariableDelta? in
+            guard let t = entry.tupleValue,
+                  let name = t["name"]?.stringValue,
+                  let val = t["value"]?.stringValue
+            else { return nil }
+            return VariableDelta(id: name, newValue: val)
+        }
+    }
+
+    public func evaluateExpression(_ expr: String, frameIndex: Int) async throws -> EvalResult {
+        let escaped = escapeMI(expr)
+        let resp = try await runMI("-data-evaluate-expression --frame \(frameIndex) \"\(escaped)\"")
+        let val = resp.results["value"]?.stringValue ?? ""
+        return EvalResult(expression: expr, value: val)
+    }
+
+    // MARK: - Console & QEMU Monitor
+
+    public func executeConsoleCommand(_ command: String) async throws -> String {
+        let escaped = escapeMI(command)
+        let resp = try await runMI("-interpreter-exec console \"\(escaped)\"", captureConsole: true)
+        return resp.capturedConsole
+    }
+
+    public func executeMonitorCommand(_ command: String) async throws -> String {
+        let escaped = escapeMI("monitor \(command)")
+        let resp = try await runMI("-interpreter-exec console \"\(escaped)\"", captureConsole: true)
+        return resp.capturedConsole
+    }
+
+    // MARK: - Internal Helpers
+
+    private func runMI(_ command: String, captureConsole: Bool = false) async throws -> MI3CommandResponse {
+        let resp = try await transport.send(command, captureConsole: captureConsole)
+        if resp.isError {
+            throw BackendError.commandFailed(command: command, message: resp.errorMessage)
+        }
+        return resp
+    }
+
+    private func refreshRegisterNames() async throws {
+        let resp = try await runMI("-data-list-register-names")
+        if let list = resp.results["register-names"]?.listValue {
+            registerNames = list.map { $0.stringValue ?? "" }
+        }
+    }
+
+    private func startRecordPump() {
+        readerTask?.cancel()
+        readerTask = Task { [weak self] in
+            guard let self else { return }
+            for await record in self.transport.records {
+                await self.handleAsyncRecord(record)
+            }
+        }
+    }
+
+    private func handleAsyncRecord(_ record: MI3Record) {
+        switch record {
+        case .execAsync(_, let asyncClass, let results):
+            if asyncClass == "running" {
+                let tid = results["thread-id"]?.stringValue
+                eventContinuation.yield(.running(threadID: tid))
+            } else if asyncClass == "stopped" {
+                let stop = parseStopInfo(results)
+                eventContinuation.yield(.stopped(stop))
+            }
+        case .consoleStream(let text):
+            eventContinuation.yield(.consoleOutput(.debugger, text))
+        case .targetStream(let text):
+            eventContinuation.yield(.consoleOutput(.target, text))
+        case .logStream(let text):
+            eventContinuation.yield(.consoleOutput(.log, text))
+        case .notifyAsync(_, let cls, _):
+            if cls == "breakpoint-created" || cls == "breakpoint-modified" || cls == "breakpoint-deleted" {
+                Task {
+                    if let bps = try? await self.listBreakpoints() {
+                        self.eventContinuation.yield(.breakpointsChanged(bps))
+                    }
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    private func parseStopInfo(_ results: [String: MI3Value]) -> StopInfo {
+        let rawReason = results["reason"]?.stringValue ?? ""
+        let reason: StopReason
+        switch rawReason {
+        case "breakpoint-hit": reason = .breakpointHit
+        case "watchpoint-trigger", "read-watchpoint-trigger", "access-watchpoint-trigger": reason = .watchpointTrigger
+        case "end-stepping-range": reason = .endSteppingRange
+        case "function-finished": reason = .functionFinished
+        case "signal-received": reason = .signalReceived
+        case "exited", "exited-normally": reason = .exited
+        default: reason = .paused
+        }
+
+        let frame = results["frame"]?.tupleValue
+        let addr = frame?["addr"]?.stringValue.flatMap(Address.init(hexString:))
+        let fn = frame?["func"]?.stringValue
+        let file = frame?["file"]?.stringValue
+        let full = frame?["fullname"]?.stringValue ?? file
+        let line = frame?["line"]?.stringValue.flatMap(Int.init)
+        let loc = (file != nil && line != nil) ? SourceLocation(file: file!, fullPath: full, line: line!) : nil
+
+        if let archStr = frame?["arch"]?.stringValue {
+            let detected = TargetArchitecture.fromGDBString(archStr)
+            if detected != .unknown { currentArch = detected }
+        }
+
+        return StopInfo(
+            reason: reason,
+            address: addr,
+            threadID: results["thread-id"]?.stringValue,
+            location: loc,
+            functionName: fn,
+            breakpointID: results["bkptno"]?.stringValue,
+            signalName: results["signal-name"]?.stringValue,
+            signalMeaning: results["signal-meaning"]?.stringValue
+        )
+    }
+
+    private func parseBreakpointTuple(
+        _ t: [String: MI3Value],
+        overrideKind: BreakpointKind? = nil,
+        logMessage: String? = nil
+    ) -> Breakpoint {
+        let id = t["number"]?.stringValue ?? "?"
+        let rawType = t["type"]?.stringValue ?? ""
+        let kind: BreakpointKind = overrideKind ?? (rawType.contains("hw") ? .hardware : .software)
+        let addr = t["addr"]?.stringValue.flatMap(Address.init(hexString:))
+        let file = t["file"]?.stringValue
+        let full = t["fullname"]?.stringValue ?? file
+        let line = t["line"]?.stringValue.flatMap(Int.init)
+        let loc = (file != nil && line != nil) ? SourceLocation(file: file!, fullPath: full, line: line!) : nil
+        return Breakpoint(
+            id: id,
+            kind: kind,
+            address: addr,
+            location: loc,
+            symbol: t["func"]?.stringValue,
+            originalLocation: t["original-location"]?.stringValue ?? addr?.shortHex ?? "",
+            enabled: (t["enabled"]?.stringValue ?? "y") == "y",
+            condition: t["cond"]?.stringValue,
+            hitCount: t["times"]?.stringValue.flatMap(Int.init) ?? 0,
+            logMessage: logMessage
+        )
+    }
+
+    private func parseInstructionTuple(
+        _ t: [String: MI3Value],
+        sourceFile: String? = nil,
+        sourceLine: Int? = nil
+    ) -> DisassemblyInstruction? {
+        guard let addrStr = t["address"]?.stringValue, let addr = Address(hexString: addrStr),
+              let inst = t["inst"]?.stringValue else { return nil }
+        return DisassemblyInstruction(
+            address: addr,
+            opcodes: t["opcodes"]?.stringValue ?? "",
+            fullText: inst,
+            functionName: t["func-name"]?.stringValue,
+            functionOffset: t["offset"]?.stringValue.flatMap(Int.init),
+            sourceFile: sourceFile,
+            sourceLine: sourceLine
+        )
+    }
+
+    private func escapeMI(_ str: String) -> String {
+        str.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+    }
+
+    private func decodeHexBytes(_ hex: String) -> Data {
+        var data = Data()
+        data.reserveCapacity(hex.count / 2)
+        var idx = hex.startIndex
+        while idx < hex.endIndex {
+            let next = hex.index(idx, offsetBy: 2, limitedBy: hex.endIndex) ?? hex.endIndex
+            if let byte = UInt8(hex[idx..<next], radix: 16) {
+                data.append(byte)
+            }
+            idx = next
+        }
+        return data
+    }
+
+    private func parseQEMUPhysicalDump(_ raw: String, expectedCount: Int) -> Data {
+        var bytes = Data()
+        for line in raw.components(separatedBy: .newlines) {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let rhs = line[line.index(after: colon)...]
+            for token in rhs.split(whereSeparator: { $0.isWhitespace }) {
+                let s = String(token)
+                if s.hasPrefix("0x"), let b = UInt8(s.dropFirst(2), radix: 16) {
+                    bytes.append(b)
+                }
+            }
+        }
+        if bytes.count < expectedCount {
+            bytes.append(Data(repeating: 0, count: expectedCount - bytes.count))
+        }
+        return bytes.prefix(expectedCount)
+    }
+
+    private func parseInfoFilesRegions(_ text: String) -> [MemoryRegion] {
+        var regions: [MemoryRegion] = []
+        for line in text.components(separatedBy: .newlines) {
+            // Pattern: 0xffff800000100000 - 0xffff800000104000 is .text
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("0x"), trimmed.contains(" is ") else { continue }
+            let parts = trimmed.components(separatedBy: " ")
+            if parts.count >= 5,
+               let start = Address(hexString: parts[0]),
+               let end = Address(hexString: parts[2]) {
+                let name = parts.dropFirst(4).joined(separator: " ")
+                var perms: MemoryPermissions = [.read]
+                if name.contains(".text") || name.contains(".init") { perms.insert(.execute) }
+                if name.contains(".data") || name.contains(".bss") { perms.insert(.write) }
+                regions.append(MemoryRegion(start: start, end: end, permissions: perms, name: name))
+            }
+        }
+        return regions
+    }
+
+    private func parseQEMUInfoMem(_ text: String) -> [MemoryRegion] {
+        var regions: [MemoryRegion] = []
+        for line in text.components(separatedBy: .newlines) {
+            // Pattern: ffff800000100000-ffff800000104000 0000000000004000 -rw
+            let parts = line.split(whereSeparator: { $0.isWhitespace })
+            guard parts.count >= 3, parts[0].contains("-") else { continue }
+            let bounds = parts[0].split(separator: "-")
+            guard bounds.count == 2,
+                  let start = Address(hexString: String(bounds[0])),
+                  let end = Address(hexString: String(bounds[1])) else { continue }
+            let permStr = String(parts[2]).lowercased()
+            var perms: MemoryPermissions = [.read]
+            if permStr.contains("w") { perms.insert(.write) }
+            if permStr.contains("x") || !permStr.contains("nx") { perms.insert(.execute) }
+            regions.append(MemoryRegion(start: start, end: end, permissions: perms, name: "MMU Mapping"))
+        }
+        return regions
+    }
+}
