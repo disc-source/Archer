@@ -251,8 +251,8 @@ public final class DebugStore {
         if !config.workingDirectory.isEmpty {
             roots.append(config.workingDirectory)
         }
-        if !config.symbolFilePath.isEmpty {
-            var dir = (config.symbolFilePath as NSString).deletingLastPathComponent
+        for filePath in [config.executablePath, config.symbolFilePath] where !filePath.isEmpty {
+            var dir = (filePath as NSString).deletingLastPathComponent
             for _ in 0..<4 where !dir.isEmpty && dir != "/" {
                 if !roots.contains(dir) { roots.append(dir) }
                 let parent = (dir as NSString).deletingLastPathComponent
@@ -281,6 +281,10 @@ public final class DebugStore {
     // MARK: - Execution Actions
 
     public func continueExecution() {
+        if case .paused(let stop) = status, stop.reason == .exited {
+            Task { await self.connect(config: self.connectionConfig) }
+            return
+        }
         runBackendAction { try await $0.continueExecution() }
     }
 
@@ -722,6 +726,9 @@ public final class DebugStore {
             status = .running
         case .stopped(let stop):
             status = .paused(stop)
+            if stop.reason == .exited {
+                return
+            }
             if let tid = stop.threadID {
                 currentThreadID = tid
             }

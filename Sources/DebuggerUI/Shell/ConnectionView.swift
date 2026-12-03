@@ -17,9 +17,16 @@ public struct StartupConnectionView: View {
             VStack(alignment: .leading, spacing: 20) {
                 // Header
                 HStack(spacing: 14) {
-                    Image(systemName: "ladybug.fill")
-                        .font(.system(size: 36))
-                        .foregroundStyle(Color.accentColor)
+                    if let appIcon = NSApplication.shared.applicationIconImage {
+                        Image(nsImage: appIcon)
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: 52, height: 52)
+                    } else {
+                        Image(systemName: "ladybug.fill")
+                            .font(.system(size: 36))
+                            .foregroundStyle(Color.accentColor)
+                    }
                     VStack(alignment: .leading, spacing: 3) {
                         Text("gdb-ui")
                             .font(.largeTitle.bold())
@@ -168,6 +175,7 @@ public struct BackendConnectionForm: View {
     @Bindable var store: DebugStore
     @Binding var config: TargetConnectionConfig
     @State private var detectedBinaries: [String] = []
+    @State private var detectedLLDBBinaries: [String] = []
 
     public init(store: DebugStore, config: Binding<TargetConnectionConfig>) {
         self.store = store
@@ -188,14 +196,16 @@ public struct BackendConnectionForm: View {
                             config.backendID = desc.id
                             if desc.id == "mock" {
                                 config.transport = .mockFixture
-                            } else if config.transport == .mockFixture {
+                            } else if desc.id == "lldb-dap" {
+                                config.transport = .localProcess
+                            } else if config.transport == .mockFixture || config.transport == .localProcess {
                                 config.transport = .remoteTCP
                             }
                             store.lastTestResult = nil
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
-                                    Image(systemName: desc.id == "mock" ? "testtube.2" : "network")
+                                    Image(systemName: desc.id == "mock" ? "testtube.2" : (desc.id == "lldb-dap" ? "apple.terminal" : "network"))
                                         .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                                     Text(desc.displayName)
                                         .font(.system(size: 13, weight: .semibold))
@@ -240,6 +250,49 @@ public struct BackendConnectionForm: View {
                             config.architecture = (newValue == "x86_64-kernel-paging") ? .x86_64 : .aarch64
                             store.lastTestResult = nil
                         }
+                    } else if config.backendID == "lldb-dap" {
+                        HStack(spacing: 6) {
+                            TextField("Mach-O Executable (e.g. /path/to/hello)", text: $config.executablePath)
+                                .font(.system(size: 12, design: .monospaced))
+                            Button("Browse…") {
+                                if let chosen = pickFile(title: "Select Mach-O Executable") {
+                                    config.executablePath = chosen
+                                }
+                            }
+                        }
+
+                        TextField("Program Arguments (optional)", text: $config.executableArgs)
+                            .font(.system(size: 12, design: .monospaced))
+
+                        HStack(spacing: 6) {
+                            TextField("Working Directory (optional)", text: $config.workingDirectory)
+                                .font(.system(size: 12, design: .monospaced))
+                            Button("Browse…") {
+                                if let chosen = pickDirectory(title: "Select Working Directory") {
+                                    config.workingDirectory = chosen
+                                }
+                            }
+                        }
+
+                        HStack(spacing: 6) {
+                            TextField("lldb-dap Binary Path", text: $config.lldbBinaryPath)
+                                .font(.system(size: 12, design: .monospaced))
+                            if !detectedLLDBBinaries.isEmpty {
+                                Menu("Detected") {
+                                    ForEach(detectedLLDBBinaries, id: \.self) { path in
+                                        Button(path) { config.lldbBinaryPath = path }
+                                    }
+                                }
+                                .frame(width: 96)
+                            }
+                            Button("Browse…") {
+                                if let chosen = pickFile(title: "Select lldb-dap Executable") {
+                                    config.lldbBinaryPath = chosen
+                                }
+                            }
+                        }
+
+                        Toggle("Stop on entry (pause before running)", isOn: $config.stopOnEntry)
                     } else {
                         Picker("Transport", selection: $config.transport) {
                             Text("Remote TCP (QEMU / gdbserver)").tag(TargetConnectionConfig.TransportKind.remoteTCP)
@@ -349,6 +402,7 @@ public struct BackendConnectionForm: View {
         }
         .onAppear {
             detectedBinaries = GDBPathDetector.discoverInstalledBinaries()
+            detectedLLDBBinaries = LLDBPathDetector.discoverInstalledBinaries()
         }
     }
 
@@ -357,6 +411,16 @@ public struct BackendConnectionForm: View {
         panel.title = title
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        return panel.runModal() == .OK ? panel.url?.path : nil
+    }
+
+    private func pickDirectory(title: String) -> String? {
+        let panel = NSOpenPanel()
+        panel.title = title
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.showsHiddenFiles = true
         return panel.runModal() == .OK ? panel.url?.path : nil

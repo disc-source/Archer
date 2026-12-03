@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E293D"/>
+      <stop offset="52%" stop-color="#111723"/>
+      <stop offset="100%" stop-color="#0B0E16"/>
+    </linearGradient>
+    <radialGradient id="cyanGlow" cx="32%" cy="24%" r="55%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="amberGlow" cx="76%" cy="80%" r="48%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rimGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.30"/>
+      <stop offset="50%" stop-color="#94A3B8" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="dieGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#121825"/>
+      <stop offset="50%" stop-color="#0B0F18"/>
+      <stop offset="100%" stop-color="#080B12"/>
+    </linearGradient>
+    <linearGradient id="dieBorder" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#94A3B8" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#94A3B8" stop-opacity="0.15"/>
+    </linearGradient>
+    <linearGradient id="jumpGrad" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="55%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+    <linearGradient id="activeRow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="targetRow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.03"/>
+    </linearGradient>
+    <radialGradient id="bpSphere" cx="35%" cy="35%" r="70%">
+      <stop offset="0%" stop-color="#FF8A80"/>
+      <stop offset="45%" stop-color="#EF4444"/>
+      <stop offset="100%" stop-color="#B91C1C"/>
+    </radialGradient>
+    <radialGradient id="bpHalo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#EF4444" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#EF4444" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="iconShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="20" stdDeviation="24" flood-color="#000000" flood-opacity="0.55"/>
+    </filter>
+    <filter id="dieShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="16" stdDeviation="18" flood-color="#000000" flood-opacity="0.65"/>
+    </filter>
+    <filter id="cyanBloom" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="0" stdDeviation="8" flood-color="#38BDF8" flood-opacity="0.6"/>
+    </filter>
+    <clipPath id="iconClip">
+      <rect x="100" y="100" width="824" height="824" rx="186"/>
+    </clipPath>
+    <clipPath id="dieClip">
+      <rect x="212" y="236" width="600" height="552" rx="62"/>
+    </clipPath>
+  </defs>
+
+  <!-- Base macOS Squircle -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bgGrad)" filter="url(#iconShadow)"/>
+  <g clip-path="url(#iconClip)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#cyanGlow)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#amberGlow)"/>
+    <g stroke="#94A3B8" stroke-opacity="0.055" stroke-width="1.5">
+      <path d="M156 100V924 M212 100V924 M268 100V924 M324 100V924 M380 100V924 M436 100V924 M492 100V924 M548 100V924 M604 100V924 M660 100V924 M716 100V924 M772 100V924 M828 100V924 M884 100V924"/>
+      <path d="M100 156H924 M100 212H924 M100 268H924 M100 324H924 M100 380H924 M100 436H924 M100 492H924 M100 548H924 M100 604H924 M100 660H924 M100 716H924 M100 772H924 M100 828H924 M100 884H924"/>
+    </g>
+    <rect x="102" y="102" width="820" height="820" rx="184" fill="none" stroke="url(#rimGrad)" stroke-width="4"/>
+  </g>
+
+  <!-- Microchip Pins -->
+  <g fill="#475569" fill-opacity="0.72">
+    <rect x="170" y="322" width="52" height="20" rx="7"/>
+    <rect x="170" y="414" width="52" height="20" rx="7"/>
+    <rect x="170" y="506" width="52" height="20" rx="7"/>
+    <rect x="170" y="598" width="52" height="20" rx="7"/>
+    <rect x="170" y="690" width="52" height="20" rx="7"/>
+    <rect x="802" y="322" width="52" height="20" rx="7"/>
+    <rect x="802" y="414" width="52" height="20" rx="7"/>
+    <rect x="802" y="506" width="52" height="20" rx="7"/>
+    <rect x="802" y="598" width="52" height="20" rx="7"/>
+    <rect x="802" y="690" width="52" height="20" rx="7"/>
+    <rect x="332" y="198" width="20" height="48" rx="7"/>
+    <rect x="446" y="198" width="20" height="48" rx="7"/>
+    <rect x="558" y="198" width="20" height="48" rx="7"/>
+    <rect x="672" y="198" width="20" height="48" rx="7"/>
+    <rect x="332" y="778" width="20" height="48" rx="7"/>
+    <rect x="446" y="778" width="20" height="48" rx="7"/>
+    <rect x="558" y="778" width="20" height="48" rx="7"/>
+    <rect x="672" y="778" width="20" height="48" rx="7"/>
+  </g>
+
+  <!-- Central Debugger Die -->
+  <rect x="212" y="236" width="600" height="552" rx="62" fill="url(#dieGrad)" filter="url(#dieShadow)"/>
+  <g clip-path="url(#dieClip)">
+    <!-- Gutter -->
+    <rect x="212" y="236" width="178" height="552" fill="#161E2E" fill-opacity="0.85"/>
+    <line x1="390" y1="236" x2="390" y2="788" stroke="#94A3B8" stroke-opacity="0.16" stroke-width="2.5"/>
+
+    <!-- Active & Target Row Highlights -->
+    <rect x="390" y="388" width="422" height="68" fill="url(#activeRow)"/>
+    <rect x="390" y="658" width="422" height="68" fill="url(#targetRow)"/>
+
+    <!-- Active PC Chevron -->
+    <polygon points="414,408 432,422 414,436" fill="#FACC15"/>
+
+    <!-- Disassembly Instruction Pills -->
+    <rect x="444" y="322" width="82" height="20" rx="10" fill="#60A5FA" fill-opacity="0.65"/>
+    <rect x="544" y="322" width="148" height="20" rx="10" fill="#94A3B8" fill-opacity="0.35"/>
+    <rect x="708" y="322" width="64" height="20" rx="10" fill="#64748B" fill-opacity="0.28"/>
+
+    <rect x="444" y="411" width="96" height="22" rx="11" fill="#F59E0B"/>
+    <rect x="558" y="411" width="120" height="22" rx="11" fill="#38BDF8"/>
+    <rect x="694" y="411" width="82" height="22" rx="11" fill="#4ADE80" fill-opacity="0.90"/>
+
+    <rect x="444" y="502" width="74" height="20" rx="10" fill="#C084FC" fill-opacity="0.72"/>
+    <rect x="536" y="502" width="180" height="20" rx="10" fill="#94A3B8" fill-opacity="0.38"/>
+
+    <rect x="444" y="592" width="88" height="20" rx="10" fill="#60A5FA" fill-opacity="0.65"/>
+    <rect x="550" y="592" width="106" height="20" rx="10" fill="#94A3B8" fill-opacity="0.36"/>
+    <rect x="672" y="592" width="88" height="20" rx="10" fill="#4ADE80" fill-opacity="0.55"/>
+
+    <rect x="444" y="681" width="84" height="22" rx="11" fill="#38BDF8" fill-opacity="0.95"/>
+    <rect x="546" y="681" width="164" height="22" rx="11" fill="#E2E8F0" fill-opacity="0.78"/>
+    <rect x="726" y="681" width="50" height="22" rx="11" fill="#F59E0B" fill-opacity="0.78"/>
+
+    <!-- Secondary Dashed Loop Arrow -->
+    <path d="M 376 602 L 356 602 Q 338 602 338 584 L 338 350 Q 338 332 356 332 L 366 332"
+          fill="none" stroke="#94A3B8" stroke-opacity="0.38" stroke-width="6" stroke-linecap="round" stroke-dasharray="10 9"/>
+    <polygon points="380,332 363,323 363,341" fill="#94A3B8" fill-opacity="0.48"/>
+
+    <!-- Primary Cyan-to-Amber Control-Flow Jump Arrow -->
+    <path d="M 376 422 L 332 422 Q 304 422 304 450 L 304 664 Q 304 692 332 692 L 362 692"
+          fill="none" stroke="url(#jumpGrad)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" filter="url(#cyanBloom)"/>
+    <polygon points="381,692 354,675 354,709" fill="#F59E0B"/>
+
+    <!-- Breakpoint Node -->
+    <circle cx="258" cy="422" r="54" fill="url(#bpHalo)"/>
+    <circle cx="258" cy="422" r="22" fill="url(#bpSphere)" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="2.5"/>
+  </g>
+  <rect x="212" y="236" width="600" height="552" rx="62" fill="none" stroke="url(#dieBorder)" stroke-width="3.5"/>
+</svg>

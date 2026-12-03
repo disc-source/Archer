@@ -5,6 +5,10 @@ struct LaunchArguments {
     var showHelp: Bool = false
     var backendID: String?
     var gdbBinaryPath: String?
+    var lldbBinaryPath: String?
+    var executablePath: String?
+    var executableArgs: String?
+    var stopOnEntry: Bool?
     var host: String?
     var port: Int?
     var sshTarget: String?
@@ -20,7 +24,14 @@ struct LaunchArguments {
     Usage: GDBUIApp [options]
 
     Backend Selection (auto-connects when --backend is provided; otherwise opens the connection window):
-      -b, --backend <id>         Backend to connect with: gdb-mi3 (or gdb), mock
+      -b, --backend <id>         Backend to connect with: gdb-mi3 (or gdb), lldb-dap (or lldb), mock
+
+    LLDB (macOS Mach-O / arm64) Options:
+      -e, --exec, --program <p>  Path to local Mach-O executable (e.g. ./hello)
+          --args <string>        Target program arguments (quoted string)
+          --lldb <path>          Path to lldb-dap binary
+          --stop-on-entry        Pause immediately on process entry (default)
+          --no-stop-on-entry     Run immediately without pausing on entry
 
     GDB/MI3 Options:
           --gdb <path>           Path to GDB binary (e.g. /opt/homebrew/bin/x86_64-elf-gdb)
@@ -76,6 +87,21 @@ struct LaunchArguments {
 
             case "--gdb":
                 parsed.gdbBinaryPath = nextValue(inlineValue)
+
+            case "--lldb":
+                parsed.lldbBinaryPath = nextValue(inlineValue)
+
+            case "-e", "--exec", "--program":
+                parsed.executablePath = nextValue(inlineValue)
+
+            case "--args":
+                parsed.executableArgs = nextValue(inlineValue)
+
+            case "--stop-on-entry":
+                parsed.stopOnEntry = true
+
+            case "--no-stop-on-entry":
+                parsed.stopOnEntry = false
 
             case "--host":
                 parsed.host = nextValue(inlineValue)
@@ -144,12 +170,18 @@ struct LaunchArguments {
             config.backendID = backendID
             if backendID == "mock" {
                 config.transport = .mockFixture
-            } else if config.transport == .mockFixture {
+            } else if backendID == "lldb-dap" {
+                config.transport = .localProcess
+            } else if config.transport == .mockFixture || config.transport == .localProcess {
                 config.transport = .remoteTCP
             }
         }
 
         if let gdbBinaryPath { config.gdbBinaryPath = gdbBinaryPath }
+        if let lldbBinaryPath { config.lldbBinaryPath = lldbBinaryPath }
+        if let executablePath { config.executablePath = executablePath }
+        if let executableArgs { config.executableArgs = executableArgs }
+        if let stopOnEntry { config.stopOnEntry = stopOnEntry }
         if let host { config.host = host }
         if let port { config.port = port }
         if let sshTarget, !sshTarget.isEmpty {
@@ -176,6 +208,8 @@ struct LaunchArguments {
         switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "gdb", "mi3", "gdb-mi3", "gdbmi3":
             return "gdb-mi3"
+        case "lldb", "lldb-dap", "dap", "macho", "mach-o":
+            return "lldb-dap"
         case "mock":
             return "mock"
         default:

@@ -4,6 +4,7 @@ import DebuggerCore
 import DebuggerUI
 import BackendMock
 import BackendGDBMI3
+import BackendLLDB
 
 @main
 struct GDBUIApp: App {
@@ -18,8 +19,14 @@ struct GDBUIApp: App {
             Foundation.exit(0)
         }
 
+        if let iconURL = Bundle.module.url(forResource: "AppIcon", withExtension: "png"),
+           let icon = NSImage(contentsOf: iconURL) {
+            NSApplication.shared.applicationIconImage = icon
+        }
+
         let registry = BackendRegistry()
         registry.register(GDBMI3Backend.descriptor)
+        registry.register(LLDBBackend.descriptor)
         registry.register(MockBackend.descriptor)
 
         let debugStore = DebugStore(registry: registry)

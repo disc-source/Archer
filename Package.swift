@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "DebuggerCore", targets: ["DebuggerCore"]),
         .library(name: "BackendMock", targets: ["BackendMock"]),
         .library(name: "BackendGDBMI3", targets: ["BackendGDBMI3"]),
+        .library(name: "BackendLLDB", targets: ["BackendLLDB"]),
         .library(name: "DebuggerUI", targets: ["DebuggerUI"]),
         .executable(name: "GDBUIApp", targets: ["GDBUIApp"])
     ],
@@ -34,6 +35,13 @@ let package = Package(
             path: "Sources/BackendGDBMI3"
         ),
 
+        // Native macOS LLDB driver (via lldb-dap) for Mach-O arm64 & x86_64 executables
+        .target(
+            name: "BackendLLDB",
+            dependencies: ["DebuggerCore"],
+            path: "Sources/BackendLLDB"
+        ),
+
         // Native macOS SwiftUI shell + AppKit (NSView/CoreText/CoreGraphics) high-density canvases
         .target(
             name: "DebuggerUI",
@@ -48,9 +56,13 @@ let package = Package(
                 "DebuggerCore",
                 "DebuggerUI",
                 "BackendMock",
-                "BackendGDBMI3"
+                "BackendGDBMI3",
+                "BackendLLDB"
             ],
-            path: "Sources/GDBUIApp"
+            path: "Sources/GDBUIApp",
+            resources: [
+                .process("Resources")
+            ]
         ),
 
         // Unit test suites
