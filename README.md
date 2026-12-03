@@ -1,5 +1,7 @@
 # gdb-ui
 
+> **Disclaimer:** This app is 100% vibecoded. Expect rough edges, experimental code, and rapid AI-assisted iteration.
+
 A native **macOS 14+** graphical debugger frontend built with **SwiftUI + AppKit**, designed with a **source-first** workflow that drops effortlessly into an **OllyDbg/x64dbg-style disassembly, register, and memory workspace**.
 
 Built around a **pluggable `DebuggerBackend` architecture**:
