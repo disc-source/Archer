@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import Observation
 import DebuggerCore
 
@@ -240,22 +241,57 @@ public struct MainWindowView: View {
                 return [activeLine: summary]
             }()
 
-            SourceCanvasView(
-                filePath: store.activeSourceFile ?? "",
-                lines: store.activeSourceLines,
-                activeLine: store.activeSourceLine,
-                highlightedLine: store.highlightedSourceLine,
-                breakpointLines: bpLines,
-                inlineValues: inlineMap,
-                onToggleBreakpoint: { line in
-                    if let file = store.activeSourceFile {
-                        store.toggleSourceBreakpoint(file: file, line: line)
+            if store.activeSourceLines.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "doc.questionmark")
+                        .font(.system(size: 30))
+                        .foregroundStyle(.secondary)
+                    if let missing = store.activeSourceMissingPath {
+                        Text("Source file not found locally")
+                            .font(.headline)
+                        Text(missing)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                        Button("Locate Source Folder…") {
+                            let panel = NSOpenPanel()
+                            panel.title = "Select Project / Kernel Source Folder"
+                            panel.canChooseFiles = false
+                            panel.canChooseDirectories = true
+                            panel.allowsMultipleSelection = false
+                            if panel.runModal() == .OK, let url = panel.url {
+                                store.addSourceSearchRoot(url.path)
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else {
+                        Text("No DWARF source location at current PC")
+                            .font(.headline)
+                        Text("Load an ELF with debug symbols (-g) or step into compiled source code.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                },
-                onSelectLine: { line in
-                    store.selectSourceLine(line)
                 }
-            )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: NSColor(calibratedRed: 0.10, green: 0.11, blue: 0.13, alpha: 1.0)))
+            } else {
+                SourceCanvasView(
+                    filePath: store.activeSourceFile ?? "",
+                    lines: store.activeSourceLines,
+                    activeLine: store.activeSourceLine,
+                    highlightedLine: store.highlightedSourceLine,
+                    breakpointLines: bpLines,
+                    inlineValues: inlineMap,
+                    onToggleBreakpoint: { line in
+                        if let file = store.activeSourceFile {
+                            store.toggleSourceBreakpoint(file: file, line: line)
+                        }
+                    },
+                    onSelectLine: { line in
+                        store.selectSourceLine(line)
+                    }
+                )
+            }
         }
     }
 

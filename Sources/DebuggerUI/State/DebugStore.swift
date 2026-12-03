@@ -172,11 +172,50 @@ public final class DebugStore {
         lastTestResult = result
     }
 
+    // MARK: - Source Search Roots
+    public var sourceSearchRoots: [String] = []
+    public var activeSourceMissingPath: String?
+    public var currentThreadID: String?
+    private var hasInitializedHexAddress: Bool = false
+
+    public func addSourceSearchRoot(_ folderPath: String) {
+        guard !folderPath.isEmpty else { return }
+        if !sourceSearchRoots.contains(folderPath) {
+            sourceSearchRoots.insert(folderPath, at: 0)
+        }
+        Task {
+            await sourceCache.clear()
+            if let loc = stackFrames.first?.location {
+                await loadSourceFile(location: loc)
+            }
+        }
+    }
+
     public func connect(config: TargetConnectionConfig) async {
         await disconnect(killTarget: false)
         saveConnectionConfig(config)
         lastTestResult = nil
         status = .connecting
+
+        // Reset stale state from any prior session
+        await sourceCache.clear()
+        registers = []
+        changedRegisterNames = []
+        disassemblyItems = []
+        branchArrows = []
+        stackFrames = []
+        threads = []
+        breakpoints = []
+        locals = []
+        memoryRegions = []
+        hexChunk = nil
+        stackChunk = nil
+        activeSourceFile = nil
+        activeSourceLines = []
+        activeSourceLine = nil
+        activeSourceMissingPath = nil
+        hasInitializedHexAddress = false
+        seedSourceRoots(from: config)
 
         guard let newBackend = registry.makeBackend(id: config.backendID) else {
             status = .error("Unknown backend: \(config.backendID)")
@@ -195,6 +234,9 @@ public final class DebugStore {
                 activePC = pc
                 navigationHistory.push(pc)
             }
+            if !status.isConnected {
+                status = .paused(StopInfo(reason: .paused, address: info.initialPC))
+            }
             await refreshAll(forceFull: true)
         } catch {
             try? await newBackend.disconnect(killTarget: false)
@@ -202,6 +244,26 @@ public final class DebugStore {
             status = .error(error.localizedDescription)
             appendConsole(.log, "Connection failed: \(error.localizedDescription)\n")
         }
+    }
+
+    private func seedSourceRoots(from config: TargetConnectionConfig) {
+        var roots: [String] = []
+        if !config.workingDirectory.isEmpty {
+            roots.append(config.workingDirectory)
+        }
+        if !config.symbolFilePath.isEmpty {
+            var dir = (config.symbolFilePath as NSString).deletingLastPathComponent
+            for _ in 0..<4 where !dir.isEmpty && dir != "/" {
+                if !roots.contains(dir) { roots.append(dir) }
+                let parent = (dir as NSString).deletingLastPathComponent
+                if parent == dir { break }
+                dir = parent
+            }
+        }
+        for existing in sourceSearchRoots where !roots.contains(existing) {
+            roots.append(existing)
+        }
+        sourceSearchRoots = roots
     }
 
     public func disconnect(killTarget: Bool = false) async {
@@ -336,18 +398,23 @@ public final class DebugStore {
         selectedDisasmAddress = frame.address
         if let loc = frame.location {
             highlightedSourceLine = loc.line
-            Task { await loadSourceFile(path: loc.fullPath, focusLine: loc.line) }
+            Task { await loadSourceFile(location: loc) }
         }
         Task {
             await refreshDisassembly(around: frame.address)
             if let backend {
-                let frameLocals = (try? await backend.fetchLocals(threadID: nil, frameIndex: frame.level)) ?? []
-                self.locals = frameLocals
+                do {
+                    let frameLocals = try await backend.fetchLocals(threadID: currentThreadID, frameIndex: frame.level)
+                    self.locals = frameLocals
+                } catch {
+                    self.appendConsole(.log, "Locals error: \(error.localizedDescription)\n")
+                }
             }
         }
     }
 
     public func selectThread(_ thread: ThreadInfo) {
+        currentThreadID = thread.id
         runBackendAction { backend in
             try await backend.selectThread(id: thread.id)
             await self.refreshAll(forceFull: true)
@@ -365,6 +432,7 @@ public final class DebugStore {
 
     public func followInHex(_ address: Address, space: MemorySpace? = nil) {
         hexBaseAddress = address
+        hasInitializedHexAddress = true
         hexLockExpression = ""
         if let space { hexMemorySpace = space }
         activeBottomTab = .hex
@@ -414,7 +482,7 @@ public final class DebugStore {
         guard !trimmed.isEmpty else { return }
         runBackendAction { backend in
             let node = try await backend.createWatch(expression: trimmed, frameIndex: self.selectedFrameIndex)
-            await MainActor.run { self.watches.append(node) }
+            self.watches.append(node)
         }
     }
 
@@ -425,7 +493,7 @@ public final class DebugStore {
         runBackendAction { backend in
             let out = try await backend.executeConsoleCommand(trimmed)
             if !out.isEmpty {
-                await MainActor.run { self.appendConsole(.debugger, out) }
+                self.appendConsole(.debugger, out)
             }
             await self.refreshAll(forceFull: false)
         }
@@ -438,7 +506,7 @@ public final class DebugStore {
         runBackendAction { backend in
             let out = try await backend.executeMonitorCommand(trimmed)
             if !out.isEmpty {
-                await MainActor.run { self.appendConsole(.monitor, out) }
+                self.appendConsole(.monitor, out)
             }
             if trimmed.contains("reset") {
                 await self.refreshAll(forceFull: true)
@@ -455,57 +523,119 @@ public final class DebugStore {
         refreshTask = Task { [weak self] in
             guard let self else { return }
 
-            // Tier 1: Critical execution frame (Registers + Stack + Disassembly)
-            async let regsTask = backend.fetchRegisters(threadID: nil, frameIndex: self.selectedFrameIndex)
-            async let framesTask = backend.fetchStackFrames(threadID: nil, range: 0..<32)
+            // Tier 1: Threads + Stack + Registers (sequential-safe MI3 calls)
+            do {
+                let newThreads = try await backend.fetchThreads()
+                guard !Task.isCancelled else { return }
+                self.threads = newThreads
+                if let active = newThreads.first(where: { $0.isCurrent }) ?? newThreads.first {
+                    self.currentThreadID = active.id
+                }
+            } catch {
+                self.appendConsole(.log, "Threads error: \(error.localizedDescription)\n")
+            }
 
-            let newRegs = (try? await regsTask) ?? self.registers
-            let newFrames = (try? await framesTask) ?? self.stackFrames
-            guard !Task.isCancelled else { return }
+            do {
+                let newFrames = try await backend.fetchStackFrames(threadID: self.currentThreadID, range: 0..<32)
+                guard !Task.isCancelled else { return }
+                self.stackFrames = newFrames
+                if let arch = newFrames.first?.architecture, arch != .unknown {
+                    self.architecture = arch
+                }
+            } catch {
+                self.appendConsole(.log, "Stack frames error: \(error.localizedDescription)\n")
+            }
 
-            self.changedRegisterNames = DiffEngine.changedRegisters(previous: self.registers, current: newRegs)
-            self.registers = newRegs
-            self.stackFrames = newFrames
+            do {
+                let newRegs = try await backend.fetchRegisters(threadID: self.currentThreadID, frameIndex: self.selectedFrameIndex)
+                guard !Task.isCancelled else { return }
+                self.changedRegisterNames = DiffEngine.changedRegisters(previous: self.registers, current: newRegs)
+                self.registers = newRegs
+            } catch {
+                self.appendConsole(.log, "Registers error: \(error.localizedDescription)\n")
+            }
 
             let pcRegName = self.architecture.programCounterRegister
-            let resolvedPC = newRegs.first(where: { $0.name.lowercased() == pcRegName })?.numericValue.map(Address.init)
-                ?? newFrames.first?.address
+            let resolvedPC = self.registers.first(where: { $0.name.lowercased() == pcRegName })?.numericValue.map(Address.init)
+                ?? self.stackFrames.first?.address
+                ?? self.activePC
             if let resolvedPC {
                 self.activePC = resolvedPC
                 self.selectedDisasmAddress = resolvedPC
             }
 
-            if let topFrame = newFrames.first, let loc = topFrame.location {
-                self.activeSourceLine = loc.line
-                self.highlightedSourceLine = loc.line
-                await self.loadSourceFile(path: loc.fullPath, focusLine: loc.line)
-            }
-
+            // Load disassembly before falling back to disassembly source lines if frame lacked location
             await self.refreshDisassembly(around: self.activePC)
             guard !Task.isCancelled else { return }
 
-            // Tier 2: Secondary panels (Locals, Threads, Breakpoints, Hex, Stack, Regions)
-            async let localsTask = backend.fetchLocals(threadID: nil, frameIndex: self.selectedFrameIndex)
-            async let threadsTask = backend.fetchThreads()
-            async let bpsTask = backend.listBreakpoints()
+            // Resolve active source location from Frame -> StopInfo -> Disassembly instruction
+            var stopLocation: SourceLocation? = nil
+            if case .paused(let stop) = self.status {
+                stopLocation = stop.location
+            }
+            let disasmLoc: SourceLocation? = {
+                guard let pc = self.activePC else { return nil }
+                for item in self.disassemblyItems {
+                    if case .instruction(let ins) = item.kind, ins.address == pc,
+                       let file = ins.sourceFile, let line = ins.sourceLine {
+                        return SourceLocation(file: file, fullPath: file, line: line)
+                    }
+                }
+                return nil
+            }()
 
-            let newLocals = (try? await localsTask) ?? self.locals
-            let newThreads = (try? await threadsTask) ?? self.threads
-            let newBps = (try? await bpsTask) ?? self.breakpoints
+            if let loc = self.stackFrames.first?.location ?? stopLocation ?? disasmLoc {
+                self.activeSourceLine = loc.line
+                self.highlightedSourceLine = loc.line
+                await self.loadSourceFile(location: loc)
+            }
+
             guard !Task.isCancelled else { return }
 
-            self.changedVariableNames = DiffEngine.changedVariables(previous: self.locals, current: newLocals)
-            self.locals = newLocals
-            self.threads = newThreads
-            self.breakpoints = newBps
+            // Tier 2: Locals, Breakpoints, Memory Regions, Stack & Hex
+            do {
+                let newLocals = try await backend.fetchLocals(threadID: self.currentThreadID, frameIndex: self.selectedFrameIndex)
+                guard !Task.isCancelled else { return }
+                self.changedVariableNames = DiffEngine.changedVariables(previous: self.locals, current: newLocals)
+                self.locals = newLocals
+            } catch {
+                self.appendConsole(.log, "Locals error: \(error.localizedDescription)\n")
+            }
 
-            await self.refreshHexMemory()
-            await self.refreshStackMemory()
+            do {
+                let newBps = try await backend.listBreakpoints()
+                guard !Task.isCancelled else { return }
+                self.breakpoints = newBps
+            } catch {
+                self.appendConsole(.log, "Breakpoints error: \(error.localizedDescription)\n")
+            }
 
             if forceFull || self.memoryRegions.isEmpty {
-                let regions = (try? await backend.fetchMemoryRegions()) ?? []
-                if !Task.isCancelled { self.memoryRegions = regions }
+                do {
+                    let regions = try await backend.fetchMemoryRegions()
+                    if !Task.isCancelled { self.memoryRegions = regions }
+                } catch {
+                    self.appendConsole(.log, "Memory map error: \(error.localizedDescription)\n")
+                }
             }
+
+            await self.refreshStackMemory()
+
+            // On first refresh, anchor Hex Dump to a valid live address (SP -> PC -> first region)
+            if !self.hasInitializedHexAddress && self.hexLockExpression.isEmpty {
+                if let sp = self.stackPointerAddress {
+                    self.hexBaseAddress = sp
+                    self.hasInitializedHexAddress = true
+                } else if let pc = self.activePC {
+                    self.hexBaseAddress = pc
+                    self.hasInitializedHexAddress = true
+                } else if let firstRegion = self.memoryRegions.first {
+                    self.hexBaseAddress = firstRegion.start
+                    self.hasInitializedHexAddress = true
+                }
+            }
+
+            await self.refreshHexMemory()
         }
         await refreshTask?.value
     }
@@ -513,7 +643,8 @@ public final class DebugStore {
     public func refreshDisassembly(around address: Address?) async {
         guard let backend, let addr = address else { return }
         let range = DisassemblyRange.aroundAddress(addr, bytesBefore: 64, bytesAfter: 192)
-        if let items = try? await backend.disassemble(range: range, mode: disassemblyMode) {
+        do {
+            let items = try await backend.disassemble(range: range, mode: disassemblyMode)
             self.disassemblyItems = items
             self.branchArrows = BranchAnalyzer.analyze(
                 items: items,
@@ -521,6 +652,8 @@ public final class DebugStore {
                 activePC: activePC,
                 registers: registers
             )
+        } catch {
+            self.appendConsole(.log, "Disassembly error: \(error.localizedDescription)\n")
         }
     }
 
@@ -532,9 +665,12 @@ public final class DebugStore {
                 hexBaseAddress = resolved
             }
         }
-        if let chunk = try? await backend.readMemory(address: hexBaseAddress, count: 256, space: hexMemorySpace) {
+        do {
+            let chunk = try await backend.readMemory(address: hexBaseAddress, count: 256, space: hexMemorySpace)
             changedHexOffsets = DiffEngine.changedMemoryOffsets(previous: hexChunk, current: chunk)
             hexChunk = chunk
+        } catch {
+            self.appendConsole(.log, "Memory read (\(hexBaseAddress.shortHex)): \(error.localizedDescription)\n")
         }
     }
 
@@ -547,11 +683,21 @@ public final class DebugStore {
         stackChunk = try? await backend.readMemory(address: spAddr, count: 128, space: .virtual)
     }
 
-    private func loadSourceFile(path: String, focusLine: Int) async {
-        if activeSourceFile == path && !activeSourceLines.isEmpty { return }
-        if let lines = await sourceCache.lines(for: path, backend: backend) {
-            activeSourceFile = path
-            activeSourceLines = lines
+    private func loadSourceFile(location: SourceLocation) async {
+        if activeSourceFile == location.fullPath && !activeSourceLines.isEmpty { return }
+        if let loaded = await sourceCache.lines(
+            for: location.fullPath,
+            relativeFile: location.file,
+            searchRoots: sourceSearchRoots,
+            backend: backend
+        ) {
+            activeSourceFile = loaded.resolvedPath
+            activeSourceLines = loaded.lines
+            activeSourceMissingPath = nil
+        } else {
+            activeSourceFile = location.fullPath
+            activeSourceLines = []
+            activeSourceMissingPath = location.fullPath
         }
     }
 
@@ -576,12 +722,15 @@ public final class DebugStore {
             status = .running
         case .stopped(let stop):
             status = .paused(stop)
+            if let tid = stop.threadID {
+                currentThreadID = tid
+            }
             if let pc = stop.address {
                 activePC = pc
                 navigationHistory.push(pc)
             }
             selectedFrameIndex = 0
-            await refreshAll(forceFull: false)
+            await refreshAll(forceFull: memoryRegions.isEmpty)
         case .threadsChanged(let list):
             threads = list
         case .breakpointsChanged(let list):

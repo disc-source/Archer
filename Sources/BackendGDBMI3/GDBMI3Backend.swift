@@ -235,14 +235,6 @@ public actor GDBMI3Backend: DebuggerBackend {
             isRemote: config.transport != .localProcess
         )
         eventContinuation.yield(.connected(info))
-        if let pc = initialPC {
-            eventContinuation.yield(.stopped(StopInfo(
-                reason: .paused,
-                address: pc,
-                location: frames.first?.location,
-                functionName: frames.first?.functionName
-            )))
-        }
         return info
     }
 
@@ -460,8 +452,8 @@ public actor GDBMI3Backend: DebuggerBackend {
         if registerNames.isEmpty {
             try await refreshRegisterNames()
         }
-        let threadFlag = threadID.map { "--thread \($0) " } ?? ""
-        let resp = try await runMI("-data-list-register-values \(threadFlag)--frame \(frameIndex) x")
+        let scope = try await buildThreadFrameOptions(threadID: threadID, frameIndex: frameIndex)
+        let resp = try await runMI("-data-list-register-values \(scope)x")
         guard let values = resp.results["register-values"]?.listValue else { return [] }
 
         var out: [RegisterValue] = []
@@ -487,20 +479,55 @@ public actor GDBMI3Backend: DebuggerBackend {
     // MARK: - Disassembly
 
     public func disassemble(range: DisassemblyRange, mode: DisassemblyMode) async throws -> [DisassemblyItem] {
-        let modeNum = (mode == .mixedSourceAndAssembly) ? 5 : 2
-        let cmd: String
+        // Always query mode 5 first so instructions retain sourceLine metadata for Source<->Disasm sync,
+        // and fall back cleanly to mode 2 (pure asm + opcodes) if no DWARF info or unmapped prefix exists.
         switch range {
         case .aroundAddress(let addr, let before, let after):
-            let start = addr.rawValue > before ? Address(addr.rawValue - before) : Address(0)
+            let isFixedWidth = (currentArch == .aarch64 || currentArch == .arm32 || currentArch == .riscv64)
+            let alignedBefore = isFixedWidth ? (before & ~3) : 0
+            let start = (alignedBefore > 0 && addr.rawValue > alignedBefore)
+                ? Address((addr.rawValue - alignedBefore) & ~3)
+                : addr
             let end = Address(addr.rawValue &+ after)
-            cmd = "-data-disassemble -s \(start.shortHex) -e \(end.shortHex) -- \(modeNum)"
-        case .addressRange(let start, let end):
-            cmd = "-data-disassemble -s \(start.shortHex) -e \(end.shortHex) -- \(modeNum)"
-        case .sourceFile(let path, let line, let limit):
-            cmd = "-data-disassemble -f \"\(escapeMI(path))\" -l \(line) -n \(limit) -- \(modeNum)"
-        }
 
+            if let items = try? await queryDisassembly(start: start, end: end, mode: mode, miMode: 5), !items.isEmpty {
+                return items
+            }
+            if start != addr,
+               let items = try? await queryDisassembly(start: addr, end: end, mode: mode, miMode: 5), !items.isEmpty {
+                return items
+            }
+            if let items = try? await queryDisassembly(start: addr, end: end, mode: mode, miMode: 2), !items.isEmpty {
+                return items
+            }
+            return try await queryDisassembly(start: addr, end: Address(addr.rawValue &+ 64), mode: mode, miMode: 2)
+
+        case .addressRange(let start, let end):
+            if let items = try? await queryDisassembly(start: start, end: end, mode: mode, miMode: 5), !items.isEmpty {
+                return items
+            }
+            return try await queryDisassembly(start: start, end: end, mode: mode, miMode: 2)
+
+        case .sourceFile(let path, let line, let limit):
+            let miMode = (mode == .mixedSourceAndAssembly) ? 5 : 2
+            let cmd = "-data-disassemble -f \"\(escapeMI(path))\" -l \(line) -n \(limit) -- \(miMode)"
+            let resp = try await runMI(cmd)
+            return parseDisassemblyResponse(resp, mode: mode)
+        }
+    }
+
+    private func queryDisassembly(
+        start: Address,
+        end: Address,
+        mode: DisassemblyMode,
+        miMode: Int
+    ) async throws -> [DisassemblyItem] {
+        let cmd = "-data-disassemble -s \(start.shortHex) -e \(end.shortHex) -- \(miMode)"
         let resp = try await runMI(cmd)
+        return parseDisassemblyResponse(resp, mode: mode)
+    }
+
+    private func parseDisassemblyResponse(_ resp: MI3CommandResponse, mode: DisassemblyMode) -> [DisassemblyItem] {
         guard let insnsVal = resp.results["asm_insns"] else { return [] }
 
         if let named = insnsVal.namedListValue {
@@ -514,7 +541,7 @@ public actor GDBMI3Backend: DebuggerBackend {
                 }
                 if let subList = group["line_asm_insn"]?.listValue {
                     for sub in subList {
-                        if let t = sub.tupleValue, let ins = parseInstructionTuple(t, sourceFile: file, sourceLine: line) {
+                        if let t = sub.tupleValue, let ins = parseInstructionTuple(t, sourceFile: file.isEmpty ? nil : file, sourceLine: line > 0 ? line : nil) {
                             items.append(DisassemblyItem(instruction: ins))
                         }
                     }
@@ -546,7 +573,6 @@ public actor GDBMI3Backend: DebuggerBackend {
             return MemoryChunk(address: address, space: .virtual, bytes: bytes)
 
         case .physical:
-            // QEMU monitor physical memory read: `monitor xp/<N>xb <addr>`
             let raw = try await executeMonitorCommand("xp/\(count)xb \(address.shortHex)")
             let parsed = parseQEMUPhysicalDump(raw, expectedCount: count)
             return MemoryChunk(address: address, space: .physical, bytes: parsed)
@@ -559,25 +585,31 @@ public actor GDBMI3Backend: DebuggerBackend {
     }
 
     public func fetchMemoryRegions() async throws -> [MemoryRegion] {
-        // Combine ELF sections (`info files`) and optional QEMU MMU page mappings (`monitor info mem`)
         var regions: [MemoryRegion] = []
-        if let infoFiles = try? await executeConsoleCommand("info files") {
-            regions.append(contentsOf: parseInfoFilesRegions(infoFiles))
+
+        // 1. Live OS virtual memory mappings (Linux / gdbserver)
+        if let procMaps = try? await executeConsoleCommand("info proc mappings") {
+            regions.append(contentsOf: Self.parseInfoProcMappings(procMaps))
         }
+
+        // 2. QEMU MMU page tables (bare-metal / OSDev kernels)
         if let qemuMem = try? await executeMonitorCommand("info mem") {
-            let mmuRegions = parseQEMUInfoMem(qemuMem)
-            if !mmuRegions.isEmpty {
-                regions.append(contentsOf: mmuRegions)
-            }
+            regions.append(contentsOf: Self.parseQEMUInfoMem(qemuMem))
         }
+
+        // 3. ELF / Target sections (always works even before MMU or on bare-metal ELFs)
+        if regions.isEmpty, let infoFiles = try? await executeConsoleCommand("info files") {
+            regions.append(contentsOf: Self.parseInfoFilesRegions(infoFiles))
+        }
+
         return regions
     }
 
     // MARK: - Variables & Expressions
 
     public func fetchLocals(threadID: String?, frameIndex: Int) async throws -> [VariableNode] {
-        let threadFlag = threadID.map { "--thread \($0) " } ?? ""
-        let resp = try await runMI("-stack-list-variables \(threadFlag)--frame \(frameIndex) --simple-values")
+        let scope = try await buildThreadFrameOptions(threadID: threadID, frameIndex: frameIndex)
+        let resp = try await runMI("-stack-list-variables \(scope)--simple-values")
         guard let list = resp.results["variables"]?.listValue else { return [] }
         return list.compactMap { entry -> VariableNode? in
             guard let t = entry.tupleValue, let name = t["name"]?.stringValue else { return nil }
@@ -607,7 +639,6 @@ public actor GDBMI3Backend: DebuggerBackend {
     }
 
     public func expandVariable(id: String) async throws -> [VariableNode] {
-        // Lazily create a GDB var-object if expanding a local variable for the first time
         let varHandle: String
         if id.hasPrefix("local:") {
             let expr = id.split(separator: ":", maxSplits: 2).last.map(String.init) ?? id
@@ -643,9 +674,22 @@ public actor GDBMI3Backend: DebuggerBackend {
 
     public func evaluateExpression(_ expr: String, frameIndex: Int) async throws -> EvalResult {
         let escaped = escapeMI(expr)
-        let resp = try await runMI("-data-evaluate-expression --frame \(frameIndex) \"\(escaped)\"")
+        let scope = try await buildThreadFrameOptions(threadID: nil, frameIndex: frameIndex)
+        let resp = try await runMI("-data-evaluate-expression \(scope)\"\(escaped)\"")
         let val = resp.results["value"]?.stringValue ?? ""
         return EvalResult(expression: expr, value: val)
+    }
+
+    /// GDB/MI forbids `--frame` without `--thread`. Only emit `--frame` when `--thread` is present,
+    /// otherwise select the frame directly when non-zero.
+    private func buildThreadFrameOptions(threadID: String?, frameIndex: Int) async throws -> String {
+        if let tid = threadID, !tid.isEmpty {
+            return "--thread \(tid) --frame \(frameIndex) "
+        }
+        if frameIndex > 0 {
+            _ = try? await runMI("-stack-select-frame \(frameIndex)")
+        }
+        return ""
     }
 
     // MARK: - Console & QEMU Monitor
@@ -838,40 +882,105 @@ public actor GDBMI3Backend: DebuggerBackend {
         return bytes.prefix(expectedCount)
     }
 
-    private func parseInfoFilesRegions(_ text: String) -> [MemoryRegion] {
+    /// Fallback for SSH/remote GDB sessions where source exists on the GDB host but not locally on macOS.
+    public func fetchVirtualSource(path: String) async -> String? {
+        guard isConnected, !path.isEmpty else { return nil }
+        guard let output = try? await executeConsoleCommand("list '\(path)':1,1500"),
+              !output.isEmpty,
+              !output.contains("No such file or directory"),
+              !output.contains("No source file named")
+        else { return nil }
+
+        var numbered: [Int: String] = [:]
+        var maxLine = 0
+        for rawLine in output.components(separatedBy: .newlines) {
+            guard let tab = rawLine.firstIndex(of: "\t") else { continue }
+            let prefix = rawLine[..<tab].trimmingCharacters(in: .whitespaces)
+            guard let num = Int(prefix), num > 0 else { continue }
+            let code = String(rawLine[rawLine.index(after: tab)...])
+            numbered[num] = code
+            if num > maxLine { maxLine = num }
+        }
+        guard maxLine > 0 else { return nil }
+        return (1...maxLine).map { numbered[$0] ?? "" }.joined(separator: "\n")
+    }
+
+    public static func parseInfoProcMappings(_ text: String) -> [MemoryRegion] {
         var regions: [MemoryRegion] = []
         for line in text.components(separatedBy: .newlines) {
-            // Pattern: 0xffff800000100000 - 0xffff800000104000 is .text
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard trimmed.hasPrefix("0x"), trimmed.contains(" is ") else { continue }
-            let parts = trimmed.components(separatedBy: " ")
-            if parts.count >= 5,
-               let start = Address(hexString: parts[0]),
-               let end = Address(hexString: parts[2]) {
-                let name = parts.dropFirst(4).joined(separator: " ")
-                var perms: MemoryPermissions = [.read]
-                if name.contains(".text") || name.contains(".init") { perms.insert(.execute) }
-                if name.contains(".data") || name.contains(".bss") { perms.insert(.write) }
-                regions.append(MemoryRegion(start: start, end: end, permissions: perms, name: name))
+            // Pattern: 0x555555555000  0x555555556000  0x1000  0x1000  r-xp  /path/to/bin
+            let parts = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            guard parts.count >= 4,
+                  parts[0].hasPrefix("0x"),
+                  parts[1].hasPrefix("0x"),
+                  let start = Address(hexString: parts[0]),
+                  let end = Address(hexString: parts[1])
+            else { continue }
+
+            var perms: MemoryPermissions = []
+            var nameStartIdx = 4
+            if parts.count >= 5, parts[4].count >= 3,
+               parts[4].allSatisfy({ "rwxps-".contains($0) }) {
+                let p = parts[4].lowercased()
+                if p.contains("r") { perms.insert(.read) }
+                if p.contains("w") { perms.insert(.write) }
+                if p.contains("x") { perms.insert(.execute) }
+                nameStartIdx = 5
+            } else {
+                perms = [.read]
             }
+
+            let name = parts.count > nameStartIdx
+                ? parts[nameStartIdx...].joined(separator: " ")
+                : "[anonymous]"
+            regions.append(MemoryRegion(start: start, end: end, permissions: perms, name: name))
         }
         return regions
     }
 
-    private func parseQEMUInfoMem(_ text: String) -> [MemoryRegion] {
+    public static func parseInfoFilesRegions(_ text: String) -> [MemoryRegion] {
+        var regions: [MemoryRegion] = []
+        for line in text.components(separatedBy: .newlines) {
+            // Pattern: \t0x0000555555555040 - 0x000055555555516a is .text [in /path]
+            let parts = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            guard parts.count >= 5,
+                  parts[0].hasPrefix("0x"),
+                  parts[1] == "-",
+                  parts[2].hasPrefix("0x"),
+                  parts[3] == "is",
+                  let start = Address(hexString: parts[0]),
+                  let end = Address(hexString: parts[2])
+            else { continue }
+
+            let name = parts.dropFirst(4).joined(separator: " ")
+            var perms: MemoryPermissions = [.read]
+            if name.contains(".text") || name.contains(".init") || name.contains(".plt") || name.contains(".fini") {
+                perms.insert(.execute)
+            }
+            if name.contains(".data") || name.contains(".bss") || name.contains(".got") || name.contains(".dynamic") {
+                perms.insert(.write)
+            }
+            regions.append(MemoryRegion(start: start, end: end, permissions: perms, name: name))
+        }
+        return regions
+    }
+
+    public static func parseQEMUInfoMem(_ text: String) -> [MemoryRegion] {
         var regions: [MemoryRegion] = []
         for line in text.components(separatedBy: .newlines) {
             // Pattern: ffff800000100000-ffff800000104000 0000000000004000 -rw
-            let parts = line.split(whereSeparator: { $0.isWhitespace })
+            let parts = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
             guard parts.count >= 3, parts[0].contains("-") else { continue }
             let bounds = parts[0].split(separator: "-")
             guard bounds.count == 2,
                   let start = Address(hexString: String(bounds[0])),
                   let end = Address(hexString: String(bounds[1])) else { continue }
-            let permStr = String(parts[2]).lowercased()
+            let permStr = parts[2].lowercased()
             var perms: MemoryPermissions = [.read]
             if permStr.contains("w") { perms.insert(.write) }
-            if permStr.contains("x") || !permStr.contains("nx") { perms.insert(.execute) }
+            if permStr.contains("x") || (!permStr.contains("nx") && !permStr.contains("w")) {
+                perms.insert(.execute)
+            }
             regions.append(MemoryRegion(start: start, end: end, permissions: perms, name: "MMU Mapping"))
         }
         return regions

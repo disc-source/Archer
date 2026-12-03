@@ -62,4 +62,36 @@ final class BackendGDBMI3Tests: XCTestCase {
         XCTAssertEqual(result.checks.first?.label, "GDB Binary")
         XCTAssertEqual(result.checks.first?.passed, false)
     }
+
+    func testParseMemoryMapFormats() {
+        let infoFiles = """
+        \t0x0000555555555040 - 0x000055555555516a is .text
+        \t0x0000555555558000 - 0x0000555555558010 is .data in /tmp/kernel.elf
+        """
+        let elfRegions = GDBMI3Backend.parseInfoFilesRegions(infoFiles)
+        XCTAssertEqual(elfRegions.count, 2)
+        XCTAssertEqual(elfRegions[0].start, Address(0x0000555555555040))
+        XCTAssertTrue(elfRegions[0].permissions.contains(.execute))
+        XCTAssertTrue(elfRegions[1].permissions.contains(.write))
+
+        let procMappings = """
+              0x555555555000     0x555555556000     0x1000     0x1000  r-xp   /tmp/test
+              0x7ffffffde000     0x7ffffffff000    0x21000        0x0  rw-p   [stack]
+        """
+        let procRegions = GDBMI3Backend.parseInfoProcMappings(procMappings)
+        XCTAssertEqual(procRegions.count, 2)
+        XCTAssertEqual(procRegions[0].name, "/tmp/test")
+        XCTAssertTrue(procRegions[0].permissions.contains(.execute))
+        XCTAssertEqual(procRegions[1].name, "[stack]")
+        XCTAssertTrue(procRegions[1].permissions.contains(.write))
+
+        let qemuMem = """
+        ffff800000100000-ffff800000120000 0000000000020000 r-x
+        ffff800000208000-ffff800000210000 0000000000008000 -rw
+        """
+        let mmuRegions = GDBMI3Backend.parseQEMUInfoMem(qemuMem)
+        XCTAssertEqual(mmuRegions.count, 2)
+        XCTAssertEqual(mmuRegions[0].start, Address(0xffff800000100000))
+        XCTAssertTrue(mmuRegions[1].permissions.contains(.write))
+    }
 }
