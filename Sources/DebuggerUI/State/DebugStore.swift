@@ -73,6 +73,20 @@ public struct ConsoleLine: Identifiable, Sendable {
     public let prettySpans: [StyledLogSpan]
     public let compactSpans: [StyledLogSpan]
 
+    public init(
+        stream: ConsoleStream,
+        text: String,
+        timestamp: Date = Date(),
+        prettySpans: [StyledLogSpan],
+        compactSpans: [StyledLogSpan]
+    ) {
+        self.timestamp = timestamp
+        self.stream = stream
+        self.text = text
+        self.prettySpans = prettySpans
+        self.compactSpans = compactSpans
+    }
+
     public init(stream: ConsoleStream, text: String, timestamp: Date = Date()) {
         self.timestamp = timestamp
         self.stream = stream
@@ -89,6 +103,71 @@ public struct ConsoleLine: Identifiable, Sendable {
             timestamp: timestamp,
             prettyPrint: false
         )
+    }
+}
+
+/// Formats and batches GDB/LLDB console & wire logs entirely off the MainActor so large
+/// responses (-data-disassemble, -file-list-exec-source-files, registers) never stall the UI.
+private actor ConsoleLogPipeline {
+    private var pending: [ConsoleLine] = []
+    private var flushTask: Task<Void, Never>?
+    private let onFlush: @Sendable ([ConsoleLine]) async -> Void
+    private let maxPayloadChars = 8_000
+    private let maxBatchSize = 24
+
+    init(onFlush: @escaping @Sendable ([ConsoleLine]) async -> Void) {
+        self.onFlush = onFlush
+    }
+
+    func enqueue(stream: ConsoleStream, text: String, timestamp: Date) async {
+        let boundedText: String
+        if text.count > maxPayloadChars {
+            let extra = text.count - maxPayloadChars
+            boundedText = String(text.prefix(maxPayloadChars)) + " … [truncated \(extra) chars]\n"
+        } else {
+            boundedText = text
+        }
+
+        let pretty = LogPrettyFormatter.formatConsoleEntry(
+            stream: stream,
+            text: boundedText,
+            timestamp: timestamp,
+            prettyPrint: true
+        )
+        guard !pretty.isEmpty else { return }
+        let compact = LogPrettyFormatter.formatConsoleEntry(
+            stream: stream,
+            text: boundedText,
+            timestamp: timestamp,
+            prettyPrint: false
+        )
+
+        let line = ConsoleLine(
+            stream: stream,
+            text: boundedText,
+            timestamp: timestamp,
+            prettySpans: pretty,
+            compactSpans: compact
+        )
+        pending.append(line)
+
+        if pending.count >= maxBatchSize {
+            await flushNow()
+        } else if flushTask == nil {
+            flushTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 55_000_000)
+                await self?.flushNow()
+            }
+        }
+    }
+
+    func flushNow() async {
+        flushTask?.cancel()
+        flushTask = nil
+        guard !pending.isEmpty else { return }
+        let batch = pending
+        pending.removeAll(keepingCapacity: true)
+        await onFlush(batch)
     }
 }
 
@@ -176,8 +255,20 @@ public final class DebugStore {
     public var stackChunk: MemoryChunk?
     public var stackPointerAddress: Address?
 
-    // MARK: - Console
+    // MARK: - Console & Background Log Pipeline
     public var consoleLines: [ConsoleLine] = []
+    private var logPipeline: ConsoleLogPipeline?
+
+    // MARK: - Live Activity & Wire TX/RX Indicators
+    private var activeLoadOps: [(id: UUID, label: String)] = []
+    public var isLoadingContent: Bool { !activeLoadOps.isEmpty }
+    public var activeLoadingLabel: String? { activeLoadOps.last?.label }
+    public var showLoadCompleteFlash: Bool = false
+    public var wireTxActive: Bool = false
+    public var wireRxActive: Bool = false
+    private var txResetTask: Task<Void, Never>?
+    private var rxResetTask: Task<Void, Never>?
+    private var loadCompleteTask: Task<Void, Never>?
 
     // MARK: - Connection Test State
     public var isTestingConnection: Bool = false
@@ -196,6 +287,52 @@ public final class DebugStore {
            let decoded = try? JSONDecoder().decode([DisassemblyColumn].self, from: data) {
             let valid = Set(decoded)
             self.visibleDisassemblyColumns = valid.isEmpty ? DisassemblyColumn.defaultVisible : valid
+        }
+        self.logPipeline = ConsoleLogPipeline { [weak self] batch in
+            await MainActor.run {
+                self?.appendFormattedConsoleLines(batch)
+            }
+        }
+    }
+
+    private func beginLoading(_ label: String) -> UUID {
+        let token = UUID()
+        loadCompleteTask?.cancel()
+        showLoadCompleteFlash = false
+        activeLoadOps.append((token, label))
+        return token
+    }
+
+    private func endLoading(_ token: UUID) {
+        activeLoadOps.removeAll { $0.id == token }
+        if activeLoadOps.isEmpty {
+            showLoadCompleteFlash = true
+            loadCompleteTask?.cancel()
+            loadCompleteTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                guard !Task.isCancelled else { return }
+                self?.showLoadCompleteFlash = false
+            }
+        }
+    }
+
+    private func pulseWireTX() {
+        wireTxActive = true
+        txResetTask?.cancel()
+        txResetTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 240_000_000)
+            guard !Task.isCancelled else { return }
+            self?.wireTxActive = false
+        }
+    }
+
+    private func pulseWireRX() {
+        wireRxActive = true
+        rxResetTask?.cancel()
+        rxResetTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 240_000_000)
+            guard !Task.isCancelled else { return }
+            self?.wireRxActive = false
         }
     }
 
@@ -809,6 +946,8 @@ public final class DebugStore {
 
         refreshTask = Task { [weak self] in
             guard let self else { return }
+            let loadToken = self.beginLoading("Syncing…")
+            defer { self.endLoading(loadToken) }
 
             // Tier 1: Threads + Stack + Registers (sequential-safe MI3 calls)
             do {
@@ -962,6 +1101,8 @@ public final class DebugStore {
 
     public func refreshDisassembly(around address: Address?) async {
         guard let backend, let addr = address else { return }
+        let loadToken = beginLoading("Disassembling…")
+        defer { endLoading(loadToken) }
         let before: UInt64 = includeRelatedDisassembly ? 128 : 64
         let after: UInt64 = includeRelatedDisassembly ? 384 : 192
         let range = DisassemblyRange.aroundAddress(addr, bytesBefore: before, bytesAfter: after)
@@ -975,46 +1116,50 @@ public final class DebugStore {
 
     private func applyDisassemblyWithContext(primaryItems: [DisassemblyItem]) async {
         guard let backend else { return }
-        var mergedItems = primaryItems
 
-        if includeRelatedDisassembly && !primaryItems.isEmpty {
-            let primaryArrows = BranchAnalyzer.analyze(
-                items: primaryItems,
-                architecture: architecture,
-                activePC: activePC,
-                registers: registers
-            )
-            let loadedAddresses = Set(primaryItems.compactMap { item -> Address? in
-                if case .instruction(let ins) = item.kind { return ins.address }
-                return nil
-            })
+        // Paint primary disassembly immediately so the view never waits on secondary branch/call fetches.
+        let primaryArrows = BranchAnalyzer.analyze(
+            items: primaryItems,
+            architecture: architecture,
+            activePC: activePC,
+            registers: registers
+        )
+        self.disassemblyItems = primaryItems
+        self.branchArrows = primaryArrows
 
-            var missingTargets: [Address] = []
-            var seenTargets = Set<Address>()
-            for arrow in primaryArrows {
-                let target = arrow.targetAddress
-                if target.rawValue != 0,
-                   !loadedAddresses.contains(target),
-                   seenTargets.insert(target).inserted {
-                    missingTargets.append(target)
-                }
-                if missingTargets.count >= 8 { break }
+        guard includeRelatedDisassembly, !primaryItems.isEmpty, !Task.isCancelled else { return }
+
+        let loadedAddresses = Set(primaryItems.compactMap { item -> Address? in
+            if case .instruction(let ins) = item.kind { return ins.address }
+            return nil
+        })
+
+        var missingTargets: [Address] = []
+        var seenTargets = Set<Address>()
+        for arrow in primaryArrows {
+            let target = arrow.targetAddress
+            if target.rawValue != 0,
+               !loadedAddresses.contains(target),
+               seenTargets.insert(target).inserted {
+                missingTargets.append(target)
             }
-
-            if !missingTargets.isEmpty {
-                var blocks: [[DisassemblyItem]] = [primaryItems]
-                for target in missingTargets {
-                    if Task.isCancelled { break }
-                    let targetRange = DisassemblyRange.aroundAddress(target, bytesBefore: 0, bytesAfter: 192)
-                    if let extra = try? await backend.disassemble(range: targetRange, mode: disassemblyMode),
-                       !extra.isEmpty {
-                        blocks.append(extra)
-                    }
-                }
-                mergedItems = Self.mergeDisassemblyBlocks(blocks)
-            }
+            if missingTargets.count >= 4 { break }
         }
 
+        guard !missingTargets.isEmpty else { return }
+
+        var blocks: [[DisassemblyItem]] = [primaryItems]
+        for target in missingTargets {
+            if Task.isCancelled { return }
+            let targetRange = DisassemblyRange.aroundAddress(target, bytesBefore: 0, bytesAfter: 160)
+            if let extra = try? await backend.disassemble(range: targetRange, mode: disassemblyMode),
+               !extra.isEmpty {
+                blocks.append(extra)
+            }
+        }
+        guard !Task.isCancelled, blocks.count > 1 else { return }
+
+        let mergedItems = Self.mergeDisassemblyBlocks(blocks)
         self.disassemblyItems = mergedItems
         self.branchArrows = BranchAnalyzer.analyze(
             items: mergedItems,
@@ -1060,6 +1205,8 @@ public final class DebugStore {
 
     public func refreshHexMemory() async {
         guard let backend else { return }
+        let loadToken = beginLoading("Reading memory…")
+        defer { endLoading(loadToken) }
         if !hexLockExpression.isEmpty {
             if let eval = try? await backend.evaluateExpression(hexLockExpression, frameIndex: selectedFrameIndex),
                let resolved = Address(hexString: eval.value) {
@@ -1111,31 +1258,37 @@ public final class DebugStore {
             add(tab.path)
         }
 
-        // Also scan local sourceSearchRoots for source files (helpful for LLDB and pre-run browsing)
-        let allowedExts: Set<String> = ["c", "h", "cc", "cpp", "cxx", "hpp", "hh", "m", "mm", "s", "S", "asm", "rs", "swift", "go"]
-        let fm = FileManager.default
+        // Scan local sourceSearchRoots on a background thread so disk I/O never stalls the UI
         let roots = Array(sourceSearchRoots.prefix(3))
-        for root in roots where fm.fileExists(atPath: root) {
-            if let enumerator = fm.enumerator(
-                at: URL(fileURLWithPath: root),
-                includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
-                options: [.skipsHiddenFiles, .skipsPackageDescendants]
-            ) {
-                var count = 0
-                while let url = enumerator.nextObject() as? URL {
-                    let name = url.lastPathComponent
-                    if name == "build" || name == ".build" || name == "DerivedData" || name == "node_modules" || name == "target" {
-                        enumerator.skipDescendants()
-                        continue
-                    }
-                    if allowedExts.contains(url.pathExtension) {
-                        add(url.path)
-                        count += 1
-                        if count >= 400 { break }
+        let localFiles = await Task.detached(priority: .utility) { () -> [String] in
+            let allowedExts: Set<String> = ["c", "h", "cc", "cpp", "cxx", "hpp", "hh", "m", "mm", "s", "S", "asm", "rs", "swift", "go"]
+            let fm = FileManager.default
+            var found: [String] = []
+            for root in roots where fm.fileExists(atPath: root) {
+                if let enumerator = fm.enumerator(
+                    at: URL(fileURLWithPath: root),
+                    includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
+                    options: [.skipsHiddenFiles, .skipsPackageDescendants]
+                ) {
+                    var count = 0
+                    while let url = enumerator.nextObject() as? URL {
+                        let name = url.lastPathComponent
+                        if name == "build" || name == ".build" || name == "DerivedData" || name == "node_modules" || name == "target" {
+                            enumerator.skipDescendants()
+                            continue
+                        }
+                        if allowedExts.contains(url.pathExtension) {
+                            found.append(url.path)
+                            count += 1
+                            if count >= 400 { break }
+                        }
                     }
                 }
             }
-        }
+            return found
+        }.value
+
+        for f in localFiles { add(f) }
 
         availableSourceFiles = files.sorted {
             ($0 as NSString).lastPathComponent.localizedCaseInsensitiveCompare(($1 as NSString).lastPathComponent) == .orderedAscending
@@ -1323,9 +1476,23 @@ public final class DebugStore {
     }
 
     private func appendConsole(_ stream: ConsoleStream, _ text: String) {
-        let line = ConsoleLine(stream: stream, text: text)
-        guard !line.prettySpans.isEmpty else { return }
-        consoleLines.append(line)
+        if stream == .log {
+            if text.hasPrefix("[MI3 >>>]") || text.hasPrefix("[DAP >>>]") {
+                pulseWireTX()
+            } else if text.hasPrefix("[MI3 <<<]") || text.hasPrefix("[DAP <<<]") {
+                pulseWireRX()
+            }
+        }
+        guard let pipeline = logPipeline else { return }
+        let now = Date()
+        Task.detached(priority: .utility) {
+            await pipeline.enqueue(stream: stream, text: text, timestamp: now)
+        }
+    }
+
+    private func appendFormattedConsoleLines(_ batch: [ConsoleLine]) {
+        guard !batch.isEmpty else { return }
+        consoleLines.append(contentsOf: batch)
         if consoleLines.count > 2000 {
             consoleLines.removeFirst(consoleLines.count - 2000)
         }
@@ -1334,6 +1501,8 @@ public final class DebugStore {
     private func runBackendAction(_ operation: @escaping @MainActor (any DebuggerBackend) async throws -> Void) {
         guard let backend else { return }
         Task {
+            let loadToken = self.beginLoading("Requesting…")
+            defer { self.endLoading(loadToken) }
             do {
                 try await operation(backend)
             } catch {

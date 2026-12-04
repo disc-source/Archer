@@ -289,10 +289,13 @@ public actor MI3Transport {
         guard logTraffic else { return }
         let clean = line.trimmingCharacters(in: .newlines)
         guard !clean.isEmpty else { return }
-        let spans = LogPrettyFormatter.formatMI3(direction: direction, line: clean)
-        print(LogPrettyFormatter.renderANSI(spans))
-        fflush(stdout)
         recordContinuation.yield(.logStream("[MI3 \(direction)] \(clean)\n"))
+        let preview = clean.count > 4_000 ? String(clean.prefix(4_000)) + " … [truncated]" : clean
+        Task.detached(priority: .utility) {
+            let spans = LogPrettyFormatter.formatMI3(direction: direction, line: preview)
+            print(LogPrettyFormatter.renderANSI(spans))
+            fflush(stdout)
+        }
     }
 
     private func emitLog(_ text: String) {

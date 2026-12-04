@@ -101,6 +101,7 @@ public struct MainWindowView: View {
                 }
 
                 statusBadge
+                activityIndicator
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
@@ -215,6 +216,46 @@ public struct MainWindowView: View {
         .padding(.vertical, 3)
         .background(color.opacity(0.14))
         .clipShape(Capsule())
+    }
+
+    @ViewBuilder
+    private var activityIndicator: some View {
+        HStack(spacing: 6) {
+            // Wire TX / RX LEDs (request sent / response received)
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(store.wireTxActive ? Color.cyan : Color.secondary.opacity(0.35))
+                Image(systemName: "arrow.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(store.wireRxActive ? Color.green : Color.secondary.opacity(0.35))
+            }
+            .help("Debugger wire traffic: ↑ request sent, ↓ response received")
+
+            if store.isLoadingContent {
+                ProgressView()
+                    .controlSize(.mini)
+                Text(store.activeLoadingLabel ?? "Loading…")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else if store.showLoadCompleteFlash {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.green)
+                Text("Loaded")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(.green)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Color.secondary.opacity(0.10))
+        .clipShape(Capsule())
+        .animation(.easeOut(duration: 0.15), value: store.wireTxActive)
+        .animation(.easeOut(duration: 0.15), value: store.wireRxActive)
+        .animation(.easeOut(duration: 0.15), value: store.isLoadingContent)
+        .animation(.easeOut(duration: 0.2), value: store.showLoadCompleteFlash)
     }
 
     @ViewBuilder
