@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import DebuggerCore
 
-/// AppKit-backed virtualized source code canvas with gutter breakpoints, synced highlight, and inline ghost variable values.
+/// AppKit-backed virtualized source code canvas with gutter breakpoints, synced highlight, inline ghost values, and variable hover inspection.
 public struct SourceCanvasView: NSViewRepresentable {
     public let filePath: String
     public let lines: [String]
@@ -10,8 +10,11 @@ public struct SourceCanvasView: NSViewRepresentable {
     public let highlightedLine: Int?
     public let breakpointLines: Set<Int>
     public let inlineValues: [Int: String]
+    public let isHoverEnabled: Bool
+    public let hoverContextKey: String
     public let onToggleBreakpoint: (Int) -> Void
     public let onSelectLine: (Int) -> Void
+    public let onEvaluateHover: ((String) async -> EvalResult?)?
 
     public init(
         filePath: String,
@@ -20,8 +23,11 @@ public struct SourceCanvasView: NSViewRepresentable {
         highlightedLine: Int?,
         breakpointLines: Set<Int>,
         inlineValues: [Int: String] = [:],
+        isHoverEnabled: Bool = false,
+        hoverContextKey: String = "",
         onToggleBreakpoint: @escaping (Int) -> Void,
-        onSelectLine: @escaping (Int) -> Void
+        onSelectLine: @escaping (Int) -> Void,
+        onEvaluateHover: ((String) async -> EvalResult?)? = nil
     ) {
         self.filePath = filePath
         self.lines = lines
@@ -29,8 +35,11 @@ public struct SourceCanvasView: NSViewRepresentable {
         self.highlightedLine = highlightedLine
         self.breakpointLines = breakpointLines
         self.inlineValues = inlineValues
+        self.isHoverEnabled = isHoverEnabled
+        self.hoverContextKey = hoverContextKey
         self.onToggleBreakpoint = onToggleBreakpoint
         self.onSelectLine = onSelectLine
+        self.onEvaluateHover = onEvaluateHover
     }
 
     public func makeNSView(context: Context) -> NSScrollView {
@@ -43,6 +52,7 @@ public struct SourceCanvasView: NSViewRepresentable {
         let canvas = SourceNSView()
         canvas.onToggleBreakpoint = onToggleBreakpoint
         canvas.onSelectLine = onSelectLine
+        canvas.onEvaluateHover = onEvaluateHover
         scrollView.documentView = canvas
         return scrollView
     }
@@ -55,8 +65,11 @@ public struct SourceCanvasView: NSViewRepresentable {
         canvas.highlightedLine = highlightedLine
         canvas.breakpointLines = breakpointLines
         canvas.inlineValues = inlineValues
+        canvas.isHoverEnabled = isHoverEnabled
+        canvas.updateHoverContextKey(hoverContextKey)
         canvas.onToggleBreakpoint = onToggleBreakpoint
         canvas.onSelectLine = onSelectLine
+        canvas.onEvaluateHover = onEvaluateHover
 
         let minWidth = max(scrollView.contentSize.width, 900)
         let height = max(scrollView.contentSize.height, CGFloat(max(lines.count, 1)) * canvas.rowHeight + 24)
@@ -74,24 +87,172 @@ public struct SourceCanvasView: NSViewRepresentable {
 }
 
 final class SourceNSView: NSView {
+    private struct HoverTarget: Equatable {
+        let row: Int
+        let range: NSRange
+        let expression: String
+    }
+
+    private struct ActiveHover {
+        let target: HoverTarget
+        let tokenRect: NSRect
+        let result: EvalResult
+    }
+
     let rowHeight: CGFloat = 20.0
     let gutterWidth: CGFloat = 58.0
+    private let codeLeftPadding: CGFloat = 12.0
 
     var lines: [String] = []
     var activeLine: Int?
     var highlightedLine: Int?
     var breakpointLines: Set<Int> = []
     var inlineValues: [Int: String] = [:]
+    var isHoverEnabled: Bool = false {
+        didSet {
+            if !isHoverEnabled {
+                clearHover()
+            }
+        }
+    }
     var onToggleBreakpoint: ((Int) -> Void)?
     var onSelectLine: ((Int) -> Void)?
+    var onEvaluateHover: ((String) async -> EvalResult?)?
 
     private let codeFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
     private let gutterFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
     private let ghostFont = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+    private let hoverMonoFont = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+    private let hoverBoldMonoFont = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .semibold)
+    private let hoverTypeFont = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
+
+    private var hoverTrackingArea: NSTrackingArea?
+    private var hoverContextKey: String = ""
+    private var hoverCache: [String: EvalResult?] = [:]
+    private var pendingTarget: HoverTarget?
+    private var activeHover: ActiveHover?
+    private var hoverTask: Task<Void, Never>?
 
     override var isFlipped: Bool { true }
 
+    func updateHoverContextKey(_ newKey: String) {
+        guard newKey != hoverContextKey else { return }
+        hoverContextKey = newKey
+        hoverCache.removeAll()
+        clearHover()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            clearHover()
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = hoverTrackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard isHoverEnabled, onEvaluateHover != nil else {
+            clearHover()
+            return
+        }
+
+        let point = convert(event.locationInWindow, from: nil)
+        let codeOriginX = gutterWidth + codeLeftPadding
+        let row = Int(point.y / rowHeight)
+        guard point.x >= codeOriginX, row >= 0, row < lines.count else {
+            clearHover()
+            return
+        }
+
+        let line = lines[row]
+        guard let utf16Offset = utf16Offset(in: line, atX: point.x - codeOriginX),
+              let match = SourceHoverExpression.match(in: line, atUTF16Offset: utf16Offset)
+        else {
+            clearHover()
+            return
+        }
+
+        let target = HoverTarget(row: row, range: match.range, expression: match.expression)
+        if activeHover?.target == target || pendingTarget == target {
+            return
+        }
+
+        hoverTask?.cancel()
+        hoverTask = nil
+        pendingTarget = target
+
+        let rect = tokenRect(for: match.range, in: line, row: row)
+
+        // Reuse cached value for the current stop/frame immediately.
+        if let cached = hoverCache[match.expression] {
+            pendingTarget = nil
+            if let result = cached {
+                activeHover = ActiveHover(target: target, tokenRect: rect, result: result)
+            } else {
+                activeHover = nil
+            }
+            needsDisplay = true
+            return
+        }
+
+        let capturedContextKey = hoverContextKey
+        let evaluator = onEvaluateHover
+        hoverTask = Task { @MainActor [weak self] in
+            // Debounce fast cursor sweeps across code.
+            try? await Task.sleep(nanoseconds: 160_000_000)
+            guard let self, !Task.isCancelled else { return }
+            guard self.isHoverEnabled,
+                  self.hoverContextKey == capturedContextKey,
+                  self.pendingTarget == target,
+                  let evaluator
+            else { return }
+
+            let result = await evaluator(target.expression)
+            guard !Task.isCancelled, self.hoverContextKey == capturedContextKey else { return }
+
+            self.hoverCache[target.expression] = result
+            guard self.pendingTarget == target else { return }
+            self.pendingTarget = nil
+
+            if let result {
+                self.activeHover = ActiveHover(target: target, tokenRect: rect, result: result)
+            } else {
+                self.activeHover = nil
+            }
+            self.needsDisplay = true
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        clearHover()
+    }
+
+    private func clearHover() {
+        hoverTask?.cancel()
+        hoverTask = nil
+        pendingTarget = nil
+        if activeHover != nil {
+            activeHover = nil
+            needsDisplay = true
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
+        clearHover()
         let point = convert(event.locationInWindow, from: nil)
         let lineNumber = Int(point.y / rowHeight) + 1
         guard lineNumber >= 1, lineNumber <= lines.count else { return }
@@ -101,6 +262,41 @@ final class SourceNSView: NSView {
         } else {
             onSelectLine?(lineNumber)
         }
+    }
+
+    private func measurePrefixWidth(_ nsLine: NSString, length: Int) -> CGFloat {
+        guard length > 0 else { return 0 }
+        let prefix = nsLine.substring(to: min(length, nsLine.length)) as NSString
+        return prefix.size(withAttributes: [.font: codeFont]).width
+    }
+
+    private func utf16Offset(in line: String, atX relX: CGFloat) -> Int? {
+        let nsLine = line as NSString
+        let len = nsLine.length
+        guard len > 0, relX >= 0 else { return nil }
+        let totalWidth = measurePrefixWidth(nsLine, length: len)
+        guard relX < totalWidth else { return nil }
+
+        var lo = 0
+        var hi = len - 1
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            let w = measurePrefixWidth(nsLine, length: mid + 1)
+            if relX < w {
+                hi = mid
+            } else {
+                lo = mid + 1
+            }
+        }
+        return lo
+    }
+
+    private func tokenRect(for range: NSRange, in line: String, row: Int) -> NSRect {
+        let nsLine = line as NSString
+        let startX = gutterWidth + codeLeftPadding + measurePrefixWidth(nsLine, length: range.location)
+        let endX = gutterWidth + codeLeftPadding + measurePrefixWidth(nsLine, length: range.location + range.length)
+        let y = CGFloat(row) * rowHeight
+        return NSRect(x: startX, y: y + 1, width: max(6, endX - startX), height: rowHeight - 2)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -137,6 +333,20 @@ final class SourceNSView: NSView {
                 rowRect.fill()
             }
 
+            // Subtle highlight behind the hovered variable token
+            if let hover = activeHover, hover.target.row == row {
+                let hlPath = NSBezierPath(roundedRect: hover.tokenRect, xRadius: 3, yRadius: 3)
+                NSColor(calibratedRed: 0.32, green: 0.66, blue: 0.96, alpha: 0.22).setFill()
+                hlPath.fill()
+
+                let underline = NSBezierPath()
+                underline.move(to: NSPoint(x: hover.tokenRect.minX, y: hover.tokenRect.maxY - 0.5))
+                underline.line(to: NSPoint(x: hover.tokenRect.maxX, y: hover.tokenRect.maxY - 0.5))
+                underline.lineWidth = 1.0
+                NSColor(calibratedRed: 0.48, green: 0.78, blue: 1.0, alpha: 0.85).setStroke()
+                underline.stroke()
+            }
+
             // Breakpoint dot
             if breakpointLines.contains(lineNum) {
                 let dotRect = NSRect(x: 8, y: y + 5, width: 10, height: 10)
@@ -165,7 +375,7 @@ final class SourceNSView: NSView {
 
             // Syntax-highlighted code line
             let attributed = highlightCLine(lines[row])
-            let codePoint = NSPoint(x: gutterWidth + 12, y: y + 2)
+            let codePoint = NSPoint(x: gutterWidth + codeLeftPadding, y: y + 2)
             attributed.draw(at: codePoint)
 
             // Inline ghost variable annotation (JetBrains-style)
@@ -178,6 +388,95 @@ final class SourceNSView: NSView {
                 ("   // " + ghost as NSString).draw(at: NSPoint(x: codePoint.x + textWidth + 16, y: y + 3), withAttributes: ghostAttr)
             }
         }
+
+        // Draw floating hover value card on top of all source rows
+        if let hover = activeHover {
+            drawHoverBubble(for: hover)
+        }
+    }
+
+    private func drawHoverBubble(for hover: ActiveHover) {
+        let content = NSMutableAttributedString()
+        content.append(NSAttributedString(string: hover.result.expression, attributes: [
+            .font: hoverBoldMonoFont,
+            .foregroundColor: NSColor(calibratedRed: 0.46, green: 0.82, blue: 0.98, alpha: 1.0)
+        ]))
+        content.append(NSAttributedString(string: " = ", attributes: [
+            .font: hoverMonoFont,
+            .foregroundColor: NSColor(white: 0.60, alpha: 1.0)
+        ]))
+
+        let displayValue: String
+        if hover.result.value.count > 240 {
+            displayValue = String(hover.result.value.prefix(240)) + "…"
+        } else {
+            displayValue = hover.result.value
+        }
+        content.append(NSAttributedString(string: displayValue, attributes: [
+            .font: hoverMonoFont,
+            .foregroundColor: NSColor(calibratedRed: 0.56, green: 0.88, blue: 0.62, alpha: 1.0)
+        ]))
+
+        if let typeName = hover.result.typeName, !typeName.isEmpty {
+            content.append(NSAttributedString(string: "\n\(typeName)", attributes: [
+                .font: hoverTypeFont,
+                .foregroundColor: NSColor(white: 0.58, alpha: 1.0)
+            ]))
+        }
+
+        let vis = visibleRect
+        let padH: CGFloat = 10
+        let padV: CGFloat = 7
+        let maxBubbleWidth = min(460, max(180, vis.width - 24))
+        let maxTextWidth = maxBubbleWidth - padH * 2
+
+        let textBounds = content.boundingRect(
+            with: NSSize(width: maxTextWidth, height: 120),
+            options: [.usesLineFragmentOrigin, .usesFontLeading]
+        )
+        let bubbleW = ceil(min(maxTextWidth, textBounds.width)) + padH * 2
+        let bubbleH = ceil(min(120, textBounds.height)) + padV * 2
+
+        // Prefer below the hovered token; flip above if near the bottom of the visible viewport.
+        var bubbleX = hover.tokenRect.minX
+        if bubbleX + bubbleW > vis.maxX - 8 {
+            bubbleX = vis.maxX - bubbleW - 8
+        }
+        bubbleX = max(vis.minX + 8, bubbleX)
+
+        var bubbleY = hover.tokenRect.maxY + 4
+        if bubbleY + bubbleH > vis.maxY - 8 {
+            let aboveY = hover.tokenRect.minY - bubbleH - 4
+            if aboveY >= vis.minY + 4 {
+                bubbleY = aboveY
+            }
+        }
+
+        let bubbleRect = NSRect(x: bubbleX, y: bubbleY, width: bubbleW, height: bubbleH)
+
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowColor = NSColor.black.withAlphaComponent(0.55)
+        shadow.shadowBlurRadius = 10
+        shadow.shadowOffset = NSSize(width: 0, height: -2)
+        shadow.set()
+
+        let bgPath = NSBezierPath(roundedRect: bubbleRect, xRadius: 6, yRadius: 6)
+        NSColor(calibratedRed: 0.14, green: 0.16, blue: 0.20, alpha: 0.97).setFill()
+        bgPath.fill()
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSColor(white: 1.0, alpha: 0.22).setStroke()
+        bgPath.lineWidth = 1.0
+        bgPath.stroke()
+
+        let textRect = NSRect(
+            x: bubbleRect.minX + padH,
+            y: bubbleRect.minY + padV,
+            width: bubbleRect.width - padH * 2,
+            height: bubbleRect.height - padV * 2
+        )
+        content.draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
     }
 
     private func highlightCLine(_ line: String) -> NSAttributedString {

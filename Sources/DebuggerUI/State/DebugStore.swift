@@ -559,6 +559,35 @@ public final class DebugStore {
         }
     }
 
+    /// Evaluates a source-code expression for the hover bubble in the Source panel.
+    /// Returns nil when the target isn't paused or the debugger can't evaluate the expression.
+    public func evaluateHover(expression: String) async -> EvalResult? {
+        guard status.isPaused, let backend else { return nil }
+
+        // Fast path: if hovering a top-level local variable in the active frame, reuse the snapshot directly.
+        if !expression.contains("."), !expression.contains("->"), !expression.contains("["),
+           let local = locals.first(where: { $0.name == expression }) {
+            let trimmedVal = local.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedVal.isEmpty {
+                let typeName = local.typeName.isEmpty ? nil : local.typeName
+                return EvalResult(expression: expression, value: trimmedVal, typeName: typeName)
+            }
+        }
+
+        guard let result = try? await backend.evaluateExpression(expression, frameIndex: selectedFrameIndex) else {
+            return nil
+        }
+        let value = result.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return nil }
+        // Debuggers report unknown identifiers as values on some paths; don't show those as data.
+        let lower = value.lowercased()
+        if lower.hasPrefix("error:") || lower.hasPrefix("no symbol") || lower.contains("use of undeclared identifier") {
+            return nil
+        }
+        let cleanType = (result.typeName?.isEmpty == false && result.typeName != "register") ? result.typeName : nil
+        return EvalResult(expression: expression, value: value, typeName: cleanType)
+    }
+
     public func executeConsole(_ command: String) {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }

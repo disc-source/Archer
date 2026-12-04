@@ -276,6 +276,7 @@ public struct MainWindowView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: NSColor(calibratedRed: 0.10, green: 0.11, blue: 0.13, alpha: 1.0)))
             } else {
+                let hoverKey = "\(store.activePC?.rawValue ?? 0):\(store.selectedFrameIndex):\(store.currentThreadID ?? ""):\(store.activeSourceFile ?? ""):\(store.locals.hashValue)"
                 SourceCanvasView(
                     filePath: store.activeSourceFile ?? "",
                     lines: store.activeSourceLines,
@@ -283,6 +284,8 @@ public struct MainWindowView: View {
                     highlightedLine: store.highlightedSourceLine,
                     breakpointLines: bpLines,
                     inlineValues: inlineMap,
+                    isHoverEnabled: store.status.isPaused,
+                    hoverContextKey: hoverKey,
                     onToggleBreakpoint: { line in
                         if let file = store.activeSourceFile {
                             store.toggleSourceBreakpoint(file: file, line: line)
@@ -290,6 +293,9 @@ public struct MainWindowView: View {
                     },
                     onSelectLine: { line in
                         store.selectSourceLine(line)
+                    },
+                    onEvaluateHover: { expr in
+                        await store.evaluateHover(expression: expr)
                     }
                 )
             }

@@ -404,7 +404,7 @@ public actor MockBackend: DebuggerBackend {
         if let loc = locals.first(where: { $0.name.lowercased() == clean }) {
             return EvalResult(expression: expr, value: loc.value, typeName: loc.typeName)
         }
-        return EvalResult(expression: expr, value: "0x0", typeName: "uint64_t")
+        throw BackendError.commandFailed(command: "evaluate", message: "No symbol \"\(expr)\" in current context.")
     }
 
     public func executeConsoleCommand(_ command: String) async throws -> String {

@@ -198,4 +198,40 @@ final class DebuggerCoreTests: XCTestCase {
         XCTAssertTrue(promptSpans.contains(where: { $0.kind == .prompt && $0.text == "(lldb)" }))
         XCTAssertTrue(promptSpans.contains(where: { $0.kind == .address && $0.text == "0x100003f40" }))
     }
+
+    func testSourceHoverExpressionExtraction() {
+        // Simple identifier
+        let line1 = "    uint64_t pte = phys_base + idx;"
+        let physIdx = (line1 as NSString).range(of: "phys_base").location + 2
+        let m1 = SourceHoverExpression.match(in: line1, atUTF16Offset: physIdx)
+        XCTAssertEqual(m1?.expression, "phys_base")
+
+        // Keyword / type skipped
+        let kwIdx = (line1 as NSString).range(of: "uint64_t").location + 1
+        XCTAssertNil(SourceHoverExpression.match(in: line1, atUTF16Offset: kwIdx))
+
+        // Member access chains: hovering leaf resolves whole chain; hovering root resolves root
+        let line2 = "    ctx->stats.count += arr[i].value;"
+        let countIdx = (line2 as NSString).range(of: "count").location + 1
+        XCTAssertEqual(SourceHoverExpression.match(in: line2, atUTF16Offset: countIdx)?.expression, "ctx->stats.count")
+        let ctxIdx = (line2 as NSString).range(of: "ctx").location + 1
+        XCTAssertEqual(SourceHoverExpression.match(in: line2, atUTF16Offset: ctxIdx)?.expression, "ctx")
+        let valIdx = (line2 as NSString).range(of: "value").location + 2
+        XCTAssertEqual(SourceHoverExpression.match(in: line2, atUTF16Offset: valIdx)?.expression, "arr[i].value")
+
+        // Function calls, comments, strings, and preprocessor lines are skipped
+        let line3 = #"    foo(bar); // bar inside comment"#
+        let fooIdx = (line3 as NSString).range(of: "foo").location + 1
+        XCTAssertNil(SourceHoverExpression.match(in: line3, atUTF16Offset: fooIdx))
+        let barIdx = (line3 as NSString).range(of: "bar").location + 1
+        XCTAssertEqual(SourceHoverExpression.match(in: line3, atUTF16Offset: barIdx)?.expression, "bar")
+        let commentIdx = (line3 as NSString).range(of: "inside").location + 1
+        XCTAssertNil(SourceHoverExpression.match(in: line3, atUTF16Offset: commentIdx))
+
+        let line4 = #"    printf("hello %d", count);"#
+        let strIdx = (line4 as NSString).range(of: "hello").location + 1
+        XCTAssertNil(SourceHoverExpression.match(in: line4, atUTF16Offset: strIdx))
+
+        XCTAssertNil(SourceHoverExpression.match(in: "#define FOO 1", atUTF16Offset: 9))
+    }
 }
