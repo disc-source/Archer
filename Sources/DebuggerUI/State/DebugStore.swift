@@ -211,8 +211,30 @@ public final class DebugStore {
     }
 
     // MARK: - Workspace & Navigation State
-    public var perspective: WorkspacePerspective = .hybrid
-    public var activeBottomTab: BottomDrawerTab = .hex
+    public var perspective: WorkspacePerspective = .hybrid {
+        didSet {
+            guard perspective != oldValue, status.isPaused else { return }
+            Task { await loadMissingForCurrentView() }
+        }
+    }
+    public var activeBottomTab: BottomDrawerTab = .hex {
+        didSet {
+            guard activeBottomTab != oldValue, status.isPaused else { return }
+            Task { await loadMissingForCurrentView() }
+        }
+    }
+
+    private var registersStale = true
+    private var disassemblyStale = true
+    private var hexStale = true
+    private var stackStale = true
+    private var memoryMapStale = true
+
+    private var needsDisassembly: Bool { perspective != .sourceFirst }
+    private var needsRegisters: Bool { perspective != .sourceFirst || activeBottomTab == .stack }
+    private var needsHex: Bool { perspective == .reversing || activeBottomTab == .hex }
+    private var needsStack: Bool { perspective == .reversing || activeBottomTab == .stack }
+    private var needsMemoryMap: Bool { activeBottomTab == .memoryMap }
     public var isConnectionSheetPresented: Bool = false
     public var isCommandPalettePresented: Bool = false
 
@@ -678,7 +700,13 @@ public final class DebugStore {
             Task { await loadSourceFile(location: loc) }
         }
         Task {
-            await refreshDisassembly(around: frame.address)
+            registersStale = true
+            if needsDisassembly {
+                await refreshDisassembly(around: frame.address)
+                disassemblyStale = false
+            } else {
+                disassemblyStale = true
+            }
             if let backend {
                 do {
                     let frameLocals = try await backend.fetchLocals(threadID: currentThreadID, frameIndex: frame.level)
@@ -949,7 +977,13 @@ public final class DebugStore {
             let loadToken = self.beginLoading("Syncing…")
             defer { self.endLoading(loadToken) }
 
-            // Tier 1: Threads + Stack + Registers (sequential-safe MI3 calls)
+            self.registersStale = true
+            self.disassemblyStale = true
+            self.hexStale = true
+            self.stackStale = true
+            if forceFull { self.memoryMapStale = true }
+
+            // Tier 1: Threads + Stack (+ Registers only when visible or needed for Stack)
             do {
                 let newThreads = try await backend.fetchThreads()
                 guard !Task.isCancelled else { return }
@@ -972,17 +1006,20 @@ public final class DebugStore {
                 self.appendConsole(.log, "Stack frames error: \(error.localizedDescription)\n")
             }
 
-            do {
-                let newRegs = try await backend.fetchRegisters(threadID: self.currentThreadID, frameIndex: self.selectedFrameIndex)
-                guard !Task.isCancelled else { return }
-                self.changedRegisterNames = DiffEngine.changedRegisters(previous: self.registers, current: newRegs)
-                self.registers = newRegs
-            } catch {
-                self.appendConsole(.log, "Registers error: \(error.localizedDescription)\n")
+            if self.needsRegisters {
+                do {
+                    let newRegs = try await backend.fetchRegisters(threadID: self.currentThreadID, frameIndex: self.selectedFrameIndex)
+                    guard !Task.isCancelled else { return }
+                    self.changedRegisterNames = DiffEngine.changedRegisters(previous: self.registers, current: newRegs)
+                    self.registers = newRegs
+                    self.registersStale = false
+                } catch {
+                    self.appendConsole(.log, "Registers error: \(error.localizedDescription)\n")
+                }
             }
 
             let pcRegName = self.architecture.programCounterRegister
-            let resolvedPC = self.registers.first(where: { $0.name.lowercased() == pcRegName })?.numericValue.map(Address.init)
+            let resolvedPC = (self.registersStale ? nil : self.registers.first(where: { $0.name.lowercased() == pcRegName })?.numericValue.map(Address.init))
                 ?? self.stackFrames.first?.address
                 ?? self.activePC
             if let resolvedPC {
@@ -990,17 +1027,21 @@ public final class DebugStore {
                 self.selectedDisasmAddress = resolvedPC
             }
 
-            // Load disassembly before falling back to disassembly source lines if frame lacked location
-            await self.refreshDisassembly(around: self.activePC)
-            guard !Task.isCancelled else { return }
-
-            // Resolve active source location from Frame -> StopInfo -> Disassembly instruction
             var stopLocation: SourceLocation? = nil
             if case .paused(let stop) = self.status {
                 stopLocation = stop.location
             }
+            let primarySourceLoc = self.stackFrames.first?.location ?? stopLocation
+
+            // Only fetch disassembly if visible OR as a fallback when Frame/Stop lacked source location
+            if self.needsDisassembly || primarySourceLoc == nil {
+                await self.refreshDisassembly(around: self.activePC)
+                self.disassemblyStale = false
+                guard !Task.isCancelled else { return }
+            }
+
             let disasmLoc: SourceLocation? = {
-                guard let pc = self.activePC else { return nil }
+                guard primarySourceLoc == nil, let pc = self.activePC else { return nil }
                 for item in self.disassemblyItems {
                     if case .instruction(let ins) = item.kind, ins.address == pc,
                        let file = ins.sourceFile, let line = ins.sourceLine {
@@ -1010,7 +1051,7 @@ public final class DebugStore {
                 return nil
             }()
 
-            if let loc = self.stackFrames.first?.location ?? stopLocation ?? disasmLoc {
+            if let loc = primarySourceLoc ?? disasmLoc {
                 self.activeSourceLine = loc.line
                 self.highlightedSourceLine = loc.line
                 await self.loadSourceFile(location: loc, isActivePC: true)
@@ -1022,7 +1063,7 @@ public final class DebugStore {
 
             guard !Task.isCancelled else { return }
 
-            // Tier 2: Locals, Watches, Breakpoints, Memory Regions, Stack & Hex
+            // Tier 2: Locals, Watches, Breakpoints (+ Memory Map, Stack, Hex only when visible)
             do {
                 let newLocals = try await backend.fetchLocals(threadID: self.currentThreadID, frameIndex: self.selectedFrameIndex)
                 guard !Task.isCancelled else { return }
@@ -1064,34 +1105,95 @@ public final class DebugStore {
                 self.appendConsole(.log, "Breakpoints error: \(error.localizedDescription)\n")
             }
 
-            if forceFull || self.memoryRegions.isEmpty {
+            if self.needsMemoryMap && (forceFull || self.memoryRegions.isEmpty || self.memoryMapStale) {
                 do {
                     let regions = try await backend.fetchMemoryRegions()
-                    if !Task.isCancelled { self.memoryRegions = regions }
+                    if !Task.isCancelled {
+                        self.memoryRegions = regions
+                        self.memoryMapStale = false
+                    }
                 } catch {
                     self.appendConsole(.log, "Memory map error: \(error.localizedDescription)\n")
                 }
             }
 
-            await self.refreshStackMemory()
-
-            // On first refresh, anchor Hex Dump to a valid live address (SP -> PC -> first region)
-            if !self.hasInitializedHexAddress && self.hexLockExpression.isEmpty {
-                if let sp = self.stackPointerAddress {
-                    self.hexBaseAddress = sp
-                    self.hasInitializedHexAddress = true
-                } else if let pc = self.activePC {
-                    self.hexBaseAddress = pc
-                    self.hasInitializedHexAddress = true
-                } else if let firstRegion = self.memoryRegions.first {
-                    self.hexBaseAddress = firstRegion.start
-                    self.hasInitializedHexAddress = true
-                }
+            if self.needsStack {
+                await self.refreshStackMemory()
+                self.stackStale = false
             }
 
-            await self.refreshHexMemory()
+            if self.needsHex {
+                self.anchorHexAddressIfNeeded()
+                await self.refreshHexMemory()
+                self.hexStale = false
+            }
         }
         await refreshTask?.value
+    }
+
+    /// On-demand loader triggered when switching from Source-only mode to Hybrid/Low-Level
+    /// or opening a previously hidden bottom drawer tab (Hex, Stack, Memory Map).
+    public func loadMissingForCurrentView() async {
+        guard let backend, status.isPaused else { return }
+        let loadRegs = needsRegisters && registersStale
+        let loadDisasm = needsDisassembly && disassemblyStale
+        let loadMemMap = needsMemoryMap && (memoryMapStale || memoryRegions.isEmpty)
+        let loadStack = needsStack && stackStale
+        let loadHex = needsHex && hexStale
+        guard loadRegs || loadDisasm || loadMemMap || loadStack || loadHex else { return }
+
+        let loadToken = beginLoading("Loading view…")
+        defer { endLoading(loadToken) }
+
+        if loadRegs {
+            do {
+                let newRegs = try await backend.fetchRegisters(threadID: currentThreadID, frameIndex: selectedFrameIndex)
+                changedRegisterNames = DiffEngine.changedRegisters(previous: registers, current: newRegs)
+                registers = newRegs
+                registersStale = false
+            } catch {
+                appendConsole(.log, "Registers error: \(error.localizedDescription)\n")
+            }
+        }
+
+        if loadDisasm {
+            await refreshDisassembly(around: selectedDisasmAddress ?? activePC)
+            disassemblyStale = false
+        }
+
+        if loadMemMap {
+            do {
+                memoryRegions = try await backend.fetchMemoryRegions()
+                memoryMapStale = false
+            } catch {
+                appendConsole(.log, "Memory map error: \(error.localizedDescription)\n")
+            }
+        }
+
+        if loadStack {
+            await refreshStackMemory()
+            stackStale = false
+        }
+
+        if loadHex {
+            anchorHexAddressIfNeeded()
+            await refreshHexMemory()
+            hexStale = false
+        }
+    }
+
+    private func anchorHexAddressIfNeeded() {
+        guard !hasInitializedHexAddress && hexLockExpression.isEmpty else { return }
+        if let sp = stackPointerAddress {
+            hexBaseAddress = sp
+            hasInitializedHexAddress = true
+        } else if let pc = activePC {
+            hexBaseAddress = pc
+            hasInitializedHexAddress = true
+        } else if let firstRegion = memoryRegions.first {
+            hexBaseAddress = firstRegion.start
+            hasInitializedHexAddress = true
+        }
     }
 
     public func toggleRelatedDisassembly() {
@@ -1328,6 +1430,10 @@ public final class DebugStore {
     /// Loads disassembly (plus branch/call context) for the given source file without disturbing the Hex Dump.
     public func syncWorkspaceToSourceFile(path: String, line: Int? = nil) async {
         guard let backend, status.isConnected else { return }
+        guard needsDisassembly else {
+            disassemblyStale = true
+            return
+        }
 
         if path == pcSourceFile, let pc = activePC, line == nil || line == activeSourceLine {
             selectedDisasmAddress = pc
