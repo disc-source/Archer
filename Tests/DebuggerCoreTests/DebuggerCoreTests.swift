@@ -251,4 +251,52 @@ final class DebuggerCoreTests: XCTestCase {
         let dotLoc = SourceLocation(file: "/Users/dev/app/src/../main.c", line: 5)
         XCTAssertTrue(dotLoc.matches(filePath: "/Users/dev/app/main.c"))
     }
+
+    func testMultiLanguageSyntaxAndHover() {
+        // Language detection
+        XCTAssertEqual(SourceLanguage.detect(fromPath: "/src/kernel.c"), .c)
+        XCTAssertEqual(SourceLanguage.detect(fromPath: "/src/engine.cpp"), .cpp)
+        XCTAssertEqual(SourceLanguage.detect(fromPath: "/src/main.rs"), .rust)
+        XCTAssertEqual(SourceLanguage.detect(fromPath: "/src/server.go"), .go)
+        XCTAssertEqual(SourceLanguage.detect(fromPath: "/src/App.java"), .java)
+        XCTAssertEqual(SourceLanguage.detect(fromPath: "/src/script.py"), .python)
+        XCTAssertEqual(SourceLanguage.detect(fromPath: "/src/boot.S"), .assembly)
+
+        // Rust: attributes, lifetimes, keywords, and self.member hover
+        let rustLine = #"#[inline] pub fn get<'a>(&'a self, i: usize) -> u64 { self.items[i].count }"#
+        let rustTokens = SourceSyntaxHighlighter.tokenize(line: rustLine, language: .rust)
+        XCTAssertTrue(rustTokens.contains(where: { $0.kind == .attribute }))
+        XCTAssertTrue(rustTokens.contains(where: { $0.kind == .keyword }))
+        XCTAssertTrue(rustTokens.contains(where: { $0.kind == .type }))
+        let rustCountIdx = (rustLine as NSString).range(of: "count").location + 1
+        XCTAssertEqual(SourceHoverExpression.match(in: rustLine, atUTF16Offset: rustCountIdx, language: .rust)?.expression, "self.items[i].count")
+        let rustSelfIdx = (rustLine as NSString).range(of: "self.items").location + 1
+        XCTAssertEqual(SourceHoverExpression.match(in: rustLine, atUTF16Offset: rustSelfIdx, language: .rust)?.expression, "self")
+        let rustLifetimeIdx = (rustLine as NSString).range(of: "'a").location + 1
+        XCTAssertNil(SourceHoverExpression.match(in: rustLine, atUTF16Offset: rustLifetimeIdx, language: .rust))
+
+        // Go: backtick raw strings, keywords, and member hover
+        let goLine = "func serve(srv *Server) { msg := `raw text`; port := srv.cfg.Port }"
+        let goTokens = SourceSyntaxHighlighter.tokenize(line: goLine, language: .go)
+        XCTAssertTrue(goTokens.contains(where: { $0.kind == .string }))
+        XCTAssertTrue(goTokens.contains(where: { $0.kind == .keyword }))
+        let goPortIdx = (goLine as NSString).range(of: "Port").location + 1
+        XCTAssertEqual(SourceHoverExpression.match(in: goLine, atUTF16Offset: goPortIdx, language: .go)?.expression, "srv.cfg.Port")
+        let goRawIdx = (goLine as NSString).range(of: "raw").location + 1
+        XCTAssertNil(SourceHoverExpression.match(in: goLine, atUTF16Offset: goRawIdx, language: .go))
+
+        // C++: scope operator `::` and `this->`
+        let cppLine = "int v = this->state + ns::config.limit;"
+        let cppStateIdx = (cppLine as NSString).range(of: "state").location + 1
+        XCTAssertEqual(SourceHoverExpression.match(in: cppLine, atUTF16Offset: cppStateIdx, language: .cpp)?.expression, "this->state")
+        let cppLimitIdx = (cppLine as NSString).range(of: "limit").location + 1
+        XCTAssertEqual(SourceHoverExpression.match(in: cppLine, atUTF16Offset: cppLimitIdx, language: .cpp)?.expression, "ns::config.limit")
+
+        // Python: `#` comments skipped, `self.data` hovered
+        let pyLine = "val = self.data[k]  # comment var"
+        let pyDataIdx = (pyLine as NSString).range(of: "data").location + 1
+        XCTAssertEqual(SourceHoverExpression.match(in: pyLine, atUTF16Offset: pyDataIdx, language: .python)?.expression, "self.data")
+        let pyCommentIdx = (pyLine as NSString).range(of: "comment").location + 1
+        XCTAssertNil(SourceHoverExpression.match(in: pyLine, atUTF16Offset: pyCommentIdx, language: .python))
+    }
 }

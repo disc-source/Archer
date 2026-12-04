@@ -64,7 +64,7 @@ public struct SourceCanvasView: NSViewRepresentable {
     public func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let canvas = scrollView.documentView as? SourceNSView else { return }
         let lineChanged = canvas.activeLine != activeLine
-        canvas.updateLines(lines)
+        canvas.updateFile(path: filePath, lines: lines)
         canvas.activeLine = activeLine
         canvas.highlightedLine = highlightedLine
         canvas.breakpointLines = breakpointLines
@@ -148,8 +148,12 @@ final class SourceNSView: NSView {
 
     override var isFlipped: Bool { true }
 
-    func updateLines(_ newLines: [String]) {
-        guard newLines != lines else { return }
+    private var language: SourceLanguage = .c
+
+    func updateFile(path: String, lines newLines: [String]) {
+        let detected = SourceLanguage.detect(fromPath: path)
+        guard newLines != lines || detected != language else { return }
+        language = detected
         lines = newLines
         highlightedCache.removeAll(keepingCapacity: true)
 
@@ -218,7 +222,7 @@ final class SourceNSView: NSView {
 
         let line = lines[row]
         guard let utf16Offset = utf16Offset(in: line, atX: point.x - codeOriginX),
-              let match = SourceHoverExpression.match(in: line, atUTF16Offset: utf16Offset)
+              let match = SourceHoverExpression.match(in: line, atUTF16Offset: utf16Offset, language: language)
         else {
             clearHover()
             return
@@ -294,7 +298,7 @@ final class SourceNSView: NSView {
         let codeOriginX = gutterWidth + codeLeftPadding
         if point.x >= codeOriginX,
            let offset = utf16Offset(in: lines[row], atX: point.x - codeOriginX),
-           let match = SourceHoverExpression.match(in: lines[row], atUTF16Offset: offset) {
+           let match = SourceHoverExpression.match(in: lines[row], atUTF16Offset: offset, language: language) {
             contextMenuExpression = match.expression
         } else {
             contextMenuExpression = nil
@@ -619,33 +623,16 @@ final class SourceNSView: NSView {
         content.draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
     }
 
-    private static let controlKeywords: Set<String> = [
-        "if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue",
-        "return", "goto", "sizeof", "typedef", "struct", "union", "enum", "static", "extern",
-        "const", "volatile", "inline", "register", "restrict", "asm", "__asm__", "class",
-        "public", "private", "protected", "virtual", "override", "namespace", "using", "new",
-        "delete", "template", "typename", "try", "catch", "throw", "constexpr", "noexcept",
-        "let", "var", "func", "fn", "pub", "impl", "match", "mut", "guard", "defer"
-    ]
-
-    private static let typeKeywords: Set<String> = [
-        "void", "bool", "_Bool", "char", "short", "int", "long", "float", "double", "signed",
-        "unsigned", "auto", "size_t", "ssize_t", "uintptr_t", "intptr_t", "ptrdiff_t",
-        "uint8_t", "uint16_t", "uint32_t", "uint64_t", "int8_t", "int16_t", "int32_t", "int64_t",
-        "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "usize", "isize",
-        "NULL", "nullptr", "true", "false", "nil", "self", "Self"
-    ]
-
     private func cachedHighlightedLine(at row: Int) -> NSAttributedString {
         if let cached = highlightedCache[row] {
             return cached
         }
-        let highlighted = highlightLine(lines[row])
+        let highlighted = renderHighlightedLine(lines[row])
         highlightedCache[row] = highlighted
         return highlighted
     }
 
-    private func highlightLine(_ line: String) -> NSAttributedString {
+    private func renderHighlightedLine(_ line: String) -> NSAttributedString {
         let result = NSMutableAttributedString(
             string: line,
             attributes: [
@@ -653,108 +640,24 @@ final class SourceNSView: NSView {
                 .foregroundColor: NSColor(white: 0.90, alpha: 1.0)
             ]
         )
-
-        let chars = Array(line.utf16)
-        let n = chars.count
-        guard n > 0 else { return result }
-
-        let commentColor = NSColor(calibratedRed: 0.48, green: 0.58, blue: 0.52, alpha: 1.0)
-        let preprocColor = NSColor(calibratedRed: 0.82, green: 0.58, blue: 0.92, alpha: 1.0)
-        let keywordColor = NSColor(calibratedRed: 0.96, green: 0.50, blue: 0.62, alpha: 1.0)
-        let typeColor = NSColor(calibratedRed: 0.44, green: 0.80, blue: 0.90, alpha: 1.0)
-        let stringColor = NSColor(calibratedRed: 0.60, green: 0.86, blue: 0.56, alpha: 1.0)
-        let numberColor = NSColor(calibratedRed: 0.94, green: 0.76, blue: 0.46, alpha: 1.0)
-        let callColor = NSColor(calibratedRed: 0.56, green: 0.78, blue: 0.98, alpha: 1.0)
-
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasPrefix("#") {
-            result.addAttribute(.foregroundColor, value: preprocColor, range: NSRange(location: 0, length: n))
-            return result
+        let tokens = SourceSyntaxHighlighter.tokenize(line: line, language: language)
+        for token in tokens {
+            result.addAttribute(.foregroundColor, value: color(for: token.kind), range: token.range)
         }
-
-        func isIdentStart(_ c: UInt16) -> Bool {
-            (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c == 0x5F
-        }
-        func isIdentPart(_ c: UInt16) -> Bool {
-            isIdentStart(c) || (c >= 0x30 && c <= 0x39)
-        }
-        func isDigit(_ c: UInt16) -> Bool {
-            c >= 0x30 && c <= 0x39
-        }
-
-        var i = 0
-        while i < n {
-            let c = chars[i]
-            let next: UInt16 = (i + 1 < n) ? chars[i + 1] : 0
-
-            // Line comment `// ...`
-            if c == 0x2F && next == 0x2F {
-                result.addAttribute(.foregroundColor, value: commentColor, range: NSRange(location: i, length: n - i))
-                break
-            }
-
-            // Block comment `/* ... */`
-            if c == 0x2F && next == 0x2A {
-                let start = i
-                i += 2
-                while i + 1 < n && !(chars[i] == 0x2A && chars[i + 1] == 0x2F) {
-                    i += 1
-                }
-                i = min(n, i + 2)
-                result.addAttribute(.foregroundColor, value: commentColor, range: NSRange(location: start, length: i - start))
-                continue
-            }
-
-            // String or character literal
-            if c == 0x22 || c == 0x27 {
-                let quote = c
-                let start = i
-                i += 1
-                while i < n {
-                    if chars[i] == 0x5C { i += 2; continue }
-                    if chars[i] == quote { i += 1; break }
-                    i += 1
-                }
-                result.addAttribute(.foregroundColor, value: stringColor, range: NSRange(location: start, length: min(n, i) - start))
-                continue
-            }
-
-            // Numeric literal (hex, binary, decimal, float)
-            if isDigit(c) {
-                let start = i
-                i += 1
-                while i < n {
-                    let ch = chars[i]
-                    if isIdentPart(ch) || ch == 0x2E { i += 1 } else { break }
-                }
-                result.addAttribute(.foregroundColor, value: numberColor, range: NSRange(location: start, length: i - start))
-                continue
-            }
-
-            // Identifier / keyword / type / function call
-            if isIdentStart(c) {
-                let start = i
-                i += 1
-                while i < n && isIdentPart(chars[i]) { i += 1 }
-                let len = i - start
-                let word = String(utf16CodeUnits: Array(chars[start..<i]), count: len)
-                if Self.controlKeywords.contains(word) {
-                    result.addAttribute(.foregroundColor, value: keywordColor, range: NSRange(location: start, length: len))
-                } else if Self.typeKeywords.contains(word) {
-                    result.addAttribute(.foregroundColor, value: typeColor, range: NSRange(location: start, length: len))
-                } else {
-                    var look = i
-                    while look < n && (chars[look] == 0x20 || chars[look] == 0x09) { look += 1 }
-                    if look < n && chars[look] == 0x28 /* ( */ {
-                        result.addAttribute(.foregroundColor, value: callColor, range: NSRange(location: start, length: len))
-                    }
-                }
-                continue
-            }
-
-            i += 1
-        }
-
         return result
+    }
+
+    private func color(for kind: SyntaxTokenKind) -> NSColor {
+        switch kind {
+        case .plain:        return NSColor(white: 0.90, alpha: 1.0)
+        case .keyword:      return NSColor(calibratedRed: 0.96, green: 0.50, blue: 0.62, alpha: 1.0)
+        case .type:         return NSColor(calibratedRed: 0.44, green: 0.80, blue: 0.90, alpha: 1.0)
+        case .string:       return NSColor(calibratedRed: 0.60, green: 0.86, blue: 0.56, alpha: 1.0)
+        case .number:       return NSColor(calibratedRed: 0.94, green: 0.76, blue: 0.46, alpha: 1.0)
+        case .comment:      return NSColor(calibratedRed: 0.48, green: 0.58, blue: 0.52, alpha: 1.0)
+        case .preprocessor: return NSColor(calibratedRed: 0.82, green: 0.58, blue: 0.92, alpha: 1.0)
+        case .attribute:    return NSColor(calibratedRed: 0.86, green: 0.68, blue: 0.96, alpha: 1.0)
+        case .functionCall: return NSColor(calibratedRed: 0.56, green: 0.78, blue: 0.98, alpha: 1.0)
+        }
     }
 }

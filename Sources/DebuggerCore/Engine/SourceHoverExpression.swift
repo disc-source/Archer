@@ -1,6 +1,7 @@
 import Foundation
 
-/// Extracts the C/C++ expression under the mouse cursor in a source line for hover evaluation.
+/// Extracts the variable or member-access expression under the mouse cursor in a source line
+/// for hover evaluation across multiple languages (C, C++, Rust, Go, Swift, Java, Python, Assembly).
 ///
 /// Hovering a member resolves the whole access chain up to (and including) the hovered identifier,
 /// e.g. hovering `count` in `ctx->stats.count++` yields `ctx->stats.count`, while hovering `ctx` yields `ctx`.
@@ -17,25 +18,35 @@ public enum SourceHoverExpression {
         }
     }
 
-    /// C/C++ keywords and type names that never make sense to evaluate.
-    public static let reservedWords: Set<String> = [
-        "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum",
-        "extern", "float", "for", "goto", "if", "inline", "int", "long", "register", "restrict", "return",
-        "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned", "void",
-        "volatile", "while", "bool", "true", "false", "NULL", "nullptr", "asm", "__asm__", "class",
-        "public", "private", "protected", "new", "delete", "template", "typename", "namespace", "using",
-        "virtual", "override", "constexpr", "noexcept", "static_cast", "reinterpret_cast", "const_cast",
-        "dynamic_cast", "_Bool", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "int8_t",
-        "int16_t", "int32_t", "int64_t", "size_t", "ssize_t", "uintptr_t", "intptr_t", "ptrdiff_t"
-    ]
+    public static func match(in line: String, atUTF16Offset offset: Int, filePath: String) -> Match? {
+        match(in: line, atUTF16Offset: offset, language: SourceLanguage.detect(fromPath: filePath))
+    }
 
-    public static func match(in line: String, atUTF16Offset offset: Int) -> Match? {
+    public static func match(
+        in line: String,
+        atUTF16Offset offset: Int,
+        language: SourceLanguage = .c
+    ) -> Match? {
         let chars = Array(line.utf16)
         guard offset >= 0, offset < chars.count, isIdentChar(chars[offset]) else { return nil }
 
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasPrefix("#") { return nil }
-        if isInsideCommentOrString(chars, offset: offset) { return nil }
+        let spec = language.spec
+
+        // Reuse the decoupled syntax tokenizer so comments, strings, backticks, Rust lifetimes,
+        // preprocessor directives, attributes, numbers, and function calls are skipped consistently.
+        let tokens = SourceSyntaxHighlighter.tokenize(line: line, language: language)
+        for token in tokens {
+            let start = token.range.location
+            let end = start + token.range.length
+            if offset >= start && offset < end {
+                switch token.kind {
+                case .comment, .string, .preprocessor, .attribute, .number, .functionCall:
+                    return nil
+                case .keyword, .type, .plain:
+                    break
+                }
+            }
+        }
 
         // Bounds of the hovered identifier.
         var start = offset
@@ -45,21 +56,23 @@ public enum SourceHoverExpression {
 
         let ident = String(utf16CodeUnits: Array(chars[start..<end]), count: end - start)
         guard let first = ident.unicodeScalars.first, !CharacterSet.decimalDigits.contains(first) else { return nil }
-        guard !reservedWords.contains(ident) else { return nil }
+        guard !spec.hoverReservedWords.contains(ident) else { return nil }
 
-        // Skip function names (identifier immediately followed by "(").
+        // Skip function calls (identifier immediately followed by "(").
         var look = end
         while look < chars.count, chars[look] == 0x20 || chars[look] == 0x09 { look += 1 }
         if look < chars.count, chars[look] == 0x28 /* ( */ { return nil }
 
-        // Walk left through `.` / `->` member access chains.
+        // Walk left through member/scope chains (`.`, `->` for C/C++, `::` for C++/Rust).
         var exprStart = start
         while true {
             var p = exprStart
             while p > 0, chars[p - 1] == 0x20 || chars[p - 1] == 0x09 { p -= 1 }
             if p >= 1, chars[p - 1] == 0x2E /* . */ {
                 p -= 1
-            } else if p >= 2, chars[p - 1] == 0x3E /* > */, chars[p - 2] == 0x2D /* - */ {
+            } else if spec.supportsPointerArrow, p >= 2, chars[p - 1] == 0x3E /* > */, chars[p - 2] == 0x2D /* - */ {
+                p -= 2
+            } else if spec.supportsScopeOperator, p >= 2, chars[p - 1] == 0x3A /* : */, chars[p - 2] == 0x3A /* : */ {
                 p -= 2
             } else {
                 break
@@ -104,28 +117,5 @@ public enum SourceHoverExpression {
             i -= 1
         }
         return nil
-    }
-
-    /// Simple single-line scan for `//`, `/* */`, and string/char literals before `offset`.
-    private static func isInsideCommentOrString(_ chars: [UInt16], offset: Int) -> Bool {
-        var inString: UInt16? = nil
-        var inBlock = false
-        var i = 0
-        while i < offset {
-            let c = chars[i]
-            let next: UInt16? = i + 1 < chars.count ? chars[i + 1] : nil
-            if inBlock {
-                if c == 0x2A, next == 0x2F { inBlock = false; i += 2; continue }
-            } else if let quote = inString {
-                if c == 0x5C { i += 2; continue } // escape
-                if c == quote { inString = nil }
-            } else {
-                if c == 0x2F, next == 0x2F { return true }
-                if c == 0x2F, next == 0x2A { inBlock = true; i += 2; continue }
-                if c == 0x22 || c == 0x27 { inString = c }
-            }
-            i += 1
-        }
-        return inBlock || inString != nil
     }
 }
