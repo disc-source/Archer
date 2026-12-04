@@ -528,10 +528,20 @@ public actor GDBMI3Backend: DebuggerBackend {
             return try await queryDisassembly(start: start, end: end, mode: mode, miMode: 2)
 
         case .sourceFile(let path, let line, let limit):
-            let miMode = (mode == .mixedSourceAndAssembly) ? 5 : 2
-            let cmd = "-data-disassemble -f \"\(escapeMI(path))\" -l \(line) -n \(limit) -- \(miMode)"
-            let resp = try await runMI(cmd)
-            return parseDisassemblyResponse(resp, mode: mode)
+            let candidates = [path, (path as NSString).lastPathComponent].filter { !$0.isEmpty }
+            var tried = Set<String>()
+            for candidate in candidates where tried.insert(candidate).inserted {
+                let escaped = escapeMI(candidate)
+                if let resp = try? await runMI("-data-disassemble -f \"\(escaped)\" -l \(max(1, line)) -n \(limit) -- 5") {
+                    let items = parseDisassemblyResponse(resp, mode: mode)
+                    if !items.isEmpty { return items }
+                }
+                if let resp = try? await runMI("-data-disassemble -f \"\(escaped)\" -l \(max(1, line)) -n \(limit) -- 2") {
+                    let items = parseDisassemblyResponse(resp, mode: mode)
+                    if !items.isEmpty { return items }
+                }
+            }
+            return []
         }
     }
 

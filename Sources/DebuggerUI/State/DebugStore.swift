@@ -601,10 +601,23 @@ public final class DebugStore {
     public func selectSourceLine(_ line: Int) {
         highlightedSourceLine = line
         if let match = disassemblyItems.first(where: {
-            if case .instruction(let ins) = $0.kind { return ins.sourceLine == line }
+            if case .instruction(let ins) = $0.kind {
+                if ins.sourceLine != line { return false }
+                if let activeFile = activeSourceFile, let insFile = ins.sourceFile {
+                    return SourceLocation(file: insFile, line: line).matches(filePath: activeFile)
+                }
+                return true
+            }
             return false
         }), case .instruction(let ins) = match.kind {
             selectedDisasmAddress = ins.address
+            if hexLockExpression.isEmpty {
+                hexBaseAddress = ins.address
+                hasInitializedHexAddress = true
+                Task { await refreshHexMemory() }
+            }
+        } else if let activeFile = activeSourceFile {
+            Task { await syncWorkspaceToSourceFile(path: activeFile, line: line) }
         }
     }
 
@@ -959,56 +972,61 @@ public final class DebugStore {
         let range = DisassemblyRange.aroundAddress(addr, bytesBefore: before, bytesAfter: after)
         do {
             let primaryItems = try await backend.disassemble(range: range, mode: disassemblyMode)
-            var mergedItems = primaryItems
+            await applyDisassemblyWithContext(primaryItems: primaryItems)
+        } catch {
+            self.appendConsole(.log, "Disassembly error: \(error.localizedDescription)\n")
+        }
+    }
 
-            if includeRelatedDisassembly && !primaryItems.isEmpty {
-                let primaryArrows = BranchAnalyzer.analyze(
-                    items: primaryItems,
-                    architecture: architecture,
-                    activePC: activePC,
-                    registers: registers
-                )
-                let loadedAddresses = Set(primaryItems.compactMap { item -> Address? in
-                    if case .instruction(let ins) = item.kind { return ins.address }
-                    return nil
-                })
+    private func applyDisassemblyWithContext(primaryItems: [DisassemblyItem]) async {
+        guard let backend else { return }
+        var mergedItems = primaryItems
 
-                var missingTargets: [Address] = []
-                var seenTargets = Set<Address>()
-                for arrow in primaryArrows {
-                    let target = arrow.targetAddress
-                    if target.rawValue != 0,
-                       !loadedAddresses.contains(target),
-                       seenTargets.insert(target).inserted {
-                        missingTargets.append(target)
-                    }
-                    if missingTargets.count >= 8 { break }
-                }
-
-                if !missingTargets.isEmpty {
-                    var blocks: [[DisassemblyItem]] = [primaryItems]
-                    for target in missingTargets {
-                        if Task.isCancelled { break }
-                        let targetRange = DisassemblyRange.aroundAddress(target, bytesBefore: 0, bytesAfter: 192)
-                        if let extra = try? await backend.disassemble(range: targetRange, mode: disassemblyMode),
-                           !extra.isEmpty {
-                            blocks.append(extra)
-                        }
-                    }
-                    mergedItems = Self.mergeDisassemblyBlocks(blocks)
-                }
-            }
-
-            self.disassemblyItems = mergedItems
-            self.branchArrows = BranchAnalyzer.analyze(
-                items: mergedItems,
+        if includeRelatedDisassembly && !primaryItems.isEmpty {
+            let primaryArrows = BranchAnalyzer.analyze(
+                items: primaryItems,
                 architecture: architecture,
                 activePC: activePC,
                 registers: registers
             )
-        } catch {
-            self.appendConsole(.log, "Disassembly error: \(error.localizedDescription)\n")
+            let loadedAddresses = Set(primaryItems.compactMap { item -> Address? in
+                if case .instruction(let ins) = item.kind { return ins.address }
+                return nil
+            })
+
+            var missingTargets: [Address] = []
+            var seenTargets = Set<Address>()
+            for arrow in primaryArrows {
+                let target = arrow.targetAddress
+                if target.rawValue != 0,
+                   !loadedAddresses.contains(target),
+                   seenTargets.insert(target).inserted {
+                    missingTargets.append(target)
+                }
+                if missingTargets.count >= 8 { break }
+            }
+
+            if !missingTargets.isEmpty {
+                var blocks: [[DisassemblyItem]] = [primaryItems]
+                for target in missingTargets {
+                    if Task.isCancelled { break }
+                    let targetRange = DisassemblyRange.aroundAddress(target, bytesBefore: 0, bytesAfter: 192)
+                    if let extra = try? await backend.disassemble(range: targetRange, mode: disassemblyMode),
+                       !extra.isEmpty {
+                        blocks.append(extra)
+                    }
+                }
+                mergedItems = Self.mergeDisassemblyBlocks(blocks)
+            }
         }
+
+        self.disassemblyItems = mergedItems
+        self.branchArrows = BranchAnalyzer.analyze(
+            items: mergedItems,
+            architecture: architecture,
+            activePC: activePC,
+            registers: registers
+        )
     }
 
     /// Merges multiple disassembly chunks into an address-ordered, deduplicated sequence while preserving source headers.
@@ -1135,6 +1153,9 @@ public final class DebugStore {
             if let line {
                 self.highlightedSourceLine = line
             }
+            if let activePath = self.activeSourceFile {
+                await syncWorkspaceToSourceFile(path: activePath, line: line)
+            }
         }
     }
 
@@ -1147,6 +1168,62 @@ public final class DebugStore {
             highlightedSourceLine = activeSourceLine
         } else {
             highlightedSourceLine = nil
+        }
+        Task {
+            await syncWorkspaceToSourceFile(
+                path: tab.path,
+                line: tab.path == self.pcSourceFile ? self.activeSourceLine : nil
+            )
+        }
+    }
+
+    /// Loads disassembly (plus branch/call context) and syncs the Hex Dump for the given source file.
+    public func syncWorkspaceToSourceFile(path: String, line: Int? = nil) async {
+        guard let backend, status.isConnected else { return }
+
+        if path == pcSourceFile, let pc = activePC, line == nil || line == activeSourceLine {
+            selectedDisasmAddress = pc
+            await refreshDisassembly(around: pc)
+            if hexLockExpression.isEmpty {
+                hexBaseAddress = pc
+                hasInitializedHexAddress = true
+                await refreshHexMemory()
+            }
+            return
+        }
+
+        let targetLine = max(1, line ?? 1)
+        let limit = includeRelatedDisassembly ? 256 : 128
+        if let items = try? await backend.disassemble(
+            range: .sourceFile(path: path, line: targetLine, instructionLimit: limit),
+            mode: disassemblyMode
+        ), !items.isEmpty {
+            await applyDisassemblyWithContext(primaryItems: items)
+
+            let anchorIns: DisassemblyInstruction? = {
+                if let target = line {
+                    for item in self.disassemblyItems {
+                        if case .instruction(let ins) = item.kind, ins.sourceLine == target {
+                            return ins
+                        }
+                    }
+                }
+                for item in self.disassemblyItems {
+                    if case .instruction(let ins) = item.kind {
+                        return ins
+                    }
+                }
+                return nil
+            }()
+
+            if let ins = anchorIns {
+                selectedDisasmAddress = ins.address
+                if hexLockExpression.isEmpty {
+                    hexBaseAddress = ins.address
+                    hasInitializedHexAddress = true
+                    await refreshHexMemory()
+                }
+            }
         }
     }
 

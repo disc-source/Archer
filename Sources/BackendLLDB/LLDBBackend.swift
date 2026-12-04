@@ -621,8 +621,21 @@ public actor LLDBBackend: DebuggerBackend {
             instructionOffset = 0
             let span = end.rawValue > start.rawValue ? end.rawValue - start.rawValue : 128
             instructionCount = max(16, min(128, Int(span / 4)))
-        case .sourceFile(_, _, let limit):
-            return Array([DisassemblyItem]().prefix(limit))
+        case .sourceFile(let path, let line, let limit):
+            let basename = (path as NSString).lastPathComponent
+            var resolvedAddr: Address? = nil
+            if line > 1,
+               let out = try? await executeConsoleCommand("image lookup -f \"\(basename)\" -l \(line)") {
+                resolvedAddr = Self.extractFirstHexAddress(from: out)
+            }
+            if resolvedAddr == nil,
+               let out = try? await executeConsoleCommand("source info -f \"\(basename)\"") {
+                resolvedAddr = Self.extractFirstHexAddress(from: out)
+            }
+            guard let found = resolvedAddr else { return [] }
+            baseAddr = found
+            instructionOffset = 0
+            instructionCount = max(32, limit)
         }
 
         let resp = try await transport.sendRequest("disassemble", arguments: [
@@ -1214,6 +1227,23 @@ public actor LLDBBackend: DebuggerBackend {
             return (canonical, "\(role) \(note)")
         }
         return (canonical, role)
+    }
+
+    public static func extractFirstHexAddress(from output: String) -> Address? {
+        for line in output.components(separatedBy: .newlines) {
+            let parts = line.split { ch in
+                ch.isWhitespace || ch == "[" || ch == "]" || ch == "(" || ch == ")" || ch == "-" || ch == ","
+            }
+            for part in parts {
+                let s = String(part)
+                if (s.hasPrefix("0x") || s.hasPrefix("0X")),
+                   let addr = Address(hexString: s),
+                   addr.rawValue >= 0x1000 {
+                    return addr
+                }
+            }
+        }
+        return nil
     }
 
     public static func splitRegisterValue(_ raw: String) -> (hex: String, annotation: String?) {
