@@ -13,6 +13,8 @@ public struct MainWindowView: View {
     @State private var isPatchMemoryPopoverPresented: Bool = false
     @State private var patchAddressInput: String = ""
     @State private var patchHexBytesInput: String = ""
+    @State private var isSourceFilesPopoverPresented: Bool = false
+    @State private var sourceFileSearchQuery: String = ""
 
     public init(store: DebugStore) {
         self.store = store
@@ -275,14 +277,33 @@ public struct MainWindowView: View {
     // MARK: - Sub-Panes
 
     private var sourcePane: some View {
-        VStack(spacing: 0) {
-            HStack {
+        let isViewingPCFile = (store.activeSourceFile != nil && store.activeSourceFile == store.pcSourceFile)
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button {
+                    isSourceFilesPopoverPresented.toggle()
+                    if isSourceFilesPopoverPresented {
+                        Task { await store.refreshAvailableSourceFiles() }
+                    }
+                } label: {
+                    Label("Files", systemImage: "folder")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("List and open project / debuggee source files")
+                .popover(isPresented: $isSourceFilesPopoverPresented, arrowEdge: .bottom) {
+                    sourceFilesBrowserPopover
+                }
+
                 Image(systemName: "doc.text")
                     .foregroundStyle(.secondary)
                 Text(store.activeSourceFile ?? "No Source Loaded")
                     .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 Spacer()
-                if let line = store.activeSourceLine {
+                if isViewingPCFile, let line = store.activeSourceLine {
                     Text("Line \(line)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -291,6 +312,60 @@ public struct MainWindowView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(Color(nsColor: .windowBackgroundColor))
+
+            // Open Source File Tabs Bar
+            if !store.openSourceTabs.isEmpty {
+                Divider()
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 2) {
+                        ForEach(store.openSourceTabs) { tab in
+                            let isActive = (tab.path == store.activeSourceFile)
+                            let isPC = (tab.path == store.pcSourceFile)
+                            let hasBP = store.breakpoints.contains { $0.location?.matches(filePath: tab.path) == true }
+                            HStack(spacing: 5) {
+                                if isPC {
+                                    Circle()
+                                        .fill(Color.yellow)
+                                        .frame(width: 6, height: 6)
+                                } else if hasBP {
+                                    Circle()
+                                        .fill(Color.red)
+                                        .frame(width: 6, height: 6)
+                                }
+                                Text(tab.displayName)
+                                    .font(.system(size: 11.5, weight: isActive ? .semibold : .regular, design: .monospaced))
+                                    .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                                    .lineLimit(1)
+                                Button {
+                                    store.closeSourceTab(path: tab.path)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Close \(tab.displayName)")
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(isActive ? Color.accentColor.opacity(0.22) : Color(nsColor: .controlBackgroundColor).opacity(0.5))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 5)
+                                    .stroke(isActive ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.18), lineWidth: 1)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                store.selectSourceTab(path: tab.path)
+                            }
+                            .help(tab.path)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                }
+                .background(Color(nsColor: NSColor(calibratedRed: 0.12, green: 0.13, blue: 0.15, alpha: 1.0)))
+            }
 
             Divider()
 
@@ -315,7 +390,7 @@ public struct MainWindowView: View {
                 return lines
             }()
             let inlineMap: [Int: String] = {
-                guard let activeLine = store.activeSourceLine, !store.locals.isEmpty else { return [:] }
+                guard isViewingPCFile, let activeLine = store.activeSourceLine, !store.locals.isEmpty else { return [:] }
                 let summary = store.locals.prefix(3).map { "\($0.name)=\($0.value)" }.joined(separator: ", ")
                 return [activeLine: summary]
             }()
@@ -344,9 +419,9 @@ public struct MainWindowView: View {
                         }
                         .buttonStyle(.borderedProminent)
                     } else {
-                        Text("No DWARF source location at current PC")
+                        Text("No Source File Open")
                             .font(.headline)
-                        Text("Load an ELF with debug symbols (-g) or step into compiled source code.")
+                        Text("Click Files above to open any source file, or step into code with debug symbols (-g).")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -358,7 +433,7 @@ public struct MainWindowView: View {
                 SourceCanvasView(
                     filePath: store.activeSourceFile ?? "",
                     lines: store.activeSourceLines,
-                    activeLine: store.activeSourceLine,
+                    activeLine: isViewingPCFile ? store.activeSourceLine : nil,
                     highlightedLine: store.highlightedSourceLine,
                     breakpointLines: bpLines,
                     inlineValues: inlineMap,
@@ -381,6 +456,93 @@ public struct MainWindowView: View {
                 )
             }
         }
+    }
+
+    private var sourceFilesBrowserPopover: some View {
+        let query = sourceFileSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = query.isEmpty
+            ? store.availableSourceFiles
+            : store.availableSourceFiles.filter { $0.localizedCaseInsensitiveContains(query) }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("Source Files (\(filtered.count))")
+                    .font(.headline)
+                Spacer()
+                Button("Open File…") {
+                    let panel = NSOpenPanel()
+                    panel.title = "Open Source File"
+                    panel.canChooseFiles = true
+                    panel.canChooseDirectories = false
+                    panel.allowsMultipleSelection = true
+                    if panel.runModal() == .OK {
+                        for url in panel.urls {
+                            store.openSourceFile(path: url.path)
+                        }
+                        isSourceFilesPopoverPresented = false
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    Task { await store.refreshAvailableSourceFiles() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.borderless)
+                .help("Refresh source file list")
+            }
+
+            TextField("Filter files…", text: $sourceFileSearchQuery)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12))
+
+            Divider()
+
+            if filtered.isEmpty {
+                Text("No source files found. Click Open File… or add a source folder.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 12)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(filtered, id: \.self) { path in
+                            let isOpen = store.openSourceTabs.contains { $0.path == path }
+                            Button {
+                                store.openSourceFile(path: path)
+                                isSourceFilesPopoverPresented = false
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: isOpen ? "doc.text.fill" : "doc.text")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(isOpen ? Color.accentColor : Color.secondary)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text((path as NSString).lastPathComponent)
+                                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(.primary)
+                                        Text(path)
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .truncationMode(.head)
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxHeight: 300)
+            }
+        }
+        .padding(12)
+        .frame(width: 400)
     }
 
     private var disassemblyPane: some View {
@@ -412,6 +574,17 @@ public struct MainWindowView: View {
                         .lineLimit(1)
                 }
                 Spacer()
+
+                Button {
+                    store.toggleRelatedDisassembly()
+                } label: {
+                    Label("Context", systemImage: "point.3.connected.trianglepath.dotted")
+                        .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .tint(store.includeRelatedDisassembly ? .accentColor : .secondary)
+                .controlSize(.small)
+                .help("Load all branch and call related instructions in current context")
 
                 if let pc = store.activePC {
                     Button {

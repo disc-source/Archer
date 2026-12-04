@@ -1042,4 +1042,19 @@ public actor GDBMI3Backend: DebuggerBackend {
         }
         return regions
     }
+
+    public func fetchSourceFiles() async throws -> [String] {
+        let resp = try await runMI("-file-list-exec-source-files", timeoutSeconds: 8.0)
+        guard let list = resp.results["files"]?.listValue else { return [] }
+        var seen = Set<String>()
+        var files: [String] = []
+        for entry in list {
+            guard let t = entry.tupleValue else { continue }
+            guard let path = t["fullname"]?.stringValue ?? t["file"]?.stringValue, !path.isEmpty else { continue }
+            if seen.insert(path).inserted {
+                files.append(path)
+            }
+        }
+        return files.sorted()
+    }
 }

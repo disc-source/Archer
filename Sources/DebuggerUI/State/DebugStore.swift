@@ -92,6 +92,19 @@ public struct ConsoleLine: Identifiable, Sendable {
     }
 }
 
+public struct OpenSourceTab: Identifiable, Hashable, Sendable {
+    public var id: String { path }
+    public let path: String
+    public let displayName: String
+    public let lines: [String]
+
+    public init(path: String, lines: [String]) {
+        self.path = path
+        self.displayName = (path as NSString).lastPathComponent
+        self.lines = lines
+    }
+}
+
 /// Central @Observable @MainActor state container driving the SwiftUI shell and AppKit canvases.
 @Observable
 @MainActor
@@ -128,7 +141,11 @@ public final class DebugStore {
     public var activeSourceFile: String?
     public var activeSourceLines: [String] = []
     public var activeSourceLine: Int?
+    public var pcSourceFile: String?
     public var highlightedSourceLine: Int?
+    public var openSourceTabs: [OpenSourceTab] = []
+    public var availableSourceFiles: [String] = []
+    public var includeRelatedDisassembly: Bool = true
     public var selectedDisasmAddress: Address?
     public var highlightedToken: String?
     public var navigationHistory = NavigationHistory()
@@ -301,6 +318,9 @@ public final class DebugStore {
         activeSourceFile = nil
         activeSourceLines = []
         activeSourceLine = nil
+        pcSourceFile = nil
+        openSourceTabs = []
+        availableSourceFiles = []
         activeSourceMissingPath = nil
         hasInitializedHexAddress = false
         seedSourceRoots(from: config)
@@ -846,7 +866,11 @@ public final class DebugStore {
             if let loc = self.stackFrames.first?.location ?? stopLocation ?? disasmLoc {
                 self.activeSourceLine = loc.line
                 self.highlightedSourceLine = loc.line
-                await self.loadSourceFile(location: loc)
+                await self.loadSourceFile(location: loc, isActivePC: true)
+            }
+
+            if forceFull || self.availableSourceFiles.isEmpty {
+                await self.refreshAvailableSourceFiles()
             }
 
             guard !Task.isCancelled else { return }
@@ -923,14 +947,61 @@ public final class DebugStore {
         await refreshTask?.value
     }
 
+    public func toggleRelatedDisassembly() {
+        includeRelatedDisassembly.toggle()
+        Task { await refreshDisassembly(around: selectedDisasmAddress ?? activePC) }
+    }
+
     public func refreshDisassembly(around address: Address?) async {
         guard let backend, let addr = address else { return }
-        let range = DisassemblyRange.aroundAddress(addr, bytesBefore: 64, bytesAfter: 192)
+        let before: UInt64 = includeRelatedDisassembly ? 128 : 64
+        let after: UInt64 = includeRelatedDisassembly ? 384 : 192
+        let range = DisassemblyRange.aroundAddress(addr, bytesBefore: before, bytesAfter: after)
         do {
-            let items = try await backend.disassemble(range: range, mode: disassemblyMode)
-            self.disassemblyItems = items
+            let primaryItems = try await backend.disassemble(range: range, mode: disassemblyMode)
+            var mergedItems = primaryItems
+
+            if includeRelatedDisassembly && !primaryItems.isEmpty {
+                let primaryArrows = BranchAnalyzer.analyze(
+                    items: primaryItems,
+                    architecture: architecture,
+                    activePC: activePC,
+                    registers: registers
+                )
+                let loadedAddresses = Set(primaryItems.compactMap { item -> Address? in
+                    if case .instruction(let ins) = item.kind { return ins.address }
+                    return nil
+                })
+
+                var missingTargets: [Address] = []
+                var seenTargets = Set<Address>()
+                for arrow in primaryArrows {
+                    let target = arrow.targetAddress
+                    if target.rawValue != 0,
+                       !loadedAddresses.contains(target),
+                       seenTargets.insert(target).inserted {
+                        missingTargets.append(target)
+                    }
+                    if missingTargets.count >= 8 { break }
+                }
+
+                if !missingTargets.isEmpty {
+                    var blocks: [[DisassemblyItem]] = [primaryItems]
+                    for target in missingTargets {
+                        if Task.isCancelled { break }
+                        let targetRange = DisassemblyRange.aroundAddress(target, bytesBefore: 0, bytesAfter: 192)
+                        if let extra = try? await backend.disassemble(range: targetRange, mode: disassemblyMode),
+                           !extra.isEmpty {
+                            blocks.append(extra)
+                        }
+                    }
+                    mergedItems = Self.mergeDisassemblyBlocks(blocks)
+                }
+            }
+
+            self.disassemblyItems = mergedItems
             self.branchArrows = BranchAnalyzer.analyze(
-                items: items,
+                items: mergedItems,
                 architecture: architecture,
                 activePC: activePC,
                 registers: registers
@@ -938,6 +1009,40 @@ public final class DebugStore {
         } catch {
             self.appendConsole(.log, "Disassembly error: \(error.localizedDescription)\n")
         }
+    }
+
+    /// Merges multiple disassembly chunks into an address-ordered, deduplicated sequence while preserving source headers.
+    private static func mergeDisassemblyBlocks(_ blocks: [[DisassemblyItem]]) -> [DisassemblyItem] {
+        var entries: [(address: Address, header: DisassemblyItem?, item: DisassemblyItem)] = []
+        var seenAddresses = Set<Address>()
+
+        for block in blocks {
+            var pendingHeader: DisassemblyItem? = nil
+            for item in block {
+                switch item.kind {
+                case .sourceHeader:
+                    pendingHeader = item
+                case .instruction(let ins):
+                    if seenAddresses.insert(ins.address).inserted {
+                        entries.append((ins.address, pendingHeader, item))
+                    }
+                    pendingHeader = nil
+                }
+            }
+        }
+
+        entries.sort { $0.address < $1.address }
+        var result: [DisassemblyItem] = []
+        result.reserveCapacity(entries.count * 2)
+        var lastHeaderID: String? = nil
+        for entry in entries {
+            if let hdr = entry.header, hdr.id != lastHeaderID {
+                result.append(hdr)
+                lastHeaderID = hdr.id
+            }
+            result.append(entry.item)
+        }
+        return result
     }
 
     public func refreshHexMemory() async {
@@ -966,21 +1071,134 @@ public final class DebugStore {
         stackChunk = try? await backend.readMemory(address: spAddr, count: 128, space: .virtual)
     }
 
-    private func loadSourceFile(location: SourceLocation) async {
-        if activeSourceFile == location.fullPath && !activeSourceLines.isEmpty { return }
+    // MARK: - Source File Browser & Tabs
+
+    public func refreshAvailableSourceFiles() async {
+        var seen = Set<String>()
+        var files: [String] = []
+
+        func add(_ path: String) {
+            let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            if seen.insert(trimmed).inserted {
+                files.append(trimmed)
+            }
+        }
+
+        if let backend, let backendFiles = try? await backend.fetchSourceFiles() {
+            for f in backendFiles { add(f) }
+        }
+        for frame in stackFrames {
+            if let loc = frame.location { add(loc.fullPath) }
+        }
+        for bp in breakpoints {
+            if let loc = bp.location { add(loc.fullPath) }
+        }
+        for tab in openSourceTabs {
+            add(tab.path)
+        }
+
+        // Also scan local sourceSearchRoots for source files (helpful for LLDB and pre-run browsing)
+        let allowedExts: Set<String> = ["c", "h", "cc", "cpp", "cxx", "hpp", "hh", "m", "mm", "s", "S", "asm", "rs", "swift", "go"]
+        let fm = FileManager.default
+        let roots = Array(sourceSearchRoots.prefix(3))
+        for root in roots where fm.fileExists(atPath: root) {
+            if let enumerator = fm.enumerator(
+                at: URL(fileURLWithPath: root),
+                includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
+                options: [.skipsHiddenFiles, .skipsPackageDescendants]
+            ) {
+                var count = 0
+                while let url = enumerator.nextObject() as? URL {
+                    let name = url.lastPathComponent
+                    if name == "build" || name == ".build" || name == "DerivedData" || name == "node_modules" || name == "target" {
+                        enumerator.skipDescendants()
+                        continue
+                    }
+                    if allowedExts.contains(url.pathExtension) {
+                        add(url.path)
+                        count += 1
+                        if count >= 400 { break }
+                    }
+                }
+            }
+        }
+
+        availableSourceFiles = files.sorted {
+            ($0 as NSString).lastPathComponent.localizedCaseInsensitiveCompare(($1 as NSString).lastPathComponent) == .orderedAscending
+        }
+    }
+
+    public func openSourceFile(path: String, line: Int? = nil) {
+        Task {
+            await loadSourceFile(location: SourceLocation(file: path, fullPath: path, line: line ?? 1), isActivePC: false)
+            if let line {
+                self.highlightedSourceLine = line
+            }
+        }
+    }
+
+    public func selectSourceTab(path: String) {
+        guard let tab = openSourceTabs.first(where: { $0.path == path }) else { return }
+        activeSourceFile = tab.path
+        activeSourceLines = tab.lines
+        activeSourceMissingPath = nil
+        if tab.path == pcSourceFile {
+            highlightedSourceLine = activeSourceLine
+        } else {
+            highlightedSourceLine = nil
+        }
+    }
+
+    public func closeSourceTab(path: String) {
+        guard let idx = openSourceTabs.firstIndex(where: { $0.path == path }) else { return }
+        openSourceTabs.remove(at: idx)
+        if activeSourceFile == path {
+            if openSourceTabs.isEmpty {
+                activeSourceFile = nil
+                activeSourceLines = []
+                highlightedSourceLine = nil
+            } else {
+                let nextIdx = min(idx, openSourceTabs.count - 1)
+                selectSourceTab(path: openSourceTabs[nextIdx].path)
+            }
+        }
+    }
+
+    private func loadSourceFile(location: SourceLocation, isActivePC: Bool = false) async {
+        // Fast path: already open in a tab
+        if let existing = openSourceTabs.first(where: {
+            $0.path == location.fullPath || location.matches(filePath: $0.path)
+        }) {
+            activeSourceFile = existing.path
+            activeSourceLines = existing.lines
+            activeSourceMissingPath = nil
+            if isActivePC { pcSourceFile = existing.path }
+            return
+        }
+
         if let loaded = await sourceCache.lines(
             for: location.fullPath,
             relativeFile: location.file,
             searchRoots: sourceSearchRoots,
             backend: backend
         ) {
-            activeSourceFile = loaded.resolvedPath
-            activeSourceLines = loaded.lines
+            let tab = OpenSourceTab(path: loaded.resolvedPath, lines: loaded.lines)
+            if !openSourceTabs.contains(where: { $0.path == tab.path }) {
+                openSourceTabs.append(tab)
+            }
+            activeSourceFile = tab.path
+            activeSourceLines = tab.lines
             activeSourceMissingPath = nil
+            if isActivePC { pcSourceFile = tab.path }
+            if !availableSourceFiles.contains(tab.path) {
+                availableSourceFiles.append(tab.path)
+            }
         } else {
             activeSourceFile = location.fullPath
             activeSourceLines = []
             activeSourceMissingPath = location.fullPath
+            if isActivePC { pcSourceFile = location.fullPath }
         }
     }
 

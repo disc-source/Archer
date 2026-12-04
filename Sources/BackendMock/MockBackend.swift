@@ -329,6 +329,10 @@ public actor MockBackend: DebuggerBackend {
         return nil
     }
 
+    public func fetchSourceFiles() async throws -> [String] {
+        [fixture.sourcePath]
+    }
+
     public func readMemory(address: Address, count: Int, space: MemorySpace) async throws -> MemoryChunk {
         var data = Data(capacity: count)
         let baseOffset: UInt64 = (space == .physical) ? 0x10 : 0

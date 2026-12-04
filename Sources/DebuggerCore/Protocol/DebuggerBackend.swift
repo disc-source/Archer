@@ -71,6 +71,7 @@ public protocol DebuggerBackend: Actor {
     // MARK: - Disassembly & Source
     func disassemble(range: DisassemblyRange, mode: DisassemblyMode) async throws -> [DisassemblyItem]
     func fetchVirtualSource(path: String) async -> String?
+    func fetchSourceFiles() async throws -> [String]
 
     // MARK: - Memory & Regions
     func readMemory(address: Address, count: Int, space: MemorySpace) async throws -> MemoryChunk
@@ -91,6 +92,7 @@ public protocol DebuggerBackend: Actor {
 
 public extension DebuggerBackend {
     func fetchVirtualSource(path: String) async -> String? { nil }
+    func fetchSourceFiles() async throws -> [String] { [] }
     func setDisassemblySyntax(_ syntax: DisassemblySyntax) async throws {}
 }
 
