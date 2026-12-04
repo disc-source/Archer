@@ -468,6 +468,34 @@ public final class DebugStore {
         }
     }
 
+    public func setBreakpointCondition(id: String, condition: String?) {
+        let trimmed = condition?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = (trimmed?.isEmpty == true) ? nil : trimmed
+        runBackendAction { backend in
+            try await backend.setBreakpointCondition(id: id, condition: normalized)
+            let updated = try await backend.listBreakpoints()
+            await MainActor.run { self.breakpoints = updated }
+        }
+    }
+
+    public func writeMemory(address: Address, bytes: Data) {
+        guard !bytes.isEmpty else { return }
+        runBackendAction { backend in
+            try await backend.writeMemory(address: address, bytes: bytes)
+            await self.refreshHexMemory()
+            await self.refreshStackMemory()
+        }
+    }
+
+    public func loadSymbols(path: String, textOffset: Address?) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        runBackendAction { backend in
+            try await backend.loadSymbols(path: trimmed, textOffset: textOffset)
+            await self.refreshAll(forceFull: true)
+        }
+    }
+
     public func writeRegister(name: String, hexValue: String) {
         runBackendAction { backend in
             try await backend.writeRegister(name: name, hexValue: hexValue)
@@ -575,6 +603,43 @@ public final class DebugStore {
         runBackendAction { backend in
             let node = try await backend.createWatch(expression: trimmed, frameIndex: self.selectedFrameIndex)
             self.watches.append(node)
+        }
+    }
+
+    public func removeWatch(id: String) {
+        watches.removeAll { $0.id == id }
+    }
+
+    public func expandVariable(id: String) {
+        runBackendAction { backend in
+            let children = try await backend.expandVariable(id: id)
+            self.locals = Self.replacingChildren(in: self.locals, targetID: id, children: children)
+            self.watches = Self.replacingChildren(in: self.watches, targetID: id, children: children)
+        }
+    }
+
+    private static func replacingChildren(in nodes: [VariableNode], targetID: String, children: [VariableNode]) -> [VariableNode] {
+        nodes.map { node in
+            var copy = node
+            if copy.id == targetID {
+                copy.children = children
+            } else if let existing = copy.children {
+                copy.children = replacingChildren(in: existing, targetID: targetID, children: children)
+            }
+            return copy
+        }
+    }
+
+    private static func applyingDeltas(to nodes: [VariableNode], deltas: [String: String]) -> [VariableNode] {
+        nodes.map { node in
+            var copy = node
+            if let updated = deltas[copy.id] {
+                copy.value = updated
+            }
+            if let existing = copy.children {
+                copy.children = applyingDeltas(to: existing, deltas: deltas)
+            }
+            return copy
         }
     }
 
@@ -786,7 +851,7 @@ public final class DebugStore {
 
             guard !Task.isCancelled else { return }
 
-            // Tier 2: Locals, Breakpoints, Memory Regions, Stack & Hex
+            // Tier 2: Locals, Watches, Breakpoints, Memory Regions, Stack & Hex
             do {
                 let newLocals = try await backend.fetchLocals(threadID: self.currentThreadID, frameIndex: self.selectedFrameIndex)
                 guard !Task.isCancelled else { return }
@@ -794,6 +859,30 @@ public final class DebugStore {
                 self.locals = newLocals
             } catch {
                 self.appendConsole(.log, "Locals error: \(error.localizedDescription)\n")
+            }
+
+            if !self.watches.isEmpty {
+                if let deltas = try? await backend.updateVariables(), !deltas.isEmpty {
+                    let deltaMap = Dictionary(uniqueKeysWithValues: deltas.map { ($0.id, $0.newValue) })
+                    self.watches = Self.applyingDeltas(to: self.watches, deltas: deltaMap)
+                    for delta in deltas {
+                        if let w = self.watches.first(where: { $0.id == delta.id }) {
+                            self.changedVariableNames.insert(w.name)
+                        }
+                    }
+                } else {
+                    var updatedWatches = self.watches
+                    for idx in updatedWatches.indices {
+                        guard !Task.isCancelled else { return }
+                        if let eval = try? await backend.evaluateExpression(updatedWatches[idx].expression, frameIndex: self.selectedFrameIndex) {
+                            if updatedWatches[idx].value != eval.value {
+                                self.changedVariableNames.insert(updatedWatches[idx].name)
+                                updatedWatches[idx].value = eval.value
+                            }
+                        }
+                    }
+                    self.watches = updatedWatches
+                }
             }
 
             do {

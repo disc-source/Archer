@@ -7,6 +7,12 @@ public struct MainWindowView: View {
     @Bindable var store: DebugStore
     @State private var hexAddressInput: String = ""
     @State private var isColumnsPopoverPresented: Bool = false
+    @State private var isSymbolsPopoverPresented: Bool = false
+    @State private var symbolPathInput: String = ""
+    @State private var symbolOffsetInput: String = ""
+    @State private var isPatchMemoryPopoverPresented: Bool = false
+    @State private var patchAddressInput: String = ""
+    @State private var patchHexBytesInput: String = ""
 
     public init(store: DebugStore) {
         self.store = store
@@ -107,6 +113,51 @@ public struct MainWindowView: View {
                     .help("Switch Target Architecture / CPU Mode")
                 }
 
+                if store.capabilities.contains(.symbolRelocation) {
+                    Button {
+                        isSymbolsPopoverPresented.toggle()
+                    } label: {
+                        Label("Symbols", systemImage: "doc.badge.gearshape")
+                    }
+                    .help("Load or Relocate Symbol File (add-symbol-file)")
+                    .popover(isPresented: $isSymbolsPopoverPresented, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Load / Relocate Symbols")
+                                .font(.headline)
+                            HStack(spacing: 6) {
+                                TextField("ELF / Symbol file path…", text: $symbolPathInput)
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 240)
+                                Button("Browse…") {
+                                    let panel = NSOpenPanel()
+                                    panel.title = "Select Symbol File"
+                                    panel.canChooseFiles = true
+                                    panel.canChooseDirectories = false
+                                    if panel.runModal() == .OK, let url = panel.url {
+                                        symbolPathInput = url.path
+                                    }
+                                }
+                            }
+                            TextField("Optional .text offset (e.g. 0xffffffff80000000)", text: $symbolOffsetInput)
+                                .font(.system(size: 12, design: .monospaced))
+                                .textFieldStyle(.roundedBorder)
+                            HStack {
+                                Spacer()
+                                Button("Cancel") { isSymbolsPopoverPresented = false }
+                                Button("Load") {
+                                    let offset = Address(hexString: symbolOffsetInput)
+                                    store.loadSymbols(path: symbolPathInput, textOffset: offset)
+                                    isSymbolsPopoverPresented = false
+                                }
+                                .keyboardShortcut(.defaultAction)
+                                .disabled(symbolPathInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                            }
+                        }
+                        .padding(12)
+                    }
+                }
+
                 Picker("Perspective", selection: $store.perspective) {
                     ForEach(WorkspacePerspective.allCases) { p in
                         Text(p.title).tag(p)
@@ -132,18 +183,29 @@ public struct MainWindowView: View {
     private var statusBadge: some View {
         let color: Color = {
             switch store.status {
-            case .paused: return .orange
+            case .paused(let stop):
+                return stop.reason == .signalReceived ? .red : .orange
             case .running: return .green
             case .error: return .red
             default: return .secondary
             }
         }()
 
+        let detailLabel: String = {
+            if case .paused(let stop) = store.status, let sig = stop.signalName, !sig.isEmpty {
+                if let meaning = stop.signalMeaning, !meaning.isEmpty {
+                    return "\(sig) (\(meaning))"
+                }
+                return sig
+            }
+            return store.status.label
+        }()
+
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 8, height: 8)
             Text(store.sessionInfo?.targetTitle ?? "No Target")
                 .font(.system(size: 11.5, weight: .medium))
-            Text("· \(store.status.label)")
+            Text("· \(detailLabel)")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
         }
@@ -363,6 +425,20 @@ public struct MainWindowView: View {
                     .help("Jump back to active Program Counter (\(pc.shortHex))")
                 }
 
+                if store.architecture == .x86_64 || store.architecture == .x86_32 || store.architecture == .x86_16 {
+                    Picker("", selection: Binding(
+                        get: { store.disassemblySyntax },
+                        set: { store.setDisassemblySyntax($0) }
+                    )) {
+                        ForEach(DisassemblySyntax.allCases) { syn in
+                            Text(syn.displayName).tag(syn)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 110)
+                    .help("Switch x86 Disassembly Syntax (Intel / AT&T)")
+                }
+
                 Picker("", selection: Binding(
                     get: { store.disassemblyMode },
                     set: { store.setDisassemblyMode($0) }
@@ -449,6 +525,51 @@ public struct MainWindowView: View {
                     }
                 }
 
+                if store.capabilities.contains(.memoryWrite) {
+                    Button {
+                        patchAddressInput = store.selectedInspectorLabel.hasPrefix("0x")
+                            ? store.selectedInspectorLabel
+                            : store.hexBaseAddress.shortHex
+                        isPatchMemoryPopoverPresented.toggle()
+                    } label: {
+                        Label("Write", systemImage: "pencil")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!store.status.isPaused)
+                    .help("Patch target memory bytes (-data-write-memory-bytes)")
+                    .popover(isPresented: $isPatchMemoryPopoverPresented, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Patch Memory Bytes")
+                                .font(.headline)
+                            TextField("Address (e.g. 0x100004000)", text: $patchAddressInput)
+                                .font(.system(size: 12, design: .monospaced))
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 240)
+                            TextField("Hex bytes (e.g. 90 90 90 90)", text: $patchHexBytesInput)
+                                .font(.system(size: 12, design: .monospaced))
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 240)
+                            HStack {
+                                Spacer()
+                                Button("Cancel") { isPatchMemoryPopoverPresented = false }
+                                Button("Write") {
+                                    if let addr = Address(hexString: patchAddressInput),
+                                       let bytes = Self.parseHexBytes(patchHexBytesInput) {
+                                        store.writeMemory(address: addr, bytes: bytes)
+                                        patchHexBytesInput = ""
+                                        isPatchMemoryPopoverPresented = false
+                                    }
+                                }
+                                .keyboardShortcut(.defaultAction)
+                                .disabled(Address(hexString: patchAddressInput) == nil || Self.parseHexBytes(patchHexBytesInput) == nil)
+                            }
+                        }
+                        .padding(12)
+                    }
+                }
+
                 Spacer()
                 Text(store.hexBaseAddress.shortHex)
                     .font(.system(size: 11, design: .monospaced))
@@ -508,6 +629,24 @@ public struct MainWindowView: View {
                 MemoryMapPanel(store: store)
             }
         }
+    }
+
+    private static func parseHexBytes(_ input: String) -> Data? {
+        let cleaned = input
+            .replacingOccurrences(of: "0x", with: "")
+            .replacingOccurrences(of: "0X", with: "")
+            .filter { !$0.isWhitespace && $0 != "," }
+        guard !cleaned.isEmpty, cleaned.count % 2 == 0 else { return nil }
+        var bytes = Data()
+        bytes.reserveCapacity(cleaned.count / 2)
+        var idx = cleaned.startIndex
+        while idx < cleaned.endIndex {
+            let next = cleaned.index(idx, offsetBy: 2)
+            guard let byte = UInt8(cleaned[idx..<next], radix: 16) else { return nil }
+            bytes.append(byte)
+            idx = next
+        }
+        return bytes
     }
 }
 

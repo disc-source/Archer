@@ -33,12 +33,13 @@ public struct RegistersPanel: View {
                 Picker("", selection: $selectedGroup) {
                     Text("All").tag(RegisterGroup?.none)
                     Text("GPR").tag(RegisterGroup?.some(.general))
-                    Text("System").tag(RegisterGroup?.some(.system))
+                    Text("Sys").tag(RegisterGroup?.some(.system))
                     Text("Flags").tag(RegisterGroup?.some(.flags))
                     Text("SIMD").tag(RegisterGroup?.some(.simd))
+                    Text("Seg").tag(RegisterGroup?.some(.segment))
                 }
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 240)
+                .frame(maxWidth: 270)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -168,6 +169,9 @@ public struct RegistersPanel: View {
 public struct LocalsAndWatchesPanel: View {
     @Bindable var store: DebugStore
     @State private var watchInput: String = ""
+    @State private var evalInput: String = ""
+    @State private var evalOutput: EvalResult?
+    @State private var evalFailed: Bool = false
 
     public init(store: DebugStore) {
         self.store = store
@@ -193,14 +197,14 @@ public struct LocalsAndWatchesPanel: View {
                             .font(.caption)
                     } else {
                         OutlineGroup(store.locals, children: \.children) { node in
-                            variableRow(node)
+                            variableRow(node, isWatch: false)
                         }
                     }
                 }
 
                 Section("Watches") {
-                    ForEach(store.watches) { node in
-                        variableRow(node)
+                    OutlineGroup(store.watches, children: \.children) { node in
+                        variableRow(node, isWatch: true)
                     }
                     HStack {
                         TextField("Add watch expression…", text: $watchInput)
@@ -219,15 +223,75 @@ public struct LocalsAndWatchesPanel: View {
                         .buttonStyle(.plain)
                     }
                 }
+
+                Section("Evaluate Expression") {
+                    HStack(spacing: 6) {
+                        TextField("e.g. sizeof(void*), *(int*)$sp…", text: $evalInput)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12, design: .monospaced))
+                            .onSubmit(runEval)
+                        Button(action: runEval) {
+                            Image(systemName: "play.circle")
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!store.status.isPaused || evalInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    if let res = evalOutput {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(res.expression) = \(res.value)")
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(.green)
+                                .textSelection(.enabled)
+                            if let deref = res.dereferencedValue {
+                                Text("*\(res.expression) = \(deref)")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(.orange)
+                                    .textSelection(.enabled)
+                            }
+                            if let addr = res.address {
+                                Text("&\(res.expression) = \(addr)")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(.purple)
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    } else if evalFailed {
+                        Text("Unable to evaluate expression in current frame")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
             }
             .listStyle(.sidebar)
         }
     }
 
+    private func runEval() {
+        let expr = evalInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !expr.isEmpty else { return }
+        evalFailed = false
+        Task {
+            let res = await store.evaluateHover(expression: expr)
+            evalOutput = res
+            evalFailed = (res == nil)
+        }
+    }
+
     @ViewBuilder
-    private func variableRow(_ node: VariableNode) -> some View {
+    private func variableRow(_ node: VariableNode, isWatch: Bool) -> some View {
         let isChanged = store.changedVariableNames.contains(node.name)
         HStack(spacing: 6) {
+            if node.childCount > 0 && node.children == nil {
+                Button {
+                    store.expandVariable(id: node.id)
+                } label: {
+                    Image(systemName: "chevron.right.circle")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Expand \(node.name) (\(node.childCount) children)")
+            }
             Text(node.name)
                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.primary)
@@ -237,11 +301,23 @@ public struct LocalsAndWatchesPanel: View {
                 .font(.system(size: 12, weight: isChanged ? .bold : .regular, design: .monospaced))
                 .foregroundStyle(isChanged ? Color.orange : Color.green)
                 .lineLimit(1)
+                .textSelection(.enabled)
             Spacer()
             Text(node.typeName)
                 .font(.system(size: 10.5, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
+            if isWatch {
+                Button {
+                    store.removeWatch(id: node.id)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Remove watch")
+            }
         }
         .padding(.vertical, 1)
     }
@@ -415,7 +491,11 @@ public struct StackViewPanel: View {
 public struct BreakpointsPanel: View {
     @Bindable var store: DebugStore
     @State private var newLocation: String = ""
+    @State private var newCondition: String = ""
+    @State private var newLogMessage: String = ""
     @State private var newKind: BreakpointKind = .hardware
+    @State private var editingConditionBP: Breakpoint?
+    @State private var editConditionInput: String = ""
 
     public init(store: DebugStore) {
         self.store = store
@@ -435,6 +515,20 @@ public struct BreakpointsPanel: View {
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12, design: .monospaced))
                     .onSubmit(addBP)
+
+                TextField("Condition (optional, e.g. i == 5)", text: $newCondition)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(maxWidth: 190)
+                    .onSubmit(addBP)
+
+                if newKind == .logpoint {
+                    TextField("Log message…", text: $newLogMessage)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(maxWidth: 160)
+                        .onSubmit(addBP)
+                }
 
                 Button("Add", action: addBP)
             }
@@ -468,10 +562,33 @@ public struct BreakpointsPanel: View {
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
+                    if let cond = bp.condition, !cond.isEmpty {
+                        Text("if \(cond)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.orange.opacity(0.18))
+                            .foregroundStyle(.orange)
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                    }
+                    if let logMsg = bp.logMessage, !logMsg.isEmpty {
+                        Text("log: \(logMsg)")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.cyan)
+                            .lineLimit(1)
+                    }
                     Spacer()
                     Text("hits: \(bp.hitCount)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    Button {
+                        editingConditionBP = bp
+                        editConditionInput = bp.condition ?? ""
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Edit Breakpoint Condition")
                     Button(role: .destructive) {
                         store.removeBreakpoint(id: bp.id)
                     } label: {
@@ -481,13 +598,46 @@ public struct BreakpointsPanel: View {
                 }
             }
         }
+        .popover(item: $editingConditionBP) { bp in
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Condition for Breakpoint #\(bp.id)")
+                    .font(.headline)
+                TextField("Condition (leave empty to clear)", text: $editConditionInput)
+                    .font(.system(.body, design: .monospaced))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 260)
+                    .onSubmit {
+                        store.setBreakpointCondition(id: bp.id, condition: editConditionInput)
+                        editingConditionBP = nil
+                    }
+                HStack {
+                    Spacer()
+                    Button("Cancel") { editingConditionBP = nil }
+                    Button("Apply") {
+                        store.setBreakpointCondition(id: bp.id, condition: editConditionInput)
+                        editingConditionBP = nil
+                    }
+                    .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(12)
+        }
     }
 
     private func addBP() {
         let trimmed = newLocation.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        store.addBreakpoint(BreakpointSpec(kind: newKind, location: trimmed))
+        let cond = newCondition.trimmingCharacters(in: .whitespacesAndNewlines)
+        let logMsg = newLogMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        store.addBreakpoint(BreakpointSpec(
+            kind: newKind,
+            location: trimmed,
+            condition: cond.isEmpty ? nil : cond,
+            logMessage: (newKind == .logpoint && !logMsg.isEmpty) ? logMsg : nil
+        ))
         newLocation = ""
+        newCondition = ""
+        newLogMessage = ""
     }
 }
 
