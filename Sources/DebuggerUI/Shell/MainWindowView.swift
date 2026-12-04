@@ -33,7 +33,7 @@ public struct MainWindowView: View {
                 Button { store.isConnectionSheetPresented = true } label: {
                     Label("Connect", systemImage: store.status.isConnected ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle")
                 }
-                .help("Connect to GDB/MI3 or Mock Target (⌘⇧C)")
+                .help("Connect / Load Another App (⌘⇧C)")
 
                 Button { store.navigateBack() } label: { Image(systemName: "chevron.left") }
                     .disabled(!store.navigationHistory.canGoBack)
@@ -52,11 +52,11 @@ public struct MainWindowView: View {
                         .help("Pause Execution")
                     } else {
                         Button { store.continueExecution() } label: {
-                            Image(systemName: "play.fill")
+                            Image(systemName: store.status.isExited ? "arrow.clockwise" : "play.fill")
                                 .foregroundStyle(.green)
                         }
                         .disabled(!store.status.isConnected)
-                        .help("Continue (F9)")
+                        .help(store.status.isExited ? "Restart Target (F9)" : "Continue (F9)")
                     }
 
                     Divider().frame(height: 16)

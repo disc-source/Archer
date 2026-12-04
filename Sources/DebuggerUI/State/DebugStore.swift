@@ -271,19 +271,33 @@ public final class DebugStore {
         lastTestResult = nil
         status = .connecting
 
-        // Reset stale state from any prior session
+        // Reset all stale state from any prior session
         await sourceCache.clear()
+        activePC = nil
+        selectedDisasmAddress = nil
+        highlightedSourceLine = nil
+        highlightedToken = nil
+        navigationHistory = NavigationHistory()
         registers = []
         changedRegisterNames = []
         disassemblyItems = []
         branchArrows = []
         stackFrames = []
+        selectedFrameIndex = 0
         threads = []
+        currentThreadID = nil
         breakpoints = []
         locals = []
+        watches = []
+        changedVariableNames = []
         memoryRegions = []
         hexChunk = nil
+        changedHexOffsets = []
+        hexLockExpression = ""
+        selectedInspectorBytes = Data()
+        selectedInspectorLabel = ""
         stackChunk = nil
+        stackPointerAddress = nil
         activeSourceFile = nil
         activeSourceLines = []
         activeSourceLine = nil
