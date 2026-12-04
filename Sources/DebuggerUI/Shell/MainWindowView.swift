@@ -67,6 +67,15 @@ public struct MainWindowView: View {
                         .help(store.status.isExited ? "Restart Target (F9)" : "Continue (F9)")
                     }
 
+                    Button {
+                        Task { await store.disconnect(killTarget: true) }
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .foregroundStyle(store.status.isConnected || store.status == .connecting ? Color.red : Color.secondary)
+                    }
+                    .disabled(!store.status.isConnected && store.status != .connecting)
+                    .help("Stop Debugging & Return to Connection Page")
+
                     Divider().frame(height: 16)
 
                     Button { store.stepOver(granularity: .sourceLine) } label: {
@@ -208,14 +217,20 @@ public struct MainWindowView: View {
             Circle().fill(color).frame(width: 8, height: 8)
             Text(store.sessionInfo?.targetTitle ?? "No Target")
                 .font(.system(size: 11.5, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
             Text("· \(detailLabel)")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 3)
+        .frame(width: 215, height: 22, alignment: .leading)
         .background(color.opacity(0.14))
         .clipShape(Capsule())
+        .help("\(store.sessionInfo?.targetTitle ?? "No Target") · \(detailLabel)")
     }
 
     @ViewBuilder
@@ -232,24 +247,38 @@ public struct MainWindowView: View {
             }
             .help("Debugger wire traffic: ↑ request sent, ↓ response received")
 
-            if store.isLoadingContent {
-                ProgressView()
-                    .controlSize(.mini)
-                Text(store.activeLoadingLabel ?? "Loading…")
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            } else if store.showLoadCompleteFlash {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.green)
-                Text("Loaded")
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.green)
+            Group {
+                if store.isLoadingContent {
+                    HStack(spacing: 4) {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text(store.activeLoadingLabel ?? "Loading…")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                } else if store.showLoadCompleteFlash {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.green)
+                        Text("Loaded")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.green)
+                            .lineLimit(1)
+                    }
+                } else {
+                    Text("Idle")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary.opacity(0.55))
+                        .lineLimit(1)
+                }
             }
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 3)
+        .frame(width: 132, height: 22, alignment: .leading)
         .background(Color.secondary.opacity(0.10))
         .clipShape(Capsule())
         .animation(.easeOut(duration: 0.15), value: store.wireTxActive)

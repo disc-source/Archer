@@ -536,6 +536,13 @@ public final class DebugStore {
     public func disconnect(killTarget: Bool = false) async {
         refreshTask?.cancel()
         eventPumpTask?.cancel()
+        loadCompleteTask?.cancel()
+        txResetTask?.cancel()
+        rxResetTask?.cancel()
+        activeLoadOps.removeAll()
+        showLoadCompleteFlash = false
+        wireTxActive = false
+        wireRxActive = false
         if let backend {
             try? await backend.disconnect(killTarget: killTarget)
         }
