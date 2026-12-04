@@ -366,7 +366,8 @@ public actor GDBMI3Backend: DebuggerBackend {
                 flags.append("-c \"\(escapeMI(cond))\"")
             }
             let flagStr = flags.isEmpty ? "" : flags.joined(separator: " ") + " "
-            let resp = try await runMI("-break-insert \(flagStr)\(spec.location)")
+            let locArg = spec.location.contains(" ") ? "\"\(escapeMI(spec.location))\"" : spec.location
+            let resp = try await runMI("-break-insert \(flagStr)\(locArg)")
             guard let bkptTuple = resp.results["bkpt"]?.tupleValue else {
                 throw BackendError.protocolError("Missing bkpt tuple in -break-insert response")
             }
@@ -822,10 +823,22 @@ public actor GDBMI3Backend: DebuggerBackend {
         let id = t["number"]?.stringValue ?? "?"
         let rawType = t["type"]?.stringValue ?? ""
         let kind: BreakpointKind = overrideKind ?? (rawType.contains("hw") ? .hardware : .software)
-        let addr = t["addr"]?.stringValue.flatMap(Address.init(hexString:))
-        let file = t["file"]?.stringValue
-        let full = t["fullname"]?.stringValue ?? file
-        let line = t["line"]?.stringValue.flatMap(Int.init)
+        let firstLocTuple = t["locations"]?.listValue?.first?.tupleValue
+        let addr = (t["addr"]?.stringValue ?? firstLocTuple?["addr"]?.stringValue).flatMap(Address.init(hexString:))
+        var file = t["file"]?.stringValue ?? firstLocTuple?["file"]?.stringValue
+        var full = t["fullname"]?.stringValue ?? firstLocTuple?["fullname"]?.stringValue ?? file
+        var line = (t["line"]?.stringValue ?? firstLocTuple?["line"]?.stringValue).flatMap(Int.init)
+        if (file == nil || line == nil),
+           let orig = t["original-location"]?.stringValue,
+           let colon = orig.lastIndex(of: ":"),
+           let parsedLine = Int(orig[orig.index(after: colon)...]) {
+            let parsedFile = String(orig[..<colon])
+            if !parsedFile.isEmpty && !parsedFile.hasPrefix("*") {
+                file = file ?? parsedFile
+                full = full ?? parsedFile
+                line = line ?? parsedLine
+            }
+        }
         let loc = (file != nil && line != nil) ? SourceLocation(file: file!, fullPath: full, line: line!) : nil
         return Breakpoint(
             id: id,

@@ -408,7 +408,7 @@ public final class DebugStore {
     // MARK: - Breakpoints & Registers
 
     public func toggleSourceBreakpoint(file: String, line: Int) {
-        if let existing = breakpoints.first(where: { $0.location?.file == file && $0.location?.line == line }) {
+        if let existing = breakpoints.first(where: { $0.location?.matches(filePath: file) == true && $0.location?.line == line }) {
             removeBreakpoint(id: existing.id)
         } else {
             let kind: BreakpointKind = capabilities.contains(.hardwareBreakpoints) ? .hardware : .software
@@ -560,32 +560,104 @@ public final class DebugStore {
     }
 
     /// Evaluates a source-code expression for the hover bubble in the Source panel.
+    /// Also queries `&expr` (memory address) and, for pointers, `*expr` (value stored at that address) when supported.
     /// Returns nil when the target isn't paused or the debugger can't evaluate the expression.
     public func evaluateHover(expression: String) async -> EvalResult? {
         guard status.isPaused, let backend else { return nil }
 
-        // Fast path: if hovering a top-level local variable in the active frame, reuse the snapshot directly.
+        var value: String?
+        var typeName: String?
+
+        // Fast path: reuse value & type from the active frame's locals snapshot for simple identifiers.
         if !expression.contains("."), !expression.contains("->"), !expression.contains("["),
            let local = locals.first(where: { $0.name == expression }) {
             let trimmedVal = local.value.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedVal.isEmpty {
-                let typeName = local.typeName.isEmpty ? nil : local.typeName
-                return EvalResult(expression: expression, value: trimmedVal, typeName: typeName)
+                value = trimmedVal
+                typeName = local.typeName.isEmpty ? nil : local.typeName
             }
         }
 
-        guard let result = try? await backend.evaluateExpression(expression, frameIndex: selectedFrameIndex) else {
-            return nil
+        if value == nil {
+            guard let result = try? await backend.evaluateExpression(expression, frameIndex: selectedFrameIndex) else {
+                return nil
+            }
+            let trimmed = result.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !Self.isDebuggerEvalError(trimmed) else { return nil }
+            value = trimmed
+            typeName = (result.typeName?.isEmpty == false && result.typeName != "register") ? result.typeName : nil
         }
-        let value = result.value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return nil }
-        // Debuggers report unknown identifiers as values on some paths; don't show those as data.
+
+        guard let resolvedValue = value else { return nil }
+
+        // Query variable's memory address (`&expr`) if the backend/target supports it.
+        var varAddress: String? = nil
+        if let addrRes = try? await backend.evaluateExpression("&(\(expression))", frameIndex: selectedFrameIndex) {
+            let rawAddr = addrRes.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rawAddr.isEmpty, !Self.isDebuggerEvalError(rawAddr) {
+                varAddress = Self.extractHexAddress(from: rawAddr)
+            }
+        }
+
+        // If the value is a non-null pointer address, also query the value stored at that address (`*expr`).
+        var derefValue: String? = nil
+        let mayBePointer: Bool = {
+            if let t = typeName {
+                return t.contains("*") || t.contains("[")
+            }
+            return true
+        }()
+        if mayBePointer,
+           let ptrHex = Self.extractLeadingHexAddress(from: resolvedValue),
+           let parsedAddr = Address(hexString: ptrHex),
+           parsedAddr.rawValue != 0,
+           let derefRes = try? await backend.evaluateExpression("*(\(expression))", frameIndex: selectedFrameIndex) {
+            let trimmedDeref = derefRes.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedDeref.isEmpty, !Self.isDebuggerEvalError(trimmedDeref) {
+                derefValue = trimmedDeref
+            }
+        }
+
+        return EvalResult(
+            expression: expression,
+            value: resolvedValue,
+            typeName: typeName,
+            address: varAddress,
+            dereferencedValue: derefValue
+        )
+    }
+
+    private static func isDebuggerEvalError(_ value: String) -> Bool {
         let lower = value.lowercased()
-        if lower.hasPrefix("error:") || lower.hasPrefix("no symbol") || lower.contains("use of undeclared identifier") {
-            return nil
+        return lower.hasPrefix("error:")
+            || lower.hasPrefix("no symbol")
+            || lower.contains("use of undeclared identifier")
+            || lower.contains("cannot access memory")
+            || lower.contains("can't take address")
+            || lower.contains("attempt to dereference")
+            || lower.contains("indirection requires pointer")
+    }
+
+    private static func extractLeadingHexAddress(from raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("0x") || trimmed.hasPrefix("0X") else { return nil }
+        let token = trimmed.prefix { ch in
+            ch.isHexDigit || ch == "x" || ch == "X"
         }
-        let cleanType = (result.typeName?.isEmpty == false && result.typeName != "register") ? result.typeName : nil
-        return EvalResult(expression: expression, value: value, typeName: cleanType)
+        return token.count > 2 ? String(token) : nil
+    }
+
+    private static func extractHexAddress(from raw: String) -> String? {
+        let parts = raw.split { ch in
+            ch.isWhitespace || ch == "(" || ch == ")" || ch == "," || ch == "<" || ch == ">"
+        }
+        for part in parts {
+            let s = String(part)
+            if (s.hasPrefix("0x") || s.hasPrefix("0X")), Address(hexString: s) != nil {
+                return s
+            }
+        }
+        return nil
     }
 
     public func executeConsole(_ command: String) {

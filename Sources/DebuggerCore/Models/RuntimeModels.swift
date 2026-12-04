@@ -15,6 +15,43 @@ public struct SourceLocation: Hashable, Codable, Sendable {
         let base = (file as NSString).lastPathComponent
         return "\(base):\(line)"
     }
+
+    /// Matches this breakpoint/frame location against a local resolved source file path,
+    /// handling GDB's relative `file` paths and differing remote/build-root prefixes.
+    public func matches(filePath targetPath: String) -> Bool {
+        guard !targetPath.isEmpty else { return false }
+        let stdTarget = (targetPath as NSString).standardizingPath
+        let stdFull = (fullPath as NSString).standardizingPath
+        let stdFile = (file as NSString).standardizingPath
+
+        if stdFull == stdTarget || stdFile == stdTarget {
+            return true
+        }
+        if !stdFile.isEmpty, !stdFile.hasPrefix("/") {
+            if stdTarget == stdFile || stdTarget.hasSuffix("/" + stdFile) {
+                return true
+            }
+        }
+        if !stdTarget.hasPrefix("/") {
+            if stdFull == stdTarget || stdFull.hasSuffix("/" + stdTarget) {
+                return true
+            }
+        }
+
+        // Cross-root absolute paths (e.g. /build/src/main.c vs /Users/me/proj/src/main.c)
+        let targetComps = stdTarget.split(separator: "/")
+        let fullComps = stdFull.split(separator: "/")
+        if let tLast = targetComps.last, let fLast = fullComps.last, tLast == fLast {
+            if targetComps.count == 1 || fullComps.count == 1 {
+                return true
+            }
+            if targetComps.count >= 2 && fullComps.count >= 2 &&
+                targetComps[targetComps.count - 2] == fullComps[fullComps.count - 2] {
+                return true
+            }
+        }
+        return false
+    }
 }
 
 public enum BreakpointKind: String, Codable, Sendable, CaseIterable, Identifiable {
@@ -240,11 +277,21 @@ public struct EvalResult: Hashable, Sendable {
     public let expression: String
     public let value: String
     public let typeName: String?
+    public let address: String?
+    public let dereferencedValue: String?
 
-    public init(expression: String, value: String, typeName: String? = nil) {
+    public init(
+        expression: String,
+        value: String,
+        typeName: String? = nil,
+        address: String? = nil,
+        dereferencedValue: String? = nil
+    ) {
         self.expression = expression
         self.value = value
         self.typeName = typeName
+        self.address = address
+        self.dereferencedValue = dereferencedValue
     }
 }
 

@@ -417,6 +417,33 @@ final class SourceNSView: NSView {
             .foregroundColor: NSColor(calibratedRed: 0.56, green: 0.88, blue: 0.62, alpha: 1.0)
         ]))
 
+        if let deref = hover.result.dereferencedValue, !deref.isEmpty {
+            let trimmedDeref = deref.count > 240 ? String(deref.prefix(240)) + "…" : deref
+            content.append(NSAttributedString(string: "\n*\(hover.result.expression)", attributes: [
+                .font: hoverBoldMonoFont,
+                .foregroundColor: NSColor(calibratedRed: 0.98, green: 0.78, blue: 0.42, alpha: 1.0)
+            ]))
+            content.append(NSAttributedString(string: " = ", attributes: [
+                .font: hoverMonoFont,
+                .foregroundColor: NSColor(white: 0.60, alpha: 1.0)
+            ]))
+            content.append(NSAttributedString(string: trimmedDeref, attributes: [
+                .font: hoverMonoFont,
+                .foregroundColor: NSColor(calibratedRed: 0.96, green: 0.88, blue: 0.64, alpha: 1.0)
+            ]))
+        }
+
+        if let addr = hover.result.address, !addr.isEmpty {
+            content.append(NSAttributedString(string: "\n&\(hover.result.expression)", attributes: [
+                .font: hoverTypeFont,
+                .foregroundColor: NSColor(white: 0.62, alpha: 1.0)
+            ]))
+            content.append(NSAttributedString(string: " = \(addr)", attributes: [
+                .font: hoverTypeFont,
+                .foregroundColor: NSColor(calibratedRed: 0.84, green: 0.68, blue: 0.98, alpha: 1.0)
+            ]))
+        }
+
         if let typeName = hover.result.typeName, !typeName.isEmpty {
             content.append(NSAttributedString(string: "\n\(typeName)", attributes: [
                 .font: hoverTypeFont,
@@ -431,11 +458,11 @@ final class SourceNSView: NSView {
         let maxTextWidth = maxBubbleWidth - padH * 2
 
         let textBounds = content.boundingRect(
-            with: NSSize(width: maxTextWidth, height: 120),
+            with: NSSize(width: maxTextWidth, height: 160),
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         )
         let bubbleW = ceil(min(maxTextWidth, textBounds.width)) + padH * 2
-        let bubbleH = ceil(min(120, textBounds.height)) + padV * 2
+        let bubbleH = ceil(min(160, textBounds.height)) + padV * 2
 
         // Prefer below the hovered token; flip above if near the bottom of the visible viewport.
         var bubbleX = hover.tokenRect.minX

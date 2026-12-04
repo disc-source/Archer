@@ -234,4 +234,21 @@ final class DebuggerCoreTests: XCTestCase {
 
         XCTAssertNil(SourceHoverExpression.match(in: "#define FOO 1", atUTF16Offset: 9))
     }
+
+    func testSourceLocationFileMatching() {
+        // GDB typically reports relative `file` + absolute `fullname`
+        let gdbLoc = SourceLocation(file: "kernel/arch/aarch64/mmu.c", fullPath: "/build/kernel/arch/aarch64/mmu.c", line: 14)
+        XCTAssertTrue(gdbLoc.matches(filePath: "/Users/dev/os/kernel/arch/aarch64/mmu.c"))
+        XCTAssertTrue(gdbLoc.matches(filePath: "/build/kernel/arch/aarch64/mmu.c"))
+        XCTAssertFalse(gdbLoc.matches(filePath: "/Users/dev/os/kernel/arch/x86_64/mmu.c"))
+
+        // Bare filename from GDB against resolved absolute local path
+        let bareLoc = SourceLocation(file: "main.c", fullPath: "/workspace/main.c", line: 10)
+        XCTAssertTrue(bareLoc.matches(filePath: "/Users/dev/app/main.c"))
+        XCTAssertFalse(bareLoc.matches(filePath: "/Users/dev/app/other.c"))
+
+        // Exact match with unnormalized `..` segments
+        let dotLoc = SourceLocation(file: "/Users/dev/app/src/../main.c", line: 5)
+        XCTAssertTrue(dotLoc.matches(filePath: "/Users/dev/app/main.c"))
+    }
 }

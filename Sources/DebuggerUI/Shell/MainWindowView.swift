@@ -232,10 +232,26 @@ public struct MainWindowView: View {
 
             Divider()
 
-            let bpLines = Set(store.breakpoints.compactMap { bp -> Int? in
-                guard bp.location?.file == store.activeSourceFile else { return nil }
-                return bp.location?.line
-            })
+            let bpLines: Set<Int> = {
+                guard let activeFile = store.activeSourceFile else { return [] }
+                var lines = Set<Int>()
+                for bp in store.breakpoints {
+                    if let loc = bp.location, loc.matches(filePath: activeFile) {
+                        lines.insert(loc.line)
+                    } else if let addr = bp.address {
+                        for item in store.disassemblyItems {
+                            if case .instruction(let ins) = item.kind,
+                               ins.address == addr,
+                               let line = ins.sourceLine,
+                               let insFile = ins.sourceFile,
+                               SourceLocation(file: insFile, line: line).matches(filePath: activeFile) {
+                                lines.insert(line)
+                            }
+                        }
+                    }
+                }
+                return lines
+            }()
             let inlineMap: [Int: String] = {
                 guard let activeLine = store.activeSourceLine, !store.locals.isEmpty else { return [:] }
                 let summary = store.locals.prefix(3).map { "\($0.name)=\($0.value)" }.joined(separator: ", ")
