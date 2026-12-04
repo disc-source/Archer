@@ -30,6 +30,7 @@ public actor GDBMI3Backend: DebuggerBackend {
     private var isConnected = false
     private var isConnecting = false
     private var isRemoteSession = false
+    private var hasExited = false
 
     public static var descriptor: BackendDescriptor {
         BackendDescriptor(
@@ -184,6 +185,7 @@ public actor GDBMI3Backend: DebuggerBackend {
         }
 
         isConnecting = true
+        hasExited = false
         defer { isConnecting = false }
 
         try await transport.start(
@@ -248,16 +250,16 @@ public actor GDBMI3Backend: DebuggerBackend {
     }
 
     public func disconnect(killTarget: Bool) async throws {
-        if isConnected {
+        if isConnected && !hasExited {
             if killTarget {
-                _ = try? await runMI("-interpreter-exec console \"kill\"")
+                _ = try? await runMI("-interpreter-exec console \"kill\"", timeoutSeconds: 1.5)
             } else if isRemoteSession {
                 // Use -target-disconnect so remote targets (QEMU) remain paused instead of resuming
-                if (try? await runMI("-target-disconnect")) == nil {
-                    _ = try? await runMI("-target-detach")
+                if (try? await runMI("-target-disconnect", timeoutSeconds: 1.5)) == nil {
+                    _ = try? await runMI("-target-detach", timeoutSeconds: 1.5)
                 }
             } else {
-                _ = try? await runMI("-target-detach")
+                _ = try? await runMI("-target-detach", timeoutSeconds: 1.5)
             }
         }
         readerTask?.cancel()
@@ -265,6 +267,7 @@ public actor GDBMI3Backend: DebuggerBackend {
         await transport.stop()
         isConnected = false
         isRemoteSession = false
+        hasExited = false
         registerNames.removeAll()
         activeWatches.removeAll()
         eventContinuation.yield(.disconnected(reason: "Disconnected"))
@@ -730,8 +733,12 @@ public actor GDBMI3Backend: DebuggerBackend {
 
     // MARK: - Internal Helpers
 
-    private func runMI(_ command: String, captureConsole: Bool = false) async throws -> MI3CommandResponse {
-        let resp = try await transport.send(command, captureConsole: captureConsole)
+    private func runMI(
+        _ command: String,
+        captureConsole: Bool = false,
+        timeoutSeconds: Double = 15.0
+    ) async throws -> MI3CommandResponse {
+        let resp = try await transport.send(command, captureConsole: captureConsole, timeoutSeconds: timeoutSeconds)
         if resp.isError {
             throw BackendError.commandFailed(command: command, message: resp.errorMessage)
         }
@@ -759,12 +766,35 @@ public actor GDBMI3Backend: DebuggerBackend {
         switch record {
         case .execAsync(_, let asyncClass, let results):
             if asyncClass == "running" {
+                guard !hasExited else { return }
                 let tid = results["thread-id"]?.stringValue
                 eventContinuation.yield(.running(threadID: tid))
             } else if asyncClass == "stopped" {
                 guard !isConnecting else { return }
                 let stop = parseStopInfo(results)
+                if stop.reason == .exited {
+                    hasExited = true
+                }
                 eventContinuation.yield(.stopped(stop))
+            }
+        case .notifyAsync(_, let asyncClass, let results):
+            if asyncClass == "thread-group-started" {
+                hasExited = false
+            } else if asyncClass == "thread-group-exited" {
+                guard !isConnecting else { return }
+                if !hasExited {
+                    hasExited = true
+                    if let code = results["exit-code"]?.stringValue {
+                        eventContinuation.yield(.consoleOutput(.log, "[Target exited with status \(code)]\n"))
+                    }
+                    eventContinuation.yield(.stopped(StopInfo(reason: .exited)))
+                }
+            } else if asyncClass == "gdb-exited" {
+                isConnected = false
+                if !hasExited {
+                    let status = results["status"]?.stringValue ?? "?"
+                    eventContinuation.yield(.disconnected(reason: "GDB exited with status \(status)"))
+                }
             }
         case .consoleStream(let text):
             eventContinuation.yield(.consoleOutput(.debugger, text))

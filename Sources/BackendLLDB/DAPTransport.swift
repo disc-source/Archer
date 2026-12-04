@@ -264,8 +264,12 @@ public actor DAPTransport {
         stdoutPumpTask?.cancel()
         stdoutPumpTask = nil
 
-        if let proc = process, proc.isRunning {
-            proc.terminate()
+        if let proc = process {
+            proc.terminationHandler = nil
+            try? stdinPipe?.fileHandleForWriting.close()
+            if proc.isRunning {
+                proc.terminate()
+            }
         }
 
         failAllPending(with: BackendError.cancelled)

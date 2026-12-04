@@ -262,15 +262,16 @@ public actor LLDBBackend: DebuggerBackend {
     }
 
     public func disconnect(killTarget: Bool) async throws {
-        if isConnected {
+        if isConnected && !hasExited {
             _ = try? await transport.sendRequest("disconnect", arguments: [
                 "terminateDebuggee": .bool(killTarget)
-            ], timeoutSeconds: 3.0)
+            ], timeoutSeconds: 1.5)
         }
         eventPumpTask?.cancel()
         eventPumpTask = nil
         await transport.stop()
         isConnected = false
+        hasExited = false
         frameIDByIndex.removeAll()
         managedBreakpoints.removeAll()
         activeWatches.removeAll()
@@ -304,7 +305,9 @@ public actor LLDBBackend: DebuggerBackend {
         guard resp.success else {
             throw BackendError.commandFailed(command: "continue", message: resp.errorMessage)
         }
-        eventContinuation.yield(.running(threadID: String(currentThreadID)))
+        if !hasExited {
+            eventContinuation.yield(.running(threadID: String(currentThreadID)))
+        }
     }
 
     public func interrupt() async throws {

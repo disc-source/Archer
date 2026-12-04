@@ -189,12 +189,16 @@ public actor MI3Transport {
         stdoutPumpTask?.cancel()
         stdoutPumpTask = nil
 
-        if let proc = process, proc.isRunning {
-            if let data = "-gdb-exit\n".data(using: .utf8) {
+        if let proc = process {
+            proc.terminationHandler = nil
+            if proc.isRunning, let data = "-gdb-exit\n".data(using: .utf8) {
                 logWire(direction: ">>>", line: "-gdb-exit")
                 try? stdinPipe?.fileHandleForWriting.write(contentsOf: data)
             }
-            proc.terminate()
+            try? stdinPipe?.fileHandleForWriting.close()
+            if proc.isRunning {
+                proc.terminate()
+            }
         }
 
         failAllPending(with: BackendError.cancelled)
@@ -305,6 +309,7 @@ public actor MI3Transport {
     private func handleTermination(status: Int32) {
         failAllPending(with: BackendError.notConnected)
         recordContinuation.yield(.logStream("[gdb exited with status \(status)]\n"))
+        recordContinuation.yield(.notifyAsync(token: nil, asyncClass: "gdb-exited", results: ["status": .string("\(status)")]))
         process = nil
     }
 

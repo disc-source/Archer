@@ -19,8 +19,13 @@ public enum SessionStatus: Equatable, Sendable {
         }
     }
 
+    public var isExited: Bool {
+        if case .paused(let stop) = self, stop.reason == .exited { return true }
+        return false
+    }
+
     public var isPaused: Bool {
-        if case .paused = self { return true }
+        if case .paused(let stop) = self, stop.reason != .exited { return true }
         return false
     }
 
@@ -894,10 +899,14 @@ public final class DebugStore {
             sessionInfo = info
             architecture = info.architecture
         case .running:
+            // Guard against a late `.running` arriving after a fast-exiting target already emitted `.exited`.
+            guard !status.isExited else { return }
+            refreshTask?.cancel()
             status = .running
         case .stopped(let stop):
             status = .paused(stop)
             if stop.reason == .exited {
+                refreshTask?.cancel()
                 return
             }
             if let tid = stop.threadID {
@@ -908,7 +917,11 @@ public final class DebugStore {
                 navigationHistory.push(pc)
             }
             selectedFrameIndex = 0
-            await refreshAll(forceFull: memoryRegions.isEmpty)
+            // Launch refresh without blocking the event pump so exit/disconnect events are handled immediately.
+            let shouldForceFull = memoryRegions.isEmpty
+            Task { [weak self] in
+                await self?.refreshAll(forceFull: shouldForceFull)
+            }
         case .threadsChanged(let list):
             threads = list
         case .breakpointsChanged(let list):
@@ -916,6 +929,7 @@ public final class DebugStore {
         case .consoleOutput(let stream, let text):
             appendConsole(stream, text)
         case .disconnected(let reason):
+            refreshTask?.cancel()
             status = .disconnected
             if let reason { appendConsole(.log, "\(reason)\n") }
         case .error(let msg):
