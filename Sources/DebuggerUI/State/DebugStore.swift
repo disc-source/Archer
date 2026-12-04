@@ -611,11 +611,6 @@ public final class DebugStore {
             return false
         }), case .instruction(let ins) = match.kind {
             selectedDisasmAddress = ins.address
-            if hexLockExpression.isEmpty {
-                hexBaseAddress = ins.address
-                hasInitializedHexAddress = true
-                Task { await refreshHexMemory() }
-            }
         } else if let activeFile = activeSourceFile {
             Task { await syncWorkspaceToSourceFile(path: activeFile, line: line) }
         }
@@ -1177,18 +1172,13 @@ public final class DebugStore {
         }
     }
 
-    /// Loads disassembly (plus branch/call context) and syncs the Hex Dump for the given source file.
+    /// Loads disassembly (plus branch/call context) for the given source file without disturbing the Hex Dump.
     public func syncWorkspaceToSourceFile(path: String, line: Int? = nil) async {
         guard let backend, status.isConnected else { return }
 
         if path == pcSourceFile, let pc = activePC, line == nil || line == activeSourceLine {
             selectedDisasmAddress = pc
             await refreshDisassembly(around: pc)
-            if hexLockExpression.isEmpty {
-                hexBaseAddress = pc
-                hasInitializedHexAddress = true
-                await refreshHexMemory()
-            }
             return
         }
 
@@ -1218,11 +1208,6 @@ public final class DebugStore {
 
             if let ins = anchorIns {
                 selectedDisasmAddress = ins.address
-                if hexLockExpression.isEmpty {
-                    hexBaseAddress = ins.address
-                    hasInitializedHexAddress = true
-                    await refreshHexMemory()
-                }
             }
         }
     }
