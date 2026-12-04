@@ -312,6 +312,9 @@ public struct MainWindowView: View {
                     },
                     onEvaluateHover: { expr in
                         await store.evaluateHover(expression: expr)
+                    },
+                    onAddWatch: { expr in
+                        store.addWatch(expression: expr)
                     }
                 )
             }
@@ -319,13 +322,47 @@ public struct MainWindowView: View {
     }
 
     private var disassemblyPane: some View {
-        VStack(spacing: 0) {
+        let activeFunctionName: String? = {
+            if let pc = store.activePC {
+                for item in store.disassemblyItems {
+                    if case .instruction(let ins) = item.kind, ins.address == pc, let fn = ins.functionName, !fn.isEmpty {
+                        return fn
+                    }
+                }
+            }
+            return store.stackFrames.first?.functionName
+        }()
+
+        return VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "chevron.left.forwardslash.chevron.right")
                     .foregroundStyle(.secondary)
                 Text("Disassembly")
                     .font(.system(size: 12, weight: .semibold))
+                if let fn = activeFunctionName, !fn.isEmpty, fn != "??" {
+                    Text(fn)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Color.secondary.opacity(0.14))
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .lineLimit(1)
+                }
                 Spacer()
+
+                if let pc = store.activePC {
+                    Button {
+                        store.followInDisassembly(pc)
+                    } label: {
+                        Label("PC", systemImage: "scope")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Jump back to active Program Counter (\(pc.shortHex))")
+                }
+
                 Picker("", selection: Binding(
                     get: { store.disassemblyMode },
                     set: { store.setDisassemblyMode($0) }
@@ -365,6 +402,7 @@ public struct MainWindowView: View {
                 highlightedSourceLine: store.highlightedSourceLine,
                 highlightedToken: store.highlightedToken,
                 breakpointAddresses: bpAddrs,
+                registers: store.registers,
                 visibleColumns: store.visibleDisassemblyColumns,
                 architecture: store.architecture,
                 disassemblySyntax: store.disassemblySyntax,
@@ -373,6 +411,9 @@ public struct MainWindowView: View {
                 onToggleBreakpoint: { store.toggleAddressBreakpoint(address: $0) },
                 onHighlightToken: { store.highlightedToken = $0 },
                 onFollowAddress: { store.followInDisassembly($0) },
+                onRunToAddress: { store.runToAddress($0) },
+                onSetProgramCounter: store.capabilities.contains(.setNextStatement) ? { store.setProgramCounter($0) } : nil,
+                onFollowInHex: { store.followInHex($0) },
                 onToggleColumn: { store.toggleDisassemblyColumn($0) },
                 onResetColumns: { store.resetDisassemblyColumns() }
             )

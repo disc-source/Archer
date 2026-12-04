@@ -15,6 +15,7 @@ public struct SourceCanvasView: NSViewRepresentable {
     public let onToggleBreakpoint: (Int) -> Void
     public let onSelectLine: (Int) -> Void
     public let onEvaluateHover: ((String) async -> EvalResult?)?
+    public let onAddWatch: ((String) -> Void)?
 
     public init(
         filePath: String,
@@ -27,7 +28,8 @@ public struct SourceCanvasView: NSViewRepresentable {
         hoverContextKey: String = "",
         onToggleBreakpoint: @escaping (Int) -> Void,
         onSelectLine: @escaping (Int) -> Void,
-        onEvaluateHover: ((String) async -> EvalResult?)? = nil
+        onEvaluateHover: ((String) async -> EvalResult?)? = nil,
+        onAddWatch: ((String) -> Void)? = nil
     ) {
         self.filePath = filePath
         self.lines = lines
@@ -40,6 +42,7 @@ public struct SourceCanvasView: NSViewRepresentable {
         self.onToggleBreakpoint = onToggleBreakpoint
         self.onSelectLine = onSelectLine
         self.onEvaluateHover = onEvaluateHover
+        self.onAddWatch = onAddWatch
     }
 
     public func makeNSView(context: Context) -> NSScrollView {
@@ -53,6 +56,7 @@ public struct SourceCanvasView: NSViewRepresentable {
         canvas.onToggleBreakpoint = onToggleBreakpoint
         canvas.onSelectLine = onSelectLine
         canvas.onEvaluateHover = onEvaluateHover
+        canvas.onAddWatch = onAddWatch
         scrollView.documentView = canvas
         return scrollView
     }
@@ -60,7 +64,7 @@ public struct SourceCanvasView: NSViewRepresentable {
     public func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let canvas = scrollView.documentView as? SourceNSView else { return }
         let lineChanged = canvas.activeLine != activeLine
-        canvas.lines = lines
+        canvas.updateLines(lines)
         canvas.activeLine = activeLine
         canvas.highlightedLine = highlightedLine
         canvas.breakpointLines = breakpointLines
@@ -70,8 +74,9 @@ public struct SourceCanvasView: NSViewRepresentable {
         canvas.onToggleBreakpoint = onToggleBreakpoint
         canvas.onSelectLine = onSelectLine
         canvas.onEvaluateHover = onEvaluateHover
+        canvas.onAddWatch = onAddWatch
 
-        let minWidth = max(scrollView.contentSize.width, 900)
+        let minWidth = max(scrollView.contentSize.width, canvas.preferredContentWidth)
         let height = max(scrollView.contentSize.height, CGFloat(max(lines.count, 1)) * canvas.rowHeight + 24)
         canvas.frame = NSRect(x: 0, y: 0, width: minWidth, height: height)
         canvas.needsDisplay = true
@@ -100,7 +105,8 @@ final class SourceNSView: NSView {
     }
 
     let rowHeight: CGFloat = 20.0
-    let gutterWidth: CGFloat = 58.0
+    private(set) var gutterWidth: CGFloat = 58.0
+    private(set) var preferredContentWidth: CGFloat = 900.0
     private let codeLeftPadding: CGFloat = 12.0
 
     var lines: [String] = []
@@ -118,6 +124,13 @@ final class SourceNSView: NSView {
     var onToggleBreakpoint: ((Int) -> Void)?
     var onSelectLine: ((Int) -> Void)?
     var onEvaluateHover: ((String) async -> EvalResult?)?
+    var onAddWatch: ((String) -> Void)?
+
+    private var hoveredRow: Int?
+    private var hoveredGutterRow: Int?
+    private var highlightedCache: [Int: NSAttributedString] = [:]
+    private var contextMenuLine: Int?
+    private var contextMenuExpression: String?
 
     private let codeFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
     private let gutterFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
@@ -134,6 +147,22 @@ final class SourceNSView: NSView {
     private var hoverTask: Task<Void, Never>?
 
     override var isFlipped: Bool { true }
+
+    func updateLines(_ newLines: [String]) {
+        guard newLines != lines else { return }
+        lines = newLines
+        highlightedCache.removeAll(keepingCapacity: true)
+
+        // Scale gutter dynamically for 4+/5+ digit source files so line numbers never collide with PC arrow
+        let digits = max(3, String(max(1, newLines.count)).count)
+        let digitWidth = ("8" as NSString).size(withAttributes: [.font: gutterFont]).width
+        gutterWidth = ceil(22 + CGFloat(digits) * digitWidth + 16)
+
+        // Compute horizontal scroll width from the longest line (capped reasonably for huge minified files)
+        let maxChars = min(400, newLines.reduce(0) { max($0, $1.count) })
+        let charWidth = ("M" as NSString).size(withAttributes: [.font: codeFont]).width
+        preferredContentWidth = max(900, gutterWidth + codeLeftPadding + CGFloat(maxChars) * charWidth + 240)
+    }
 
     func updateHoverContextKey(_ newKey: String) {
         guard newKey != hoverContextKey else { return }
@@ -165,15 +194,24 @@ final class SourceNSView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let row = Int(point.y / rowHeight)
+        let validRow = (row >= 0 && row < lines.count) ? row : nil
+        let newGutterRow = (validRow != nil && point.x < gutterWidth) ? validRow : nil
+
+        if hoveredRow != validRow || hoveredGutterRow != newGutterRow {
+            hoveredRow = validRow
+            hoveredGutterRow = newGutterRow
+            needsDisplay = true
+        }
+
         guard isHoverEnabled, onEvaluateHover != nil else {
             clearHover()
             return
         }
 
-        let point = convert(event.locationInWindow, from: nil)
         let codeOriginX = gutterWidth + codeLeftPadding
-        let row = Int(point.y / rowHeight)
-        guard point.x >= codeOriginX, row >= 0, row < lines.count else {
+        guard let row = validRow, point.x >= codeOriginX else {
             clearHover()
             return
         }
@@ -238,7 +276,74 @@ final class SourceNSView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        if hoveredRow != nil || hoveredGutterRow != nil {
+            hoveredRow = nil
+            hoveredGutterRow = nil
+            needsDisplay = true
+        }
         clearHover()
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        let row = Int(point.y / rowHeight)
+        guard row >= 0, row < lines.count else { return nil }
+        let lineNum = row + 1
+        contextMenuLine = lineNum
+
+        let codeOriginX = gutterWidth + codeLeftPadding
+        if point.x >= codeOriginX,
+           let offset = utf16Offset(in: lines[row], atX: point.x - codeOriginX),
+           let match = SourceHoverExpression.match(in: lines[row], atUTF16Offset: offset) {
+            contextMenuExpression = match.expression
+        } else {
+            contextMenuExpression = nil
+        }
+
+        let menu = NSMenu(title: "Source")
+        let hasBP = breakpointLines.contains(lineNum)
+        let bpItem = NSMenuItem(
+            title: hasBP ? "Remove Breakpoint (Line \(lineNum))" : "Add Breakpoint (Line \(lineNum))",
+            action: #selector(contextToggleBreakpoint),
+            keyEquivalent: ""
+        )
+        bpItem.target = self
+        menu.addItem(bpItem)
+
+        if let expr = contextMenuExpression, onAddWatch != nil {
+            let watchItem = NSMenuItem(
+                title: "Add Watch for \"\(expr)\"",
+                action: #selector(contextAddWatch),
+                keyEquivalent: ""
+            )
+            watchItem.target = self
+            menu.addItem(watchItem)
+        }
+
+        menu.addItem(.separator())
+
+        let copyItem = NSMenuItem(title: "Copy Line", action: #selector(contextCopyLine), keyEquivalent: "")
+        copyItem.target = self
+        menu.addItem(copyItem)
+        return menu
+    }
+
+    @objc private func contextToggleBreakpoint() {
+        if let line = contextMenuLine {
+            onToggleBreakpoint?(line)
+        }
+    }
+
+    @objc private func contextAddWatch() {
+        if let expr = contextMenuExpression {
+            onAddWatch?(expr)
+        }
+    }
+
+    @objc private func contextCopyLine() {
+        guard let line = contextMenuLine, line >= 1, line <= lines.count else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(lines[line - 1], forType: .string)
     }
 
     private func clearHover() {
@@ -324,12 +429,15 @@ final class SourceNSView: NSView {
             let y = CGFloat(row) * rowHeight
             let rowRect = NSRect(x: gutterWidth, y: y, width: bounds.width - gutterWidth, height: rowHeight)
 
-            // Active PC line highlight
+            // Active PC / highlighted / hovered line tint
             if lineNum == activeLine {
                 NSColor(calibratedRed: 0.16, green: 0.34, blue: 0.56, alpha: 0.45).setFill()
                 rowRect.fill()
             } else if lineNum == highlightedLine {
                 NSColor(calibratedRed: 0.90, green: 0.72, blue: 0.25, alpha: 0.16).setFill()
+                rowRect.fill()
+            } else if hoveredRow == row {
+                NSColor(white: 1.0, alpha: 0.035).setFill()
                 rowRect.fill()
             }
 
@@ -347,10 +455,13 @@ final class SourceNSView: NSView {
                 underline.stroke()
             }
 
-            // Breakpoint dot
+            // Breakpoint dot (or faint ghost dot when hovering gutter)
+            let dotRect = NSRect(x: 8, y: y + 5, width: 10, height: 10)
             if breakpointLines.contains(lineNum) {
-                let dotRect = NSRect(x: 8, y: y + 5, width: 10, height: 10)
                 NSColor.systemRed.setFill()
+                NSBezierPath(ovalIn: dotRect).fill()
+            } else if hoveredGutterRow == row {
+                NSColor.systemRed.withAlphaComponent(0.32).setFill()
                 NSBezierPath(ovalIn: dotRect).fill()
             }
 
@@ -365,16 +476,18 @@ final class SourceNSView: NSView {
                 arrow.fill()
             }
 
-            // Line number
-            let numStr = String(format: "%3d", lineNum) as NSString
+            // Right-aligned line number (scales cleanly for 4+/5+ digit files)
+            let numStr = "\(lineNum)" as NSString
             let numAttrs: [NSAttributedString.Key: Any] = [
                 .font: gutterFont,
                 .foregroundColor: lineNum == activeLine ? NSColor.white : NSColor(white: 0.55, alpha: 1.0)
             ]
-            numStr.draw(at: NSPoint(x: 20, y: y + 3), withAttributes: numAttrs)
+            let numWidth = numStr.size(withAttributes: numAttrs).width
+            let numX = max(20, gutterWidth - 15 - numWidth)
+            numStr.draw(at: NSPoint(x: numX, y: y + 3), withAttributes: numAttrs)
 
-            // Syntax-highlighted code line
-            let attributed = highlightCLine(lines[row])
+            // Cached single-pass syntax-highlighted code line
+            let attributed = cachedHighlightedLine(at: row)
             let codePoint = NSPoint(x: gutterWidth + codeLeftPadding, y: y + 2)
             attributed.draw(at: codePoint)
 
@@ -506,7 +619,33 @@ final class SourceNSView: NSView {
         content.draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
     }
 
-    private func highlightCLine(_ line: String) -> NSAttributedString {
+    private static let controlKeywords: Set<String> = [
+        "if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue",
+        "return", "goto", "sizeof", "typedef", "struct", "union", "enum", "static", "extern",
+        "const", "volatile", "inline", "register", "restrict", "asm", "__asm__", "class",
+        "public", "private", "protected", "virtual", "override", "namespace", "using", "new",
+        "delete", "template", "typename", "try", "catch", "throw", "constexpr", "noexcept",
+        "let", "var", "func", "fn", "pub", "impl", "match", "mut", "guard", "defer"
+    ]
+
+    private static let typeKeywords: Set<String> = [
+        "void", "bool", "_Bool", "char", "short", "int", "long", "float", "double", "signed",
+        "unsigned", "auto", "size_t", "ssize_t", "uintptr_t", "intptr_t", "ptrdiff_t",
+        "uint8_t", "uint16_t", "uint32_t", "uint64_t", "int8_t", "int16_t", "int32_t", "int64_t",
+        "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "usize", "isize",
+        "NULL", "nullptr", "true", "false", "nil", "self", "Self"
+    ]
+
+    private func cachedHighlightedLine(at row: Int) -> NSAttributedString {
+        if let cached = highlightedCache[row] {
+            return cached
+        }
+        let highlighted = highlightLine(lines[row])
+        highlightedCache[row] = highlighted
+        return highlighted
+    }
+
+    private func highlightLine(_ line: String) -> NSAttributedString {
         let result = NSMutableAttributedString(
             string: line,
             attributes: [
@@ -515,28 +654,107 @@ final class SourceNSView: NSView {
             ]
         )
 
+        let chars = Array(line.utf16)
+        let n = chars.count
+        guard n > 0 else { return result }
+
+        let commentColor = NSColor(calibratedRed: 0.48, green: 0.58, blue: 0.52, alpha: 1.0)
+        let preprocColor = NSColor(calibratedRed: 0.82, green: 0.58, blue: 0.92, alpha: 1.0)
+        let keywordColor = NSColor(calibratedRed: 0.96, green: 0.50, blue: 0.62, alpha: 1.0)
+        let typeColor = NSColor(calibratedRed: 0.44, green: 0.80, blue: 0.90, alpha: 1.0)
+        let stringColor = NSColor(calibratedRed: 0.60, green: 0.86, blue: 0.56, alpha: 1.0)
+        let numberColor = NSColor(calibratedRed: 0.94, green: 0.76, blue: 0.46, alpha: 1.0)
+        let callColor = NSColor(calibratedRed: 0.56, green: 0.78, blue: 0.98, alpha: 1.0)
+
         let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.hasPrefix("//") {
-            result.addAttribute(.foregroundColor, value: NSColor(calibratedRed: 0.48, green: 0.56, blue: 0.52, alpha: 1.0), range: NSRange(location: 0, length: (line as NSString).length))
-            return result
-        }
         if trimmed.hasPrefix("#") {
-            result.addAttribute(.foregroundColor, value: NSColor(calibratedRed: 0.82, green: 0.58, blue: 0.92, alpha: 1.0), range: NSRange(location: 0, length: (line as NSString).length))
+            result.addAttribute(.foregroundColor, value: preprocColor, range: NSRange(location: 0, length: n))
             return result
         }
 
-        let keywords = ["void", "int", "uint64_t", "uint32_t", "if", "else", "while", "for", "return", "struct", "const", "volatile", "asm", "static"]
-        let ns = line as NSString
-        for kw in keywords {
-            var searchRange = NSRange(location: 0, length: ns.length)
-            while searchRange.location < ns.length {
-                let found = ns.range(of: "\\b\(kw)\\b", options: .regularExpression, range: searchRange)
-                if found.location == NSNotFound { break }
-                result.addAttribute(.foregroundColor, value: NSColor(calibratedRed: 0.96, green: 0.52, blue: 0.62, alpha: 1.0), range: found)
-                searchRange.location = found.location + found.length
-                searchRange.length = ns.length - searchRange.location
-            }
+        func isIdentStart(_ c: UInt16) -> Bool {
+            (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c == 0x5F
         }
+        func isIdentPart(_ c: UInt16) -> Bool {
+            isIdentStart(c) || (c >= 0x30 && c <= 0x39)
+        }
+        func isDigit(_ c: UInt16) -> Bool {
+            c >= 0x30 && c <= 0x39
+        }
+
+        var i = 0
+        while i < n {
+            let c = chars[i]
+            let next: UInt16 = (i + 1 < n) ? chars[i + 1] : 0
+
+            // Line comment `// ...`
+            if c == 0x2F && next == 0x2F {
+                result.addAttribute(.foregroundColor, value: commentColor, range: NSRange(location: i, length: n - i))
+                break
+            }
+
+            // Block comment `/* ... */`
+            if c == 0x2F && next == 0x2A {
+                let start = i
+                i += 2
+                while i + 1 < n && !(chars[i] == 0x2A && chars[i + 1] == 0x2F) {
+                    i += 1
+                }
+                i = min(n, i + 2)
+                result.addAttribute(.foregroundColor, value: commentColor, range: NSRange(location: start, length: i - start))
+                continue
+            }
+
+            // String or character literal
+            if c == 0x22 || c == 0x27 {
+                let quote = c
+                let start = i
+                i += 1
+                while i < n {
+                    if chars[i] == 0x5C { i += 2; continue }
+                    if chars[i] == quote { i += 1; break }
+                    i += 1
+                }
+                result.addAttribute(.foregroundColor, value: stringColor, range: NSRange(location: start, length: min(n, i) - start))
+                continue
+            }
+
+            // Numeric literal (hex, binary, decimal, float)
+            if isDigit(c) {
+                let start = i
+                i += 1
+                while i < n {
+                    let ch = chars[i]
+                    if isIdentPart(ch) || ch == 0x2E { i += 1 } else { break }
+                }
+                result.addAttribute(.foregroundColor, value: numberColor, range: NSRange(location: start, length: i - start))
+                continue
+            }
+
+            // Identifier / keyword / type / function call
+            if isIdentStart(c) {
+                let start = i
+                i += 1
+                while i < n && isIdentPart(chars[i]) { i += 1 }
+                let len = i - start
+                let word = String(utf16CodeUnits: Array(chars[start..<i]), count: len)
+                if Self.controlKeywords.contains(word) {
+                    result.addAttribute(.foregroundColor, value: keywordColor, range: NSRange(location: start, length: len))
+                } else if Self.typeKeywords.contains(word) {
+                    result.addAttribute(.foregroundColor, value: typeColor, range: NSRange(location: start, length: len))
+                } else {
+                    var look = i
+                    while look < n && (chars[look] == 0x20 || chars[look] == 0x09) { look += 1 }
+                    if look < n && chars[look] == 0x28 /* ( */ {
+                        result.addAttribute(.foregroundColor, value: callColor, range: NSRange(location: start, length: len))
+                    }
+                }
+                continue
+            }
+
+            i += 1
+        }
+
         return result
     }
 }

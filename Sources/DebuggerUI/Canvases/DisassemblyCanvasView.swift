@@ -12,6 +12,7 @@ public struct DisassemblyCanvasView: NSViewRepresentable {
     public let highlightedSourceLine: Int?
     public let highlightedToken: String?
     public let breakpointAddresses: Set<Address>
+    public let registers: [RegisterValue]
     public let visibleColumns: Set<DisassemblyColumn>
     public let architecture: TargetArchitecture
     public let disassemblySyntax: DisassemblySyntax
@@ -21,6 +22,9 @@ public struct DisassemblyCanvasView: NSViewRepresentable {
     public let onToggleBreakpoint: (Address) -> Void
     public let onHighlightToken: (String?) -> Void
     public let onFollowAddress: (Address) -> Void
+    public let onRunToAddress: ((Address) -> Void)?
+    public let onSetProgramCounter: ((Address) -> Void)?
+    public let onFollowInHex: ((Address) -> Void)?
     public let onToggleColumn: (DisassemblyColumn) -> Void
     public let onResetColumns: () -> Void
 
@@ -32,6 +36,7 @@ public struct DisassemblyCanvasView: NSViewRepresentable {
         highlightedSourceLine: Int?,
         highlightedToken: String?,
         breakpointAddresses: Set<Address>,
+        registers: [RegisterValue] = [],
         visibleColumns: Set<DisassemblyColumn> = DisassemblyColumn.defaultVisible,
         architecture: TargetArchitecture = .aarch64,
         disassemblySyntax: DisassemblySyntax = .intel,
@@ -40,6 +45,9 @@ public struct DisassemblyCanvasView: NSViewRepresentable {
         onToggleBreakpoint: @escaping (Address) -> Void,
         onHighlightToken: @escaping (String?) -> Void,
         onFollowAddress: @escaping (Address) -> Void,
+        onRunToAddress: ((Address) -> Void)? = nil,
+        onSetProgramCounter: ((Address) -> Void)? = nil,
+        onFollowInHex: ((Address) -> Void)? = nil,
         onToggleColumn: @escaping (DisassemblyColumn) -> Void = { _ in },
         onResetColumns: @escaping () -> Void = {}
     ) {
@@ -50,6 +58,7 @@ public struct DisassemblyCanvasView: NSViewRepresentable {
         self.highlightedSourceLine = highlightedSourceLine
         self.highlightedToken = highlightedToken
         self.breakpointAddresses = breakpointAddresses
+        self.registers = registers
         self.visibleColumns = visibleColumns
         self.architecture = architecture
         self.disassemblySyntax = disassemblySyntax
@@ -58,6 +67,9 @@ public struct DisassemblyCanvasView: NSViewRepresentable {
         self.onToggleBreakpoint = onToggleBreakpoint
         self.onHighlightToken = onHighlightToken
         self.onFollowAddress = onFollowAddress
+        self.onRunToAddress = onRunToAddress
+        self.onSetProgramCounter = onSetProgramCounter
+        self.onFollowInHex = onFollowInHex
         self.onToggleColumn = onToggleColumn
         self.onResetColumns = onResetColumns
     }
@@ -75,6 +87,7 @@ public struct DisassemblyCanvasView: NSViewRepresentable {
             highlightedSourceLine: highlightedSourceLine,
             highlightedToken: highlightedToken,
             breakpointAddresses: breakpointAddresses,
+            registers: registers,
             visibleColumns: visibleColumns,
             architecture: architecture,
             disassemblySyntax: disassemblySyntax,
@@ -83,6 +96,9 @@ public struct DisassemblyCanvasView: NSViewRepresentable {
             onToggleBreakpoint: onToggleBreakpoint,
             onHighlightToken: onHighlightToken,
             onFollowAddress: onFollowAddress,
+            onRunToAddress: onRunToAddress,
+            onSetProgramCounter: onSetProgramCounter,
+            onFollowInHex: onFollowInHex,
             onToggleColumn: onToggleColumn,
             onResetColumns: onResetColumns
         )
@@ -316,6 +332,7 @@ public final class DisassemblyContainerView: NSView {
         highlightedSourceLine: Int?,
         highlightedToken: String?,
         breakpointAddresses: Set<Address>,
+        registers: [RegisterValue],
         visibleColumns: Set<DisassemblyColumn>,
         architecture: TargetArchitecture,
         disassemblySyntax: DisassemblySyntax,
@@ -324,6 +341,9 @@ public final class DisassemblyContainerView: NSView {
         onToggleBreakpoint: @escaping (Address) -> Void,
         onHighlightToken: @escaping (String?) -> Void,
         onFollowAddress: @escaping (Address) -> Void,
+        onRunToAddress: ((Address) -> Void)?,
+        onSetProgramCounter: ((Address) -> Void)?,
+        onFollowInHex: ((Address) -> Void)?,
         onToggleColumn: @escaping (DisassemblyColumn) -> Void,
         onResetColumns: @escaping () -> Void
     ) {
@@ -355,12 +375,16 @@ public final class DisassemblyContainerView: NSView {
         canvas.highlightedSourceLine = highlightedSourceLine
         canvas.highlightedToken = highlightedToken
         canvas.breakpointAddresses = breakpointAddresses
+        canvas.updateRegisters(registers, pointerWidthBytes: architecture.pointerWidthBytes)
         canvas.visibleColumns = visibleColumns
         canvas.addressWidth = addressWidth
         canvas.onSelectInstruction = onSelectInstruction
         canvas.onToggleBreakpoint = onToggleBreakpoint
         canvas.onHighlightToken = onHighlightToken
         canvas.onFollowAddress = onFollowAddress
+        canvas.onRunToAddress = onRunToAddress
+        canvas.onSetProgramCounter = onSetProgramCounter
+        canvas.onFollowInHex = onFollowInHex
 
         headerView.visibleColumns = visibleColumns
         headerView.onToggleColumn = onToggleColumn
@@ -672,6 +696,9 @@ final class DisassemblyNSView: NSView {
     var onToggleBreakpoint: ((Address) -> Void)?
     var onHighlightToken: ((String?) -> Void)?
     var onFollowAddress: ((Address) -> Void)?
+    var onRunToAddress: ((Address) -> Void)?
+    var onSetProgramCounter: ((Address) -> Void)?
+    var onFollowInHex: ((Address) -> Void)?
 
     let monoFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     let boldMonoFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
@@ -680,8 +707,24 @@ final class DisassemblyNSView: NSView {
 
     private var hoverTrackingArea: NSTrackingArea?
     private var lastTooltipKey: String?
+    private var hoveredRow: Int?
+    private var hoveredBPGutterRow: Int?
+    private var registersByLowerName: [String: RegisterValue] = [:]
+    private var pointerWidthBytes: Int = 8
+    private var contextMenuInstruction: DisassemblyInstruction?
+    private var contextMenuBranchTarget: Address?
 
     override var isFlipped: Bool { true }
+
+    func updateRegisters(_ registers: [RegisterValue], pointerWidthBytes: Int) {
+        self.pointerWidthBytes = pointerWidthBytes
+        var map: [String: RegisterValue] = [:]
+        map.reserveCapacity(registers.count)
+        for reg in registers {
+            map[reg.name.lowercased()] = reg
+        }
+        self.registersByLowerName = map
+    }
 
     init(columnLayout: DisassemblyColumnLayout) {
         self.columnLayout = columnLayout
@@ -711,14 +754,55 @@ final class DisassemblyNSView: NSView {
     override func mouseMoved(with event: NSEvent) {
         let pt = convert(event.locationInWindow, from: nil)
         let row = Int(pt.y / rowHeight)
-        guard row >= 0, row < items.count,
-              case .instruction(let ins) = items[row].kind,
-              let doc = documentationByAddress[ins.address] else {
+        let frames = columnLayout.columnFrames(visibleColumns: visibleColumns)
+        let flowFrame = frames.first { $0.column == .flow }
+
+        let validRow = (row >= 0 && row < items.count) ? row : nil
+        let newBPRow: Int? = {
+            guard let r = validRow, let ff = flowFrame,
+                  pt.x >= ff.minX && pt.x < ff.minX + bpGutterWidth
+            else { return nil }
+            return r
+        }()
+
+        if hoveredRow != validRow || hoveredBPGutterRow != newBPRow {
+            hoveredRow = validRow
+            hoveredBPGutterRow = newBPRow
+            needsDisplay = true
+        }
+
+        guard let row = validRow, case .instruction(let ins) = items[row].kind else {
             clearTooltipIfNeeded()
             return
         }
 
-        let frames = columnLayout.columnFrames(visibleColumns: visibleColumns)
+        // 1. Live register value tooltip when hovering a register token in the Operands column
+        if let operandsFrame = frames.first(where: { $0.column == .operands }),
+           pt.x >= operandsFrame.minX && pt.x < operandsFrame.maxX {
+            if let token = operandToken(in: ins.operandTokens, atX: pt.x, originX: operandsFrame.minX + 8),
+               let reg = lookupRegister(forToken: token) {
+                let key = "reg:\(row):\(token.lowercased()):\(reg.rawHex)"
+                guard key != lastTooltipKey else { return }
+                lastTooltipKey = key
+                let formatted = reg.formattedValue(pointerWidthBytes: pointerWidthBytes)
+                var lines = ["\(token) (\(reg.name)) = \(formatted)"]
+                if let val = reg.numericValue {
+                    lines.append("dec: \(val)  (signed: \(Int64(bitPattern: val)))")
+                }
+                if let note = reg.annotation, !note.isEmpty {
+                    lines.append(note)
+                }
+                self.toolTip = lines.joined(separator: "\n")
+                return
+            }
+        }
+
+        // 2. Instruction documentation tooltip when hovering Mnemonic or Documentation column
+        guard let doc = documentationByAddress[ins.address] else {
+            clearTooltipIfNeeded()
+            return
+        }
+
         let inDoc = frames.first { $0.column == .documentation }.map { pt.x >= $0.minX && pt.x < $0.maxX } ?? false
         let inMnemonic = frames.first { $0.column == .mnemonic }.map { pt.x >= $0.minX && pt.x < $0.maxX } ?? false
 
@@ -742,6 +826,11 @@ final class DisassemblyNSView: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        if hoveredRow != nil || hoveredBPGutterRow != nil {
+            hoveredRow = nil
+            hoveredBPGutterRow = nil
+            needsDisplay = true
+        }
         clearTooltipIfNeeded()
     }
 
@@ -767,7 +856,7 @@ final class DisassemblyNSView: NSView {
 
         onSelectInstruction?(ins)
 
-        // Double-click or Cmd-click follows a branch target address
+        // Double-click or Cmd-click follows a branch/call target address
         if event.clickCount == 2 || event.modifierFlags.contains(.command) {
             if let arrow = branchArrows.first(where: { $0.sourceAddress == ins.address }) {
                 onFollowAddress?(arrow.targetAddress)
@@ -775,17 +864,152 @@ final class DisassemblyNSView: NSView {
             }
         }
 
-        // Token highlight heuristic: clicking in operands highlights the first register token
+        // Exact token click hit-testing in Operands column
         if let operandsFrame = columnLayout.frame(for: .operands, visibleColumns: visibleColumns),
            pt.x >= operandsFrame.minX && pt.x < operandsFrame.maxX {
-            let regToken = ins.operandTokens.first { tok in
-                let clean = tok.lowercased()
-                return clean.count >= 2 && clean.count <= 5 && !clean.hasPrefix("0x") && clean.first?.isLetter == true
-            }
-            if let regToken {
-                onHighlightToken?(highlightedToken == regToken ? nil : regToken)
+            if let clicked = operandToken(in: ins.operandTokens, atX: pt.x, originX: operandsFrame.minX + 8) {
+                let isPunct = clicked.count == 1 && !clicked.first!.isLetter && !clicked.first!.isNumber
+                if !isPunct {
+                    onHighlightToken?(highlightedToken?.lowercased() == clicked.lowercased() ? nil : clicked)
+                }
             }
         }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let pt = convert(event.locationInWindow, from: nil)
+        let row = Int(pt.y / rowHeight)
+        guard row >= 0, row < items.count,
+              case .instruction(let ins) = items[row].kind
+        else { return nil }
+
+        onSelectInstruction?(ins)
+        contextMenuInstruction = ins
+        contextMenuBranchTarget = branchArrows.first(where: { $0.sourceAddress == ins.address })?.targetAddress
+
+        let menu = NSMenu(title: "Disassembly")
+        let hasBP = breakpointAddresses.contains(ins.address)
+        let bpItem = NSMenuItem(
+            title: hasBP ? "Remove Breakpoint (\(ins.address.shortHex))" : "Add Breakpoint (\(ins.address.shortHex))",
+            action: #selector(contextToggleBreakpoint),
+            keyEquivalent: ""
+        )
+        bpItem.target = self
+        menu.addItem(bpItem)
+
+        if onRunToAddress != nil {
+            let runItem = NSMenuItem(title: "Run to Cursor", action: #selector(contextRunToCursor), keyEquivalent: "")
+            runItem.target = self
+            menu.addItem(runItem)
+        }
+
+        if onSetProgramCounter != nil {
+            let pcItem = NSMenuItem(title: "Set Program Counter Here", action: #selector(contextSetPC), keyEquivalent: "")
+            pcItem.target = self
+            menu.addItem(pcItem)
+        }
+
+        menu.addItem(.separator())
+
+        if let target = contextMenuBranchTarget {
+            let followItem = NSMenuItem(
+                title: "Follow Target (\(target.shortHex))",
+                action: #selector(contextFollowTarget),
+                keyEquivalent: ""
+            )
+            followItem.target = self
+            menu.addItem(followItem)
+        }
+
+        if onFollowInHex != nil {
+            let hexItem = NSMenuItem(
+                title: "Inspect in Hex Dump (\(ins.address.shortHex))",
+                action: #selector(contextInspectHex),
+                keyEquivalent: ""
+            )
+            hexItem.target = self
+            menu.addItem(hexItem)
+        }
+
+        menu.addItem(.separator())
+
+        let copyAddr = NSMenuItem(title: "Copy Address", action: #selector(contextCopyAddress), keyEquivalent: "")
+        copyAddr.target = self
+        menu.addItem(copyAddr)
+
+        let copyIns = NSMenuItem(title: "Copy Instruction", action: #selector(contextCopyInstruction), keyEquivalent: "")
+        copyIns.target = self
+        menu.addItem(copyIns)
+
+        return menu
+    }
+
+    @objc private func contextToggleBreakpoint() {
+        if let ins = contextMenuInstruction { onToggleBreakpoint?(ins.address) }
+    }
+
+    @objc private func contextRunToCursor() {
+        if let ins = contextMenuInstruction { onRunToAddress?(ins.address) }
+    }
+
+    @objc private func contextSetPC() {
+        if let ins = contextMenuInstruction { onSetProgramCounter?(ins.address) }
+    }
+
+    @objc private func contextFollowTarget() {
+        if let target = contextMenuBranchTarget { onFollowAddress?(target) }
+    }
+
+    @objc private func contextInspectHex() {
+        if let ins = contextMenuInstruction { onFollowInHex?(ins.address) }
+    }
+
+    @objc private func contextCopyAddress() {
+        guard let ins = contextMenuInstruction else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(ins.address.shortHex, forType: .string)
+    }
+
+    @objc private func contextCopyInstruction() {
+        guard let ins = contextMenuInstruction else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("\(ins.address.shortHex)  \(ins.fullText)", forType: .string)
+    }
+
+    private func operandToken(in tokens: [String], atX xPos: CGFloat, originX: CGFloat) -> String? {
+        var x = originX
+        for token in tokens {
+            let w = (token as NSString).size(withAttributes: [.font: monoFont]).width
+            if xPos >= x && xPos < x + w {
+                return token
+            }
+            x += w
+        }
+        return nil
+    }
+
+    private func lookupRegister(forToken token: String) -> RegisterValue? {
+        var key = token.lowercased()
+        if key.hasPrefix("%") || key.hasPrefix("$") {
+            key.removeFirst()
+        }
+        if let direct = registersByLowerName[key] { return direct }
+        // AArch64 32-bit wN -> xN and fp/lr aliases
+        if key == "fp", let r = registersByLowerName["x29"] { return r }
+        if key == "lr", let r = registersByLowerName["x30"] { return r }
+        if key.hasPrefix("w"), let idx = Int(key.dropFirst()), idx >= 0, idx <= 30,
+           let r = registersByLowerName["x\(idx)"] {
+            return r
+        }
+        // x86 32-bit sub-registers -> 64-bit parents
+        let x86Aliases: [String: String] = [
+            "eax": "rax", "ebx": "rbx", "ecx": "rcx", "edx": "rdx",
+            "esi": "rsi", "edi": "rdi", "ebp": "rbp", "esp": "rsp"
+        ]
+        if let parent = x86Aliases[key], let r = registersByLowerName[parent] {
+            return r
+        }
+        return nil
     }
 
     private var truncatingStyle: NSParagraphStyle = {
@@ -868,9 +1092,31 @@ final class DisassemblyNSView: NSView {
                     } else if matchesSource {
                         NSColor(calibratedRed: 0.90, green: 0.72, blue: 0.25, alpha: 0.12).setFill()
                         rowRect.fill()
+                    } else if hoveredRow == row {
+                        NSColor(white: 1.0, alpha: 0.035).setFill()
+                        rowRect.fill()
                     }
 
-                    // Breakpoint indicator
+                    // Subtle divider when crossing into a different function symbol
+                    if row > 0, let fn = ins.functionName, !fn.isEmpty {
+                        var prevFn: String? = nil
+                        for back in stride(from: row - 1, through: max(0, row - 3), by: -1) {
+                            if case .instruction(let prevIns) = items[back].kind {
+                                prevFn = prevIns.functionName
+                                break
+                            }
+                        }
+                        if let prevFn, prevFn != fn {
+                            let sep = NSBezierPath()
+                            sep.move(to: NSPoint(x: gutterTotal, y: floor(y) + 0.5))
+                            sep.line(to: NSPoint(x: bounds.width, y: floor(y) + 0.5))
+                            sep.lineWidth = 1.0
+                            NSColor(calibratedRed: 0.48, green: 0.72, blue: 0.96, alpha: 0.32).setStroke()
+                            sep.stroke()
+                        }
+                    }
+
+                    // Breakpoint indicator (or faint ghost dot when hovering BP gutter)
                     if breakpointAddresses.contains(ins.address) {
                         NSColor.systemRed.setFill()
                         if let flowFrame {
@@ -878,6 +1124,9 @@ final class DisassemblyNSView: NSView {
                         } else {
                             NSRect(x: 0, y: y + 2, width: 3, height: rowHeight - 4).fill()
                         }
+                    } else if hoveredBPGutterRow == row, let flowFrame {
+                        NSColor.systemRed.withAlphaComponent(0.32).setFill()
+                        NSBezierPath(ovalIn: NSRect(x: flowFrame.minX + 6, y: y + 5, width: 10, height: 10)).fill()
                     }
 
                     // PC edge accent when Address column is hidden
@@ -1017,6 +1266,24 @@ final class DisassemblyNSView: NSView {
                                 attributes: [
                                     .font: smallMonoFont,
                                     .foregroundColor: NSColor(calibratedRed: 0.48, green: 0.68, blue: 0.56, alpha: 0.9),
+                                    .paragraphStyle: truncatingStyle
+                                ]
+                            )
+                        } else if let fn = ins.functionName, !fn.isEmpty {
+                            let symText: String
+                            if let off = ins.functionOffset {
+                                symText = off == 0 ? "<\(fn)>" : "<\(fn)+0x\(String(off, radix: 16))>"
+                            } else {
+                                symText = "<\(fn)>"
+                            }
+                            let remainingW = max(4, commentsFrame.maxX - infoX - 6)
+                            let symRect = NSRect(x: infoX, y: y + 2, width: remainingW, height: rowHeight - 2)
+                            (symText as NSString).draw(
+                                with: symRect,
+                                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                attributes: [
+                                    .font: smallMonoFont,
+                                    .foregroundColor: NSColor(white: 0.46, alpha: 0.9),
                                     .paragraphStyle: truncatingStyle
                                 ]
                             )
