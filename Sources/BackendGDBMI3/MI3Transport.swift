@@ -73,10 +73,7 @@ public actor MI3Transport {
         proc.standardError = errPipe
 
         // Strictly FIFO ordered stream of stdout byte chunks (eliminates Task reordering corruption)
-        var dataCont: AsyncStream<Data>.Continuation!
-        let dataStream = AsyncStream<Data>(bufferingPolicy: .unbounded) { continuation in
-            dataCont = continuation
-        }
+        let (dataStream, dataCont) = AsyncStream<Data>.makeStream(bufferingPolicy: .unbounded)
         self.rawStdoutContinuation = dataCont
 
         self.stdoutPumpTask = Task { [weak self] in
