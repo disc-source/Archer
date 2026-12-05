@@ -42,6 +42,8 @@ public actor GDBMI3Backend: DebuggerBackend {
                 .memoryWrite, .registerWrite, .setNextStatement, .rawConsole,
                 .monitorCommands, .physicalMemoryRead, .dynamicArchSwitch, .symbolRelocation
             ],
+            iconName: "network",
+            connectionFields: GDBConnectionSettings.fields,
             logFormatter: MI3LogFormatter(),
             factory: { GDBMI3Backend() }
         )
@@ -57,19 +59,20 @@ public actor GDBMI3Backend: DebuggerBackend {
 
     // MARK: - Session Lifecycle
 
-    public func testConnection(config: TargetConnectionConfig) async -> ConnectionTestResult {
+    public func testConnection(config target: TargetConnectionConfig) async -> ConnectionTestResult {
+        let gdb = GDBConnectionSettings(target)
         var checks: [ConnectionTestCheck] = []
         let fm = FileManager.default
 
-        if config.transport == .sshRemote {
-            let trimmedSSH = config.sshTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+        if gdb.transport == .sshRemote {
+            let trimmedSSH = gdb.sshTarget.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmedSSH.isEmpty {
                 checks.append(ConnectionTestCheck(label: "SSH Target", passed: false, detail: "Enter user@host for SSH remote GDB."))
                 return ConnectionTestResult(success: false, summary: "SSH target is missing", checks: checks)
             }
             checks.append(ConnectionTestCheck(label: "SSH Target", passed: true, detail: trimmedSSH))
         } else {
-            let bin = config.gdbBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            let bin = gdb.gdbBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines)
             if bin.isEmpty || !fm.isExecutableFile(atPath: bin) {
                 checks.append(ConnectionTestCheck(
                     label: "GDB Binary",
@@ -81,12 +84,12 @@ public actor GDBMI3Backend: DebuggerBackend {
             checks.append(ConnectionTestCheck(label: "GDB Binary", passed: true, detail: bin))
         }
 
-        if !config.symbolFilePath.isEmpty {
-            let exists = fm.fileExists(atPath: config.symbolFilePath)
+        if !gdb.symbolFilePath.isEmpty {
+            let exists = fm.fileExists(atPath: gdb.symbolFilePath)
             checks.append(ConnectionTestCheck(
                 label: "Symbol File",
                 passed: exists,
-                detail: exists ? config.symbolFilePath : "File not found: \(config.symbolFilePath)"
+                detail: exists ? gdb.symbolFilePath : "File not found: \(gdb.symbolFilePath)"
             ))
             if !exists {
                 return ConnectionTestResult(success: false, summary: "Symbol file does not exist", checks: checks)
@@ -96,11 +99,11 @@ public actor GDBMI3Backend: DebuggerBackend {
         let probe = MI3Transport()
         let executable: String
         let args: [String]
-        if config.transport == .sshRemote {
+        if gdb.transport == .sshRemote {
             executable = "/usr/bin/ssh"
-            args = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", config.sshTarget, config.gdbBinaryPath, "--interpreter=mi3", "--quiet", "--nx"]
+            args = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", gdb.sshTarget, gdb.gdbBinaryPath, "--interpreter=mi3", "--quiet", "--nx"]
         } else {
-            executable = config.gdbBinaryPath
+            executable = gdb.gdbBinaryPath
             args = ["--interpreter=mi3", "--quiet", "--nx"]
         }
 
@@ -108,7 +111,7 @@ public actor GDBMI3Backend: DebuggerBackend {
             try await probe.start(
                 executable: executable,
                 arguments: args,
-                workingDirectory: config.workingDirectory.isEmpty ? nil : config.workingDirectory
+                workingDirectory: target.workingDirectory.isEmpty ? nil : target.workingDirectory
             )
         } catch {
             checks.append(ConnectionTestCheck(label: "GDB/MI3 Handshake", passed: false, detail: error.localizedDescription))
@@ -131,28 +134,28 @@ public actor GDBMI3Backend: DebuggerBackend {
                 .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? "GDB/MI3 responded"
             checks.append(ConnectionTestCheck(label: "GDB/MI3 Handshake", passed: true, detail: firstVerLine))
 
-            if config.architecture != .unknown {
-                let archResp = try await probe.send("-gdb-set architecture \(config.architecture.rawValue)")
+            if target.architecture != .unknown {
+                let archResp = try await probe.send("-gdb-set architecture \(target.architecture.rawValue)")
                 if archResp.isError {
-                    checks.append(ConnectionTestCheck(label: "Architecture (\(config.architecture.displayName))", passed: false, detail: archResp.errorMessage))
-                    return ConnectionTestResult(success: false, summary: "GDB does not support \(config.architecture.displayName)", checks: checks)
+                    checks.append(ConnectionTestCheck(label: "Architecture (\(target.architecture.displayName))", passed: false, detail: archResp.errorMessage))
+                    return ConnectionTestResult(success: false, summary: "GDB does not support \(target.architecture.displayName)", checks: checks)
                 }
-                checks.append(ConnectionTestCheck(label: "Architecture", passed: true, detail: config.architecture.displayName))
+                checks.append(ConnectionTestCheck(label: "Architecture", passed: true, detail: target.architecture.displayName))
             }
 
-            if config.transport == .remoteTCP || (config.transport == .sshRemote && !config.host.isEmpty && config.port > 0) {
-                let mode = config.useExtendedRemote ? "extended-remote" : "remote"
-                let targetResp = try await probe.send("-target-select \(mode) \(config.host):\(config.port)")
+            if gdb.transport == .remoteTCP || (gdb.transport == .sshRemote && !gdb.host.isEmpty && gdb.port > 0) {
+                let mode = gdb.useExtendedRemote ? "extended-remote" : "remote"
+                let targetResp = try await probe.send("-target-select \(mode) \(gdb.host):\(gdb.port)")
                 if targetResp.isError {
                     checks.append(ConnectionTestCheck(
-                        label: "Remote Target (\(config.host):\(config.port))",
+                        label: "Remote Target (\(gdb.host):\(gdb.port))",
                         passed: false,
                         detail: targetResp.errorMessage
                     ))
                     return ConnectionTestResult(success: false, summary: "Remote target unreachable", checks: checks)
                 }
 
-                var pcDetail = "Connected via \(mode) to \(config.host):\(config.port)"
+                var pcDetail = "Connected via \(mode) to \(gdb.host):\(gdb.port)"
                 if let frameResp = try? await probe.send("-stack-list-frames 0 0"),
                    let addr = frameResp.results["stack"]?.namedListValue?.first?.1["addr"]?.stringValue {
                     pcDetail += " (PC: \(addr))"
@@ -172,16 +175,17 @@ public actor GDBMI3Backend: DebuggerBackend {
         }
     }
 
-    public func connect(config: TargetConnectionConfig) async throws -> SessionInfo {
+    public func connect(config target: TargetConnectionConfig) async throws -> SessionInfo {
+        let gdb = GDBConnectionSettings(target)
         let executable: String
         let args: [String]
 
-        switch config.transport {
+        switch gdb.transport {
         case .sshRemote:
             executable = "/usr/bin/ssh"
-            args = [config.sshTarget, config.gdbBinaryPath, "--interpreter=mi3", "--quiet", "--nx"]
+            args = [gdb.sshTarget, gdb.gdbBinaryPath, "--interpreter=mi3", "--quiet", "--nx"]
         default:
-            executable = config.gdbBinaryPath
+            executable = gdb.gdbBinaryPath
             args = ["--interpreter=mi3", "--quiet", "--nx"]
         }
 
@@ -192,39 +196,39 @@ public actor GDBMI3Backend: DebuggerBackend {
         try await transport.start(
             executable: executable,
             arguments: args,
-            workingDirectory: config.workingDirectory.isEmpty ? nil : config.workingDirectory
+            workingDirectory: target.workingDirectory.isEmpty ? nil : target.workingDirectory
         )
 
         startRecordPump()
         isConnected = true
-        isRemoteSession = config.transport != .localProcess
-        currentArch = config.architecture
+        isRemoteSession = true
+        currentArch = target.architecture
 
         // Prevent GDB from hanging on interactive debuginfod prompts or pagination
         _ = try? await runMI("-gdb-set pagination off")
         _ = try? await runMI("-gdb-set confirm off")
         _ = try? await runMI("-gdb-set debuginfod enabled off")
 
-        if config.architecture != .unknown {
-            _ = try? await runMI("-gdb-set architecture \(config.architecture.rawValue)")
+        if target.architecture != .unknown {
+            _ = try? await runMI("-gdb-set architecture \(target.architecture.rawValue)")
         }
 
-        if config.architecture == .x86_64 || config.architecture == .x86_32 || config.architecture == .x86_16 {
-            _ = try? await runMI("-gdb-set disassembly-flavor \(config.disassemblySyntax.rawValue)")
+        if target.architecture == .x86_64 || target.architecture == .x86_32 || target.architecture == .x86_16 {
+            _ = try? await runMI("-gdb-set disassembly-flavor \(target.disassemblySyntax.rawValue)")
         }
 
-        if !config.symbolFilePath.isEmpty {
-            try await loadSymbols(path: config.symbolFilePath, textOffset: config.symbolTextOffset)
+        if !gdb.symbolFilePath.isEmpty {
+            try await loadSymbols(path: gdb.symbolFilePath, textOffset: gdb.symbolTextOffset)
         }
 
-        switch config.transport {
+        switch gdb.transport {
         case .remoteTCP:
-            let mode = config.useExtendedRemote ? "extended-remote" : "remote"
-            _ = try await runMI("-target-select \(mode) \(config.host):\(config.port)")
-        case .sshRemote, .localProcess, .mockFixture:
-            if !config.host.isEmpty && config.port > 0 && config.transport == .sshRemote {
-                let mode = config.useExtendedRemote ? "extended-remote" : "remote"
-                _ = try? await runMI("-target-select \(mode) \(config.host):\(config.port)")
+            let mode = gdb.useExtendedRemote ? "extended-remote" : "remote"
+            _ = try await runMI("-target-select \(mode) \(gdb.host):\(gdb.port)")
+        case .sshRemote:
+            if !gdb.host.isEmpty && gdb.port > 0 {
+                let mode = gdb.useExtendedRemote ? "extended-remote" : "remote"
+                _ = try? await runMI("-target-select \(mode) \(gdb.host):\(gdb.port)")
             }
         }
 
@@ -233,10 +237,10 @@ public actor GDBMI3Backend: DebuggerBackend {
         let frames = (try? await fetchStackFrames(threadID: nil, range: 0..<1)) ?? []
         let initialPC = frames.first?.address
         let title: String
-        if !config.symbolFilePath.isEmpty {
-            title = (config.symbolFilePath as NSString).lastPathComponent + " (\(config.host):\(config.port))"
+        if !gdb.symbolFilePath.isEmpty {
+            title = (gdb.symbolFilePath as NSString).lastPathComponent + " (\(gdb.host):\(gdb.port))"
         } else {
-            title = "Remote \(config.host):\(config.port)"
+            title = "Remote \(gdb.host):\(gdb.port)"
         }
 
         let info = SessionInfo(
@@ -244,7 +248,7 @@ public actor GDBMI3Backend: DebuggerBackend {
             targetTitle: title,
             architecture: currentArch,
             initialPC: initialPC,
-            isRemote: config.transport != .localProcess
+            isRemote: true
         )
         eventContinuation.yield(.connected(info))
         return info

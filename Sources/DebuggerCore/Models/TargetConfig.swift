@@ -1,91 +1,134 @@
 import Foundation
 
 /// Configuration used to initialize a session on any pluggable DebuggerBackend.
+///
+/// The shared properties are read across the app; everything backend-specific lives in
+/// `settings`, described by the backend's `ConnectionField`s. Encoded flat (shared and
+/// backend keys side by side), so configs saved before the split still decode.
 public struct TargetConnectionConfig: Codable, Sendable, Equatable {
-    public enum TransportKind: String, Codable, Sendable, CaseIterable, Identifiable {
-        case remoteTCP = "Remote TCP (QEMU / gdbserver)"
-        case sshRemote = "SSH Remote GDB"
-        case localProcess = "Local Executable"
-        case mockFixture = "Mock Kernel Fixture"
-
-        public var id: String { rawValue }
+    /// Setting keys that map to the shared properties rather than `settings`.
+    public enum CommonKey {
+        public static let backendID = "backendID"
+        public static let workingDirectory = "workingDirectory"
+        public static let architecture = "architecture"
+        public static let disassemblySyntax = "disassemblySyntax"
+        static let all: Set<String> = [backendID, workingDirectory, architecture, disassemblySyntax]
     }
 
     public var backendID: String
-    public var transport: TransportKind
-    public var gdbBinaryPath: String
-    public var lldbBinaryPath: String
-    public var executablePath: String
-    public var executableArgs: String
-    public var stopOnEntry: Bool
-    public var host: String
-    public var port: Int
-    public var sshTarget: String
-    public var symbolFilePath: String
-    public var symbolTextOffset: Address?
     public var workingDirectory: String
     public var architecture: TargetArchitecture
     public var disassemblySyntax: DisassemblySyntax
-    public var fixtureID: String
-    public var useExtendedRemote: Bool
+    /// Backend-specific values by `ConnectionField.key`; missing keys take the field default.
+    public var settings: [String: ConnectionValue]
 
     public init(
         backendID: String = "mock",
-        transport: TransportKind = .mockFixture,
-        gdbBinaryPath: String = GDBPathDetector.defaultPath(),
-        lldbBinaryPath: String = LLDBPathDetector.defaultPath(),
-        executablePath: String = "",
-        executableArgs: String = "",
-        stopOnEntry: Bool = true,
-        host: String = "127.0.0.1",
-        port: Int = 1234,
-        sshTarget: String = "",
-        symbolFilePath: String = "",
-        symbolTextOffset: Address? = nil,
         workingDirectory: String = "",
         architecture: TargetArchitecture = .aarch64,
         disassemblySyntax: DisassemblySyntax = .intel,
-        fixtureID: String = "aarch64-kernel-boot",
-        useExtendedRemote: Bool = false
+        settings: [String: ConnectionValue] = [:]
     ) {
         self.backendID = backendID
-        self.transport = transport
-        self.gdbBinaryPath = gdbBinaryPath
-        self.lldbBinaryPath = lldbBinaryPath
-        self.executablePath = executablePath
-        self.executableArgs = executableArgs
-        self.stopOnEntry = stopOnEntry
-        self.host = host
-        self.port = port
-        self.sshTarget = sshTarget
-        self.symbolFilePath = symbolFilePath
-        self.symbolTextOffset = symbolTextOffset
         self.workingDirectory = workingDirectory
         self.architecture = architecture
         self.disassemblySyntax = disassemblySyntax
-        self.fixtureID = fixtureID
-        self.useExtendedRemote = useExtendedRemote
+        self.settings = settings.filter { !CommonKey.all.contains($0.key) }
+    }
+
+    /// The stored value for `key`, shared properties included; `nil` if never set.
+    public subscript(key: String) -> ConnectionValue? {
+        get {
+            switch key {
+            case CommonKey.backendID: return .string(backendID)
+            case CommonKey.workingDirectory: return .string(workingDirectory)
+            case CommonKey.architecture: return .string(architecture.rawValue)
+            case CommonKey.disassemblySyntax: return .string(disassemblySyntax.rawValue)
+            default: return settings[key]
+            }
+        }
+        set {
+            switch key {
+            case CommonKey.backendID:
+                if let v = newValue?.string { backendID = v }
+            case CommonKey.workingDirectory:
+                workingDirectory = newValue?.string ?? ""
+            case CommonKey.architecture:
+                if let v = newValue?.string.flatMap(TargetArchitecture.init(rawValue:)) { architecture = v }
+            case CommonKey.disassemblySyntax:
+                if let v = newValue?.string.flatMap(DisassemblySyntax.init(rawValue:)) { disassemblySyntax = v }
+            default:
+                settings[key] = newValue
+            }
+        }
+    }
+
+    /// The value of `field`, or its default when unset or of another type.
+    public func value(_ field: ConnectionField) -> ConnectionValue {
+        guard let stored = self[field.key] else { return field.defaultValue }
+        switch (stored, field.defaultValue) {
+        case (.string, .string), (.int, .int), (.bool, .bool): return stored
+        default: return field.defaultValue
+        }
+    }
+
+    /// Sets `field`, plus whatever the chosen option of a choice field implies.
+    public mutating func set(_ field: ConnectionField, to value: ConnectionValue) {
+        self[field.key] = value
+        if case .choice(let choices, _) = field.kind,
+           let choice = choices.first(where: { .string($0.value) == value }) {
+            for (key, implied) in choice.implies {
+                self[key] = implied
+            }
+        }
+    }
+
+    /// A copy with `field` set (see `set(_:to:)`).
+    public func setting(_ field: ConnectionField, to value: ConnectionValue) -> TargetConnectionConfig {
+        var copy = self
+        copy.set(field, to: value)
+        return copy
+    }
+
+    public func string(_ field: ConnectionField) -> String { value(field).string ?? "" }
+    public func int(_ field: ConnectionField) -> Int { value(field).int ?? 0 }
+    public func bool(_ field: ConnectionField) -> Bool { value(field).bool ?? false }
+
+    private struct AnyKey: CodingKey {
+        let stringValue: String
+        init(stringValue: String) { self.stringValue = stringValue }
+        var intValue: Int? { nil }
+        init?(intValue: Int) { nil }
     }
 
     public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.backendID = try c.decodeIfPresent(String.self, forKey: .backendID) ?? "mock"
-        self.transport = try c.decodeIfPresent(TransportKind.self, forKey: .transport) ?? .mockFixture
-        self.gdbBinaryPath = try c.decodeIfPresent(String.self, forKey: .gdbBinaryPath) ?? GDBPathDetector.defaultPath()
-        self.lldbBinaryPath = try c.decodeIfPresent(String.self, forKey: .lldbBinaryPath) ?? LLDBPathDetector.defaultPath()
-        self.executablePath = try c.decodeIfPresent(String.self, forKey: .executablePath) ?? ""
-        self.executableArgs = try c.decodeIfPresent(String.self, forKey: .executableArgs) ?? ""
-        self.stopOnEntry = try c.decodeIfPresent(Bool.self, forKey: .stopOnEntry) ?? true
-        self.host = try c.decodeIfPresent(String.self, forKey: .host) ?? "127.0.0.1"
-        self.port = try c.decodeIfPresent(Int.self, forKey: .port) ?? 1234
-        self.sshTarget = try c.decodeIfPresent(String.self, forKey: .sshTarget) ?? ""
-        self.symbolFilePath = try c.decodeIfPresent(String.self, forKey: .symbolFilePath) ?? ""
-        self.symbolTextOffset = try c.decodeIfPresent(Address.self, forKey: .symbolTextOffset)
-        self.workingDirectory = try c.decodeIfPresent(String.self, forKey: .workingDirectory) ?? ""
-        self.architecture = try c.decodeIfPresent(TargetArchitecture.self, forKey: .architecture) ?? .aarch64
-        self.disassemblySyntax = try c.decodeIfPresent(DisassemblySyntax.self, forKey: .disassemblySyntax) ?? .intel
-        self.fixtureID = try c.decodeIfPresent(String.self, forKey: .fixtureID) ?? "aarch64-kernel-boot"
-        self.useExtendedRemote = try c.decodeIfPresent(Bool.self, forKey: .useExtendedRemote) ?? false
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        func common<T: Decodable>(_ type: T.Type, _ key: String) -> T? {
+            try? c.decodeIfPresent(type, forKey: AnyKey(stringValue: key))
+        }
+        backendID = common(String.self, CommonKey.backendID) ?? "mock"
+        workingDirectory = common(String.self, CommonKey.workingDirectory) ?? ""
+        architecture = common(TargetArchitecture.self, CommonKey.architecture) ?? .aarch64
+        disassemblySyntax = common(DisassemblySyntax.self, CommonKey.disassemblySyntax) ?? .intel
+        var settings: [String: ConnectionValue] = [:]
+        for key in c.allKeys where !CommonKey.all.contains(key.stringValue) {
+            // Values that are not a string, number or bool (from older formats) are dropped.
+            if let value = try? c.decode(ConnectionValue.self, forKey: key) {
+                settings[key.stringValue] = value
+            }
+        }
+        self.settings = settings
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: AnyKey.self)
+        for (key, value) in settings {
+            try c.encode(value, forKey: AnyKey(stringValue: key))
+        }
+        try c.encode(backendID, forKey: AnyKey(stringValue: CommonKey.backendID))
+        try c.encode(workingDirectory, forKey: AnyKey(stringValue: CommonKey.workingDirectory))
+        try c.encode(architecture, forKey: AnyKey(stringValue: CommonKey.architecture))
+        try c.encode(disassemblySyntax, forKey: AnyKey(stringValue: CommonKey.disassemblySyntax))
     }
 }
 
@@ -111,69 +154,6 @@ public struct ConnectionTestResult: Sendable, Equatable {
         self.success = success
         self.summary = summary
         self.checks = checks
-    }
-}
-
-/// Discovers installed cross-GDB and GNU GDB binaries on macOS (Homebrew / PATH).
-public enum GDBPathDetector {
-    public static let candidateNames = [
-        "aarch64-elf-gdb",
-        "x86_64-elf-gdb",
-        "arm-none-eabi-gdb",
-        "riscv64-elf-gdb",
-        "gdb-multiarch",
-        "gdb"
-    ]
-
-    public static func discoverInstalledBinaries() -> [String] {
-        let searchDirs = [
-            "/opt/homebrew/bin",
-            "/usr/local/bin",
-            "/usr/bin"
-        ]
-        var found: [String] = []
-        let fm = FileManager.default
-        for dir in searchDirs {
-            for name in candidateNames {
-                let path = "\(dir)/\(name)"
-                if fm.isExecutableFile(atPath: path), !found.contains(path) {
-                    found.append(path)
-                }
-            }
-        }
-        return found
-    }
-
-    public static func defaultPath() -> String {
-        discoverInstalledBinaries().first ?? "/opt/homebrew/bin/aarch64-elf-gdb"
-    }
-}
-
-/// Discovers installed LLDB Debug Adapter (`lldb-dap`) binaries on macOS (Command Line Tools / Xcode / Homebrew).
-public enum LLDBPathDetector {
-    public static let candidatePaths = [
-        "/Library/Developer/CommandLineTools/usr/bin/lldb-dap",
-        "/Applications/Xcode.app/Contents/Developer/usr/bin/lldb-dap",
-        "/opt/homebrew/opt/llvm/bin/lldb-dap",
-        "/opt/homebrew/bin/lldb-dap",
-        "/usr/local/opt/llvm/bin/lldb-dap",
-        "/usr/local/bin/lldb-dap",
-        "/usr/bin/lldb-dap"
-    ]
-
-    public static func discoverInstalledBinaries() -> [String] {
-        let fm = FileManager.default
-        var found: [String] = []
-        for path in candidatePaths {
-            if fm.isExecutableFile(atPath: path), !found.contains(path) {
-                found.append(path)
-            }
-        }
-        return found
-    }
-
-    public static func defaultPath() -> String {
-        discoverInstalledBinaries().first ?? "/Library/Developer/CommandLineTools/usr/bin/lldb-dap"
     }
 }
 

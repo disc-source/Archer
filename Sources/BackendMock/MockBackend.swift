@@ -41,6 +41,8 @@ public actor MockBackend: DebuggerBackend {
                 .memoryWrite, .registerWrite, .setNextStatement, .rawConsole,
                 .monitorCommands, .physicalMemoryRead, .dynamicArchSwitch
             ],
+            iconName: "testtube.2",
+            connectionFields: MockConnectionSettings.fields,
             factory: { MockBackend() }
         )
     }
@@ -54,7 +56,7 @@ public actor MockBackend: DebuggerBackend {
     }
 
     public func testConnection(config: TargetConnectionConfig) async -> ConnectionTestResult {
-        let selected = MockKernelFixtures.fixture(id: config.fixtureID)
+        let selected = MockConnectionSettings.fixture(in: config)
         return ConnectionTestResult(
             success: true,
             summary: "Mock backend ready (\(selected.title))",
@@ -66,7 +68,7 @@ public actor MockBackend: DebuggerBackend {
     }
 
     public func connect(config: TargetConnectionConfig) async throws -> SessionInfo {
-        fixture = MockKernelFixtures.fixture(id: config.fixtureID)
+        fixture = MockConnectionSettings.fixture(in: config)
         registers = fixture.initialRegisters
         pcIndex = min(4, max(0, fixture.instructions.count - 1))
         loopIteration = 0

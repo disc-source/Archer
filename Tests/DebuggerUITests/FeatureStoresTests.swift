@@ -65,12 +65,11 @@ final class FeatureStoresTests: XCTestCase {
 
     @MainActor
     func testConnectionRestoreFallsBackToRegisteredBackend() {
-        var saved = TargetConnectionConfig(backendID: "gone", fixtureID: "x86_64-kernel-paging")
+        var saved = TargetConnectionConfig(backendID: "gone", settings: ["fixtureID": .string("x86_64-kernel-paging")])
         let data = try! JSONEncoder().encode(saved)
         let restored = ConnectionStore.restoredConfig(from: data, availableBackendIDs: ["gdb", "mock"])
         XCTAssertEqual(restored.backendID, "gdb")
-        XCTAssertEqual(restored.transport, .mockFixture)
-        XCTAssertEqual(restored.fixtureID, "x86_64-kernel-paging")
+        XCTAssertEqual(restored.settings, saved.settings)       // other backends' settings survive
 
         saved.backendID = "mock"
         let kept = ConnectionStore.restoredConfig(from: try! JSONEncoder().encode(saved), availableBackendIDs: ["gdb", "mock"])

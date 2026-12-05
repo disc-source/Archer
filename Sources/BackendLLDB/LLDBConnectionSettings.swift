@@ -1,0 +1,75 @@
+import Foundation
+import DebuggerCore
+
+/// Discovers installed LLDB Debug Adapter (`lldb-dap`) binaries on macOS (Command Line Tools / Xcode / Homebrew).
+public enum LLDBPathDetector {
+    public static let candidatePaths = [
+        "/Library/Developer/CommandLineTools/usr/bin/lldb-dap",
+        "/Applications/Xcode.app/Contents/Developer/usr/bin/lldb-dap",
+        "/opt/homebrew/opt/llvm/bin/lldb-dap",
+        "/opt/homebrew/bin/lldb-dap",
+        "/usr/local/opt/llvm/bin/lldb-dap",
+        "/usr/local/bin/lldb-dap",
+        "/usr/bin/lldb-dap"
+    ]
+
+    public static func discoverInstalledBinaries() -> [String] {
+        ExecutableLocator.existing(candidatePaths)
+    }
+
+    public static func defaultPath() -> String {
+        discoverInstalledBinaries().first ?? "/Library/Developer/CommandLineTools/usr/bin/lldb-dap"
+    }
+}
+
+/// The LLDB (lldb-dap) backend's connection settings: the form fields and their typed values.
+public struct LLDBConnectionSettings: Equatable, Sendable {
+    public enum Field {
+        public static let executablePath = ConnectionField(
+            key: "executablePath", label: "Mach-O Executable (e.g. /path/to/hello)",
+            kind: .path(ConnectionPathSpec(browseTitle: "Select Mach-O Executable")),
+            defaultValue: .string("")
+        )
+        public static let executableArgs = ConnectionField(
+            key: "executableArgs", label: "Program Arguments (optional)", kind: .text, defaultValue: .string("")
+        )
+        public static let lldbBinaryPath = ConnectionField(
+            key: "lldbBinaryPath", label: "lldb-dap Binary Path",
+            kind: .path(ConnectionPathSpec(browseTitle: "Select lldb-dap Executable", detect: LLDBPathDetector.discoverInstalledBinaries)),
+            defaultValue: .string(LLDBPathDetector.defaultPath())
+        )
+        public static let stopOnEntry = ConnectionField(
+            key: "stopOnEntry", label: "Stop on entry (pause before running)", kind: .toggle, defaultValue: .bool(true)
+        )
+        /// Program to launch when no executable is set (a symbol file chosen for GDB); not shown in the form.
+        public static let symbolFilePath = ConnectionField(
+            key: "symbolFilePath", label: "Symbol File", kind: .text, defaultValue: .string("")
+        )
+    }
+
+    /// The form, in display order.
+    public static let fields: [ConnectionField] = [
+        Field.executablePath, Field.executableArgs, .workingDirectory(), Field.lldbBinaryPath, Field.stopOnEntry,
+    ]
+
+    public var executablePath: String
+    public var executableArgs: String
+    public var lldbBinaryPath: String
+    public var stopOnEntry: Bool
+    public var symbolFilePath: String
+
+    public init(_ config: TargetConnectionConfig) {
+        executablePath = config.string(Field.executablePath)
+        executableArgs = config.string(Field.executableArgs)
+        lldbBinaryPath = config.string(Field.lldbBinaryPath)
+        stopOnEntry = config.bool(Field.stopOnEntry)
+        symbolFilePath = config.string(Field.symbolFilePath)
+    }
+
+    /// The program to launch: the executable, else the symbol file.
+    public var programPath: String {
+        let exe = executablePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !exe.isEmpty { return exe }
+        return symbolFilePath.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

@@ -3,12 +3,34 @@ import DebuggerCore
 @testable import DebuggerUI
 
 final class ConnectionPresentationTests: XCTestCase {
-    private func descriptor(_ id: String) -> BackendDescriptor {
-        BackendDescriptor(id: id, displayName: id.uppercased(), subtitle: "sub \(id)", capabilities: [], factory: { fatalError("unused") })
+    private func descriptor(_ id: String, icon: String = "network", fields: [ConnectionField] = []) -> BackendDescriptor {
+        BackendDescriptor(id: id, displayName: id.uppercased(), subtitle: "sub \(id)", capabilities: [],
+                          iconName: icon, connectionFields: fields, factory: { fatalError("unused") })
+    }
+
+    // A backend shaped like GDB: a transport choice gating an SSH field, host + port on one row,
+    // and the shared architecture / x86-only syntax pickers.
+    private let transport = ConnectionField(
+        key: "transport", label: "Transport",
+        kind: .choice([ConnectionChoice("tcp", title: "TCP"), ConnectionChoice("ssh", title: "SSH")]),
+        defaultValue: .string("tcp")
+    )
+    private let ssh = ConnectionField(
+        key: "sshTarget", label: "SSH", kind: .text, defaultValue: .string(""),
+        visibleWhen: ConnectionCondition("transport", isOneOf: [.string("ssh")])
+    )
+    private let host = ConnectionField(key: "host", label: "Host", kind: .text, defaultValue: .string("127.0.0.1"))
+    private let port = ConnectionField(key: "port", label: "Port", kind: .number, defaultValue: .int(1234), sharesRow: true)
+    private var remoteFields: [ConnectionField] {
+        [transport, ssh, host, port, .architecture([.aarch64, .x86_64]), .x86DisassemblySyntax]
+    }
+
+    private func keys(_ model: ConnectionFormModel) -> [[String]] {
+        model.rows.map { $0.fields.map(\.key) }
     }
 
     func testBackendCards() {
-        let cards = BackendCardModel.make(descriptors: [descriptor("mock"), descriptor("gdb")], selectedID: "gdb")
+        let cards = BackendCardModel.make(descriptors: [descriptor("mock", icon: "testtube.2"), descriptor("gdb")], selectedID: "gdb")
         XCTAssertEqual(cards.map(\.id), ["mock", "gdb"])
         XCTAssertEqual(cards.map(\.isSelected), [false, true])
         XCTAssertEqual(cards.map(\.iconName), ["testtube.2", "network"])
@@ -16,103 +38,56 @@ final class ConnectionPresentationTests: XCTestCase {
         XCTAssertEqual(cards[1].subtitle, "sub gdb")
     }
 
-    func testSelectingBackend() {
-        let base = TargetConnectionConfig(backendID: "gdb")
+    func testSelectingBackendKeepsEverySetting() {
+        let base = TargetConnectionConfig(backendID: "gdb", architecture: .x86_64, settings: ["fixtureID": .string("f"), "host": .string("h")])
         let mock = ConnectionConfigEditor.selectingBackend("mock", in: base)
         XCTAssertEqual(mock.backendID, "mock")
-        XCTAssertEqual(mock.transport, .mockFixture)
-
-        let gdb = ConnectionConfigEditor.selectingBackend("gdb", in: mock)
-        XCTAssertEqual(gdb.backendID, "gdb")
-        XCTAssertEqual(gdb.fixtureID, mock.fixtureID)        // other fields untouched
+        XCTAssertEqual(mock.settings, base.settings)
+        XCTAssertEqual(mock.architecture, .x86_64)
     }
 
-    func testSelectingFixtureSetsArchitecture() {
-        let x86 = ConnectionConfigEditor.selectingFixture("x86_64-kernel-paging", in: TargetConnectionConfig())
-        XCTAssertEqual(x86.fixtureID, "x86_64-kernel-paging")
-        XCTAssertEqual(x86.architecture, .x86_64)
-
-        XCTAssertEqual(ConnectionConfigEditor.selectingFixture("aarch64-kernel-boot", in: x86).architecture, .aarch64)
-        XCTAssertEqual(ConnectionConfigEditor.selectingFixture("unknown", in: x86).architecture, .aarch64)
-    }
-
-    func testFormModelFixturePickerOnlyForMock() {
-        let mock = ConnectionFormModel.make(descriptors: [descriptor("mock")], config: TargetConnectionConfig(backendID: "mock"), testResult: nil)
-        XCTAssertTrue(mock.showsFixturePicker)
-        XCTAssertEqual(mock.fixtureOptions, MockFixtureOption.all)
-
+    func testFormShowsTheSelectedBackendsFields() {
+        let descriptors = [descriptor("mock"), descriptor("remote", fields: remoteFields)]
         let result = ConnectionTestResult(success: true, summary: "OK", checks: [])
-        let gdb = ConnectionFormModel.make(descriptors: [descriptor("mock")], config: TargetConnectionConfig(backendID: "gdb"), testResult: result)
-        XCTAssertFalse(gdb.showsFixturePicker)
-        XCTAssertTrue(gdb.fixtureOptions.isEmpty)
-        XCTAssertEqual(gdb.backendID, "gdb")
-        XCTAssertEqual(gdb.testResult, result)
+        let remote = ConnectionFormModel.make(descriptors: descriptors, config: TargetConnectionConfig(backendID: "remote"), testResult: result)
+        XCTAssertEqual(remote.backendID, "remote")
+        XCTAssertEqual(remote.testResult, result)
+        // SSH hidden (TCP by default), host and port share a row, syntax hidden for AArch64.
+        XCTAssertEqual(keys(remote), [["transport"], ["host", "port"], ["architecture"]])
+
+        XCTAssertTrue(ConnectionFormModel.make(descriptors: descriptors, config: TargetConnectionConfig(backendID: "mock"), testResult: nil).rows.isEmpty)
+        XCTAssertTrue(ConnectionFormModel.make(descriptors: descriptors, config: TargetConnectionConfig(backendID: "gone"), testResult: nil).rows.isEmpty)
     }
 
-    func testSelectingBackendPicksASupportedTransport() {
-        let mock = TargetConnectionConfig(backendID: "mock", transport: .mockFixture)
-        XCTAssertEqual(ConnectionConfigEditor.selectingBackend("lldb-dap", in: mock).transport, .localProcess)
-        let gdb = ConnectionConfigEditor.selectingBackend("gdb-mi3", in: mock)
-        XCTAssertEqual(gdb.transport, .remoteTCP)
-        XCTAssertEqual(ConnectionConfigEditor.selectingBackend("gdb-mi3", in: ConnectionConfigEditor.selectingBackend("lldb-dap", in: mock)).transport, .remoteTCP)
-
-        var ssh = gdb
-        ssh.transport = .sshRemote
-        XCTAssertEqual(ConnectionConfigEditor.selectingBackend("gdb-mi3", in: ssh).transport, .sshRemote)   // kept
-        XCTAssertEqual(ConnectionConfigEditor.selectingBackend("mock", in: ssh).transport, .mockFixture)
+    func testConditionalFieldsFollowTheDraft() {
+        let descriptors = [descriptor("remote", fields: remoteFields)]
+        let config = TargetConnectionConfig(backendID: "remote", architecture: .x86_64)
+            .setting(transport, to: .string("ssh"))
+        let model = ConnectionFormModel.make(descriptors: descriptors, config: config, testResult: nil)
+        XCTAssertEqual(keys(model), [["transport"], ["sshTarget"], ["host", "port"], ["architecture"], ["disassemblySyntax"]])
     }
 
-    func testSettingsSectionPerBackend() {
-        func section(_ id: String) -> ConnectionSettingsSection {
-            ConnectionFormModel.make(descriptors: [], config: TargetConnectionConfig(backendID: id), testResult: nil).section
-        }
-        XCTAssertEqual(section("mock"), .mockFixture)
-        XCTAssertEqual(section("gdb-mi3"), .gdb)
-        XCTAssertEqual(section("lldb-dap"), .lldb)
-        XCTAssertEqual(section("other"), .none)
-
-        let lldb = ConnectionFormModel.make(descriptors: [], config: TargetConnectionConfig(backendID: "lldb-dap"), testResult: nil)
-        XCTAssertNil(lldb.gdb)
-        XCTAssertFalse(lldb.showsFixturePicker)
+    func testRowStartsFreshWhenFirstFieldIsHidden() {
+        let hiddenLead = ConnectionField(key: "a", label: "A", kind: .text, defaultValue: .string(""),
+                                         visibleWhen: ConnectionCondition("never", isOneOf: [.bool(true)]))
+        let follower = ConnectionField(key: "b", label: "B", kind: .text, defaultValue: .string(""), sharesRow: true)
+        XCTAssertEqual(ConnectionFormModel.rows(for: [hiddenLead, follower], config: TargetConnectionConfig()).map { $0.fields.map(\.key) }, [["b"]])
     }
 
-    func testGDBSettings() {
-        var config = TargetConnectionConfig(backendID: "gdb-mi3", transport: .remoteTCP, architecture: .aarch64)
-        var gdb = GDBSettingsModel(config: config)
-        XCTAssertEqual(gdb.transports, [.remoteTCP, .sshRemote])
-        XCTAssertFalse(gdb.showsSSHTarget)
-        XCTAssertFalse(gdb.showsSyntaxPicker)
-        XCTAssertTrue(gdb.architectures.contains(.unknown))
-
-        config.transport = .sshRemote
-        config.architecture = .x86_16
-        gdb = GDBSettingsModel(config: config)
-        XCTAssertTrue(gdb.showsSSHTarget)
-        XCTAssertTrue(gdb.showsSyntaxPicker)
-        XCTAssertEqual(ConnectionFormModel.make(descriptors: [], config: config, testResult: nil).gdb, gdb)
-    }
-
-    func testBackendIcons() {
-        XCTAssertEqual(BackendCardModel.iconName(forBackend: "mock"), "testtube.2")
-        XCTAssertEqual(BackendCardModel.iconName(forBackend: "lldb-dap"), "apple.terminal")
-        XCTAssertEqual(BackendCardModel.iconName(forBackend: "gdb-mi3"), "network")
-    }
-
-    func testConfigDecodesOlderSavedConfigWithDefaults() throws {
-        // A config saved while only the mock backend existed has none of the GDB / LLDB fields.
-        let json = #"{"backendID":"mock","transport":"Mock Kernel Fixture","workingDirectory":"","architecture":"aarch64","disassemblySyntax":"intel","fixtureID":"x86_64-kernel-paging"}"#
-        let decoded = try JSONDecoder().decode(TargetConnectionConfig.self, from: Data(json.utf8))
-        XCTAssertEqual(decoded.fixtureID, "x86_64-kernel-paging")
-        XCTAssertEqual(decoded.host, "127.0.0.1")
-        XCTAssertEqual(decoded.port, 1234)
-        XCTAssertTrue(decoded.stopOnEntry)
-        XCTAssertFalse(decoded.useExtendedRemote)
-        XCTAssertNil(decoded.symbolTextOffset)
-
-        var gdb = TargetConnectionConfig(backendID: "gdb-mi3", transport: .sshRemote, host: "10.0.0.2", port: 2331, sshTarget: "me@vm")
-        gdb.symbolTextOffset = Address(0x8000)
-        let roundTrip = try JSONDecoder().decode(TargetConnectionConfig.self, from: JSONEncoder().encode(gdb))
-        XCTAssertEqual(roundTrip, gdb)
+    func testChoiceImpliesOtherSettings() {
+        let fixture = ConnectionField(
+            key: "fixtureID", label: "Fixture",
+            kind: .choice([
+                ConnectionChoice("arm", title: "ARM", implies: ["architecture": .string(TargetArchitecture.aarch64.rawValue)]),
+                ConnectionChoice("x86", title: "x86", implies: ["architecture": .string(TargetArchitecture.x86_64.rawValue)]),
+            ]),
+            defaultValue: .string("arm")
+        )
+        let x86 = TargetConnectionConfig().setting(fixture, to: .string("x86"))
+        XCTAssertEqual(x86.string(fixture), "x86")
+        XCTAssertEqual(x86.architecture, .x86_64)
+        XCTAssertEqual(x86.setting(fixture, to: .string("arm")).architecture, .aarch64)
+        XCTAssertEqual(x86.setting(fixture, to: .string("other")).architecture, .x86_64)   // no option, no implication
     }
 
     func testControlsPerStatus() {

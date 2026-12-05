@@ -1,5 +1,6 @@
 import Foundation
 import DebuggerCore
+import BackendMock
 
 struct LaunchArguments {
     var showHelp: Bool = false
@@ -87,19 +88,11 @@ struct LaunchArguments {
     func apply(to base: TargetConnectionConfig) -> TargetConnectionConfig {
         var config = base
 
-        if let backendID {
-            config.backendID = backendID
-            if backendID == "mock" {
-                config.transport = .mockFixture
-            }
-        }
-
+        if let backendID { config.backendID = backendID }
         if let workingDirectory { config.workingDirectory = workingDirectory }
         if let fixtureID {
-            config.fixtureID = fixtureID
-            if architecture == nil {
-                config.architecture = (fixtureID == "x86_64-kernel-paging") ? .x86_64 : .aarch64
-            }
+            // Also selects the fixture's architecture; an explicit --arch below wins.
+            config = config.setting(MockConnectionSettings.fixture, to: .string(fixtureID))
         }
         if let architecture { config.architecture = architecture }
         if let disassemblySyntax { config.disassemblySyntax = disassemblySyntax }

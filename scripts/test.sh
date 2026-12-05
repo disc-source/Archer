@@ -5,7 +5,7 @@ set -uo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-TARGETS=(DebuggerCoreTests DebuggerUITests BackendGDBMI3Tests BackendLLDBTests)
+TARGETS=(DebuggerCoreTests DebuggerUITests BackendMockTests BackendGDBMI3Tests BackendLLDBTests)
 
 status=0
 for target in "${TARGETS[@]}"; do

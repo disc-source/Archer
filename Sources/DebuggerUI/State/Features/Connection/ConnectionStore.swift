@@ -31,7 +31,6 @@ public final class ConnectionStore {
         if let data, var decoded = try? JSONDecoder().decode(TargetConnectionConfig.self, from: data) {
             if !availableBackendIDs.contains(decoded.backendID) {
                 decoded.backendID = availableBackendIDs.first ?? "mock"
-                decoded.transport = .mockFixture
             }
             return decoded
         }

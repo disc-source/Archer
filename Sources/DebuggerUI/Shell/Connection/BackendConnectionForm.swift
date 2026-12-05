@@ -10,9 +10,8 @@ public struct BackendConnectionForm: View {
     @Binding public var config: TargetConnectionConfig
     public let onAction: (ConnectionAction) -> Void
 
-    // Installed debugger binaries, found when the form appears.
-    @State private var detectedGDBBinaries: [String] = []
-    @State private var detectedLLDBBinaries: [String] = []
+    // Candidates for path fields that detect them (e.g. installed debuggers), by field key.
+    @State private var detectedPaths: [String: [String]] = [:]
 
     public init(model: ConnectionFormModel, config: Binding<TargetConnectionConfig>, onAction: @escaping (ConnectionAction) -> Void) {
         self.model = model
@@ -45,19 +44,21 @@ public struct BackendConnectionForm: View {
                     .font(.headline)
 
                 Form {
-                    switch model.section {
-                    case .mockFixture:
-                        mockSettings
-                    case .gdb:
-                        if let gdb = model.gdb {
-                            gdbSettings(gdb)
-                        }
-                    case .lldb:
-                        lldbSettings
-                    case .none:
+                    if model.rows.isEmpty {
                         Text("No configuration options available for backend '\(model.backendID)'.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    }
+                    ForEach(model.rows) { row in
+                        if row.fields.count == 1, let field = row.fields.first {
+                            control(for: field, inRow: false)
+                        } else {
+                            HStack {
+                                ForEach(row.fields) { field in
+                                    control(for: field, inRow: true)
+                                }
+                            }
+                        }
                     }
                 }
                 .formStyle(.grouped)
@@ -69,104 +70,73 @@ public struct BackendConnectionForm: View {
                 ConnectionTestResultCard(result: result)
             }
         }
-        .onAppear {
-            detectedGDBBinaries = GDBPathDetector.discoverInstalledBinaries()
-            detectedLLDBBinaries = LLDBPathDetector.discoverInstalledBinaries()
+        .task(id: model.backendID) {
+            detectPaths()
         }
     }
 
     // MARK: - Backend settings
 
-    private var mockSettings: some View {
-        Picker("Mock Kernel Fixture", selection: Binding(
-            get: { config.fixtureID },
-            set: { config = ConnectionConfigEditor.selectingFixture($0, in: config) }
-        )) {
-            ForEach(model.fixtureOptions) { option in
-                Text(option.title).tag(option.id)
-            }
-        }
-    }
-
     @ViewBuilder
-    private func gdbSettings(_ gdb: GDBSettingsModel) -> some View {
-        Picker("Transport", selection: $config.transport) {
-            ForEach(gdb.transports) { transport in
-                Text(transport.rawValue).tag(transport)
-            }
-        }
-
-        PathField("GDB Binary Path", path: $config.gdbBinaryPath, detected: detectedGDBBinaries,
-                  browse: { pickFile(title: "Select GDB Executable") })
-
-        if gdb.showsSSHTarget {
-            TextField("SSH Target (e.g. user@linux-vm)", text: $config.sshTarget)
+    private func control(for field: ConnectionField, inRow: Bool) -> some View {
+        switch field.kind {
+        case .text:
+            TextField(field.label, text: stringBinding(field))
                 .font(.system(size: 12, design: .monospaced))
-        }
-
-        HStack {
-            TextField("Remote Host", text: $config.host)
+        case .number:
+            TextField(field.label, value: intBinding(field), format: .number.grouping(.never))
                 .font(.system(size: 12, design: .monospaced))
-            TextField("Port", value: $config.port, format: .number.grouping(.never))
-                .font(.system(size: 12, design: .monospaced))
-                .frame(width: 100)
-        }
-
-        PathField("ELF Symbol File (optional)", path: $config.symbolFilePath,
-                  browse: { pickFile(title: "Select ELF Symbol File") })
-
-        Picker("Target Architecture", selection: $config.architecture) {
-            ForEach(gdb.architectures) { arch in
-                Text(arch.displayName).tag(arch)
-            }
-        }
-
-        if gdb.showsSyntaxPicker {
-            Picker("Disassembly Syntax", selection: $config.disassemblySyntax) {
-                ForEach(DisassemblySyntax.allCases) { syntax in
-                    Text(syntax.displayName).tag(syntax)
+                .frame(width: inRow ? 100 : nil)
+        case .toggle:
+            Toggle(field.label, isOn: boolBinding(field))
+        case .choice(let choices, let segmented):
+            let picker = Picker(field.label, selection: stringBinding(field)) {
+                ForEach(choices) { choice in
+                    Text(choice.title).tag(choice.value)
                 }
             }
-            .pickerStyle(.segmented)
+            if segmented {
+                picker.pickerStyle(.segmented)
+            } else {
+                picker
+            }
+        case .path(let spec):
+            PathField(field.label, path: stringBinding(field), detected: detectedPaths[field.key] ?? [],
+                      browse: { pick(spec) })
         }
-
-        Toggle("Use extended-remote protocol", isOn: $config.useExtendedRemote)
     }
 
-    @ViewBuilder
-    private var lldbSettings: some View {
-        PathField("Mach-O Executable (e.g. /path/to/hello)", path: $config.executablePath,
-                  browse: { pickFile(title: "Select Mach-O Executable") })
-
-        TextField("Program Arguments (optional)", text: $config.executableArgs)
-            .font(.system(size: 12, design: .monospaced))
-
-        PathField("Working Directory (optional)", path: $config.workingDirectory,
-                  browse: { pickDirectory(title: "Select Working Directory") })
-
-        PathField("lldb-dap Binary Path", path: $config.lldbBinaryPath, detected: detectedLLDBBinaries,
-                  browse: { pickFile(title: "Select lldb-dap Executable") })
-
-        Toggle("Stop on entry (pause before running)", isOn: $config.stopOnEntry)
+    private func set(_ field: ConnectionField, _ value: ConnectionValue) {
+        config.set(field, to: value)
     }
 
-    // MARK: - Open panels
+    private func stringBinding(_ field: ConnectionField) -> Binding<String> {
+        Binding(get: { config.value(field).string ?? "" }, set: { set(field, .string($0)) })
+    }
 
-    private func pickFile(title: String) -> String? {
+    private func intBinding(_ field: ConnectionField) -> Binding<Int> {
+        Binding(get: { config.value(field).int ?? 0 }, set: { set(field, .int($0)) })
+    }
+
+    private func boolBinding(_ field: ConnectionField) -> Binding<Bool> {
+        Binding(get: { config.value(field).bool ?? false }, set: { set(field, .bool($0)) })
+    }
+
+    private func detectPaths() {
+        for field in model.rows.flatMap(\.fields) {
+            if case .path(let spec) = field.kind, let detect = spec.detect, detectedPaths[field.key] == nil {
+                detectedPaths[field.key] = detect()
+            }
+        }
+    }
+
+    // MARK: - Open panel
+
+    private func pick(_ spec: ConnectionPathSpec) -> String? {
         let panel = NSOpenPanel()
-        panel.title = title
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.showsHiddenFiles = true
-        return panel.runModal() == .OK ? panel.url?.path : nil
-    }
-
-    private func pickDirectory(title: String) -> String? {
-        let panel = NSOpenPanel()
-        panel.title = title
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
+        panel.title = spec.browseTitle
+        panel.canChooseFiles = spec.selects == .file
+        panel.canChooseDirectories = spec.selects == .directory
         panel.allowsMultipleSelection = false
         panel.showsHiddenFiles = true
         return panel.runModal() == .OK ? panel.url?.path : nil

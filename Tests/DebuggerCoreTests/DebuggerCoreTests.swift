@@ -228,6 +228,55 @@ final class DebuggerCoreTests: XCTestCase {
         XCTAssertEqual(registry.wireLogFormatters().compactMap { ($0 as? TaggedFormatter)?.tag }, ["[W]"])
     }
 
+    func testConnectionConfigSharedKeysAndTypedDefaults() {
+        let port = ConnectionField(key: "port", label: "Port", kind: .number, defaultValue: .int(1234))
+        var config = TargetConnectionConfig(settings: ["architecture": .string("ignored"), "port": .string("oops")])
+        XCTAssertNil(config.settings["architecture"])            // shared keys never land in settings
+        XCTAssertEqual(config.int(port), 1234)                    // wrong type falls back to the default
+        config["port"] = .int(2331)
+        XCTAssertEqual(config.int(port), 2331)
+
+        config[TargetConnectionConfig.CommonKey.architecture] = .string(TargetArchitecture.x86_16.rawValue)
+        config[TargetConnectionConfig.CommonKey.disassemblySyntax] = .string("att")
+        config[TargetConnectionConfig.CommonKey.workingDirectory] = .string("/w")
+        config[TargetConnectionConfig.CommonKey.architecture] = .string("not-an-arch")   // ignored
+        XCTAssertEqual(config.architecture, .x86_16)
+        XCTAssertEqual(config.disassemblySyntax, .att)
+        XCTAssertEqual(config.workingDirectory, "/w")
+        XCTAssertEqual(config[TargetConnectionConfig.CommonKey.architecture], .string("i8086"))
+        XCTAssertNil(config["missing"])
+    }
+
+    func testConnectionConfigCodesFlat() throws {
+        let config = TargetConnectionConfig(backendID: "gdb-mi3", workingDirectory: "/src", architecture: .x86_64,
+                                            settings: ["host": .string("10.0.0.2"), "port": .int(2331), "useExtendedRemote": .bool(true)])
+        let data = try JSONEncoder().encode(config)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(object.keys), ["backendID", "workingDirectory", "architecture", "disassemblySyntax", "host", "port", "useExtendedRemote"])
+        XCTAssertEqual(try JSONDecoder().decode(TargetConnectionConfig.self, from: data), config)
+    }
+
+    func testConnectionConfigDecodesConfigsSavedBeforeTheSplit() throws {
+        // Saved while every backend's fields were properties of the config.
+        let json = #"""
+        {"backendID":"gdb-mi3","transport":"SSH Remote GDB","host":"vm","port":2331,"stopOnEntry":false,
+         "workingDirectory":"/w","architecture":"i386:x86-64","disassemblySyntax":"att",
+         "fixtureID":"x86_64-kernel-paging","symbolTextOffset":{"rawValue":32768}}
+        """#
+        let config = try JSONDecoder().decode(TargetConnectionConfig.self, from: Data(json.utf8))
+        XCTAssertEqual(config.backendID, "gdb-mi3")
+        XCTAssertEqual(config.architecture, .x86_64)
+        XCTAssertEqual(config.disassemblySyntax, .att)
+        XCTAssertEqual(config.workingDirectory, "/w")
+        XCTAssertEqual(config.settings, [
+            "transport": .string("SSH Remote GDB"), "host": .string("vm"), "port": .int(2331),
+            "stopOnEntry": .bool(false), "fixtureID": .string("x86_64-kernel-paging"),
+        ])
+
+        let empty = try JSONDecoder().decode(TargetConnectionConfig.self, from: Data("{}".utf8))
+        XCTAssertEqual(empty, TargetConnectionConfig())
+    }
+
     func testSourceHoverExpressionExtraction() {
         // Simple identifier
         let line1 = "    uint64_t pte = phys_base + idx;"

@@ -62,6 +62,8 @@ public actor LLDBBackend: DebuggerBackend {
                 .hardwareBreakpoints, .hardwareWatchpoints, .mixedDisassembly,
                 .memoryWrite, .registerWrite, .setNextStatement, .rawConsole
             ],
+            iconName: "apple.terminal",
+            connectionFields: LLDBConnectionSettings.fields,
             logFormatter: DAPLogFormatter(),
             factory: { LLDBBackend() }
         )
@@ -78,10 +80,11 @@ public actor LLDBBackend: DebuggerBackend {
     // MARK: - Session & Target Lifecycle
 
     public func testConnection(config: TargetConnectionConfig) async -> ConnectionTestResult {
+        let lldb = LLDBConnectionSettings(config)
         var checks: [ConnectionTestCheck] = []
         let fm = FileManager.default
 
-        let dapBin = config.lldbBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let dapBin = lldb.lldbBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines)
         if dapBin.isEmpty || !fm.isExecutableFile(atPath: dapBin) {
             checks.append(ConnectionTestCheck(
                 label: "lldb-dap Binary",
@@ -92,7 +95,7 @@ public actor LLDBBackend: DebuggerBackend {
         }
         checks.append(ConnectionTestCheck(label: "lldb-dap Binary", passed: true, detail: dapBin))
 
-        let programPath = Self.resolvedProgramPath(from: config)
+        let programPath = lldb.programPath
         if programPath.isEmpty {
             checks.append(ConnectionTestCheck(
                 label: "Mach-O Executable",
@@ -159,12 +162,13 @@ public actor LLDBBackend: DebuggerBackend {
     }
 
     public func connect(config: TargetConnectionConfig) async throws -> SessionInfo {
-        let dapBin = config.lldbBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lldb = LLDBConnectionSettings(config)
+        let dapBin = lldb.lldbBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !dapBin.isEmpty, FileManager.default.isExecutableFile(atPath: dapBin) else {
             throw BackendError.launchFailed("lldb-dap not found at '\(dapBin)'")
         }
 
-        let programPath = Self.resolvedProgramPath(from: config)
+        let programPath = lldb.programPath
         guard !programPath.isEmpty, FileManager.default.isExecutableFile(atPath: programPath) else {
             throw BackendError.launchFailed("Executable not found or not executable: '\(programPath)'")
         }
@@ -209,11 +213,11 @@ public actor LLDBBackend: DebuggerBackend {
         }
 
         // 2. DAP launch (runs concurrently with initialized -> configurationDone handshake)
-        let parsedArgs = Self.splitShellArgs(config.executableArgs)
+        let parsedArgs = Self.splitShellArgs(lldb.executableArgs)
         var launchArgs: [String: DAPValue] = [
             "program": .string(programPath),
             "args": .array(parsedArgs.map { .string($0) }),
-            "stopOnEntry": .bool(config.stopOnEntry)
+            "stopOnEntry": .bool(lldb.stopOnEntry)
         ]
         if !cwd.isEmpty {
             launchArgs["cwd"] = .string(cwd)
@@ -239,7 +243,7 @@ public actor LLDBBackend: DebuggerBackend {
         }
 
         // 5. Wait briefly for initial stop when stopOnEntry is enabled
-        if config.stopOnEntry, lastStopInfo == nil {
+        if lldb.stopOnEntry, lastStopInfo == nil {
             _ = await waitForFirstStop(timeoutSeconds: 2.5)
         }
 
@@ -1172,12 +1176,6 @@ public actor LLDBBackend: DebuggerBackend {
     }
 
     // MARK: - Static Helpers (Mach-O Inspection, Shell Args, Memory Regions)
-
-    public static func resolvedProgramPath(from config: TargetConnectionConfig) -> String {
-        let exe = config.executablePath.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !exe.isEmpty { return exe }
-        return config.symbolFilePath.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
 
     public struct MachOInfo: Sendable {
         public let architecture: TargetArchitecture

@@ -22,90 +22,30 @@ public struct BackendCardModel: Identifiable, Hashable, Sendable {
                 id: desc.id,
                 displayName: desc.displayName,
                 subtitle: desc.subtitle,
-                iconName: iconName(forBackend: desc.id),
+                iconName: desc.iconName,
                 isSelected: desc.id == selectedID
             )
         }
     }
-
-    static func iconName(forBackend id: String) -> String {
-        switch id {
-        case ConnectionConfigEditor.mockBackendID: return "testtube.2"
-        case ConnectionConfigEditor.lldbBackendID: return "apple.terminal"
-        default: return "network"
-        }
-    }
-}
-
-/// A canned kernel scenario offered by the mock backend.
-public struct MockFixtureOption: Identifiable, Hashable, Sendable {
-    public let id: String
-    public let title: String
-    public let architecture: TargetArchitecture
-
-    public static let all: [MockFixtureOption] = [
-        MockFixtureOption(id: "aarch64-kernel-boot", title: "QEMU AArch64 Kernel (MMU Page Table Setup)", architecture: .aarch64),
-        MockFixtureOption(id: "x86_64-kernel-paging", title: "QEMU x86-64 Kernel (Page Fault Handler)", architecture: .x86_64),
-    ]
 }
 
 /// Pure edits applied to the draft connection config by the form.
 public enum ConnectionConfigEditor {
-    public static let mockBackendID = "mock"
-    public static let gdbBackendID = "gdb-mi3"
-    public static let lldbBackendID = "lldb-dap"
-
-    /// Selects a backend and a transport it supports: the mock uses its fixtures, LLDB launches a
-    /// local process, and GDB keeps its remote transport (TCP unless SSH was already chosen).
+    /// Selects a backend; each backend's settings keep their values (or defaults).
     public static func selectingBackend(_ id: String, in config: TargetConnectionConfig) -> TargetConnectionConfig {
         var config = config
         config.backendID = id
-        switch id {
-        case mockBackendID:
-            config.transport = .mockFixture
-        case lldbBackendID:
-            config.transport = .localProcess
-        default:
-            if config.transport == .mockFixture || config.transport == .localProcess {
-                config.transport = .remoteTCP
-            }
-        }
-        return config
-    }
-
-    /// Selects a mock fixture and the architecture it runs on (AArch64 for unknown ids).
-    public static func selectingFixture(_ id: String, in config: TargetConnectionConfig) -> TargetConnectionConfig {
-        var config = config
-        config.fixtureID = id
-        config.architecture = MockFixtureOption.all.first { $0.id == id }?.architecture ?? .aarch64
         return config
     }
 }
 
-/// Which backend-specific settings the form shows.
-public enum ConnectionSettingsSection: Equatable, Sendable {
-    case mockFixture
-    /// GDB/MI3: transport, gdb binary, SSH target, host:port, ELF symbols, architecture, extended-remote.
-    case gdb
-    /// LLDB (lldb-dap): executable, arguments, working directory, lldb-dap binary, stop on entry.
-    case lldb
-    /// A backend the form has no settings for.
-    case none
-}
+/// Settings fields laid out on one form row.
+public struct ConnectionFieldRow: Identifiable, Equatable, Sendable {
+    public let fields: [ConnectionField]
+    public var id: String { fields.map(\.key).joined(separator: "+") }
 
-/// GDB-specific choices derived from the draft config.
-public struct GDBSettingsModel: Equatable, Sendable {
-    public let transports: [TargetConnectionConfig.TransportKind]
-    public let showsSSHTarget: Bool
-    public let architectures: [TargetArchitecture]
-    /// The Intel / AT&T picker only applies to x86 targets.
-    public let showsSyntaxPicker: Bool
-
-    public init(config: TargetConnectionConfig) {
-        transports = [.remoteTCP, .sshRemote]
-        showsSSHTarget = config.transport == .sshRemote
-        architectures = [.aarch64, .x86_64, .x86_32, .x86_16, .riscv64, .arm32, .unknown]
-        showsSyntaxPicker = [.x86_64, .x86_32, .x86_16].contains(config.architecture)
+    public init(fields: [ConnectionField]) {
+        self.fields = fields
     }
 }
 
@@ -113,43 +53,44 @@ public struct GDBSettingsModel: Equatable, Sendable {
 public struct ConnectionFormModel: Equatable, Sendable {
     public let backends: [BackendCardModel]
     public let backendID: String
-    public let section: ConnectionSettingsSection
-    public let showsFixturePicker: Bool
-    public let fixtureOptions: [MockFixtureOption]
-    /// Set only when `section == .gdb`.
-    public let gdb: GDBSettingsModel?
+    /// The selected backend's visible settings; empty when it has none (or is unknown).
+    public let rows: [ConnectionFieldRow]
     public let testResult: ConnectionTestResult?
 
-    public init(backends: [BackendCardModel], backendID: String, section: ConnectionSettingsSection,
-                fixtureOptions: [MockFixtureOption], gdb: GDBSettingsModel?, testResult: ConnectionTestResult?) {
+    public init(backends: [BackendCardModel], backendID: String, rows: [ConnectionFieldRow], testResult: ConnectionTestResult?) {
         self.backends = backends
         self.backendID = backendID
-        self.section = section
-        self.showsFixturePicker = section == .mockFixture
-        self.fixtureOptions = fixtureOptions
-        self.gdb = gdb
+        self.rows = rows
         self.testResult = testResult
     }
 
     public static func make(descriptors: [BackendDescriptor], config: TargetConnectionConfig, testResult: ConnectionTestResult?) -> ConnectionFormModel {
-        let section = settingsSection(forBackend: config.backendID)
+        let fields = descriptors.first { $0.id == config.backendID }?.connectionFields ?? []
         return ConnectionFormModel(
             backends: BackendCardModel.make(descriptors: descriptors, selectedID: config.backendID),
             backendID: config.backendID,
-            section: section,
-            fixtureOptions: section == .mockFixture ? MockFixtureOption.all : [],
-            gdb: section == .gdb ? GDBSettingsModel(config: config) : nil,
+            rows: rows(for: fields, config: config),
             testResult: testResult
         )
     }
 
-    static func settingsSection(forBackend id: String) -> ConnectionSettingsSection {
-        switch id {
-        case ConnectionConfigEditor.mockBackendID: return .mockFixture
-        case ConnectionConfigEditor.gdbBackendID: return .gdb
-        case ConnectionConfigEditor.lldbBackendID: return .lldb
-        default: return .none
+    /// The fields whose conditions hold, grouped into rows by `sharesRow`.
+    static func rows(for fields: [ConnectionField], config: TargetConnectionConfig) -> [ConnectionFieldRow] {
+        var rows: [[ConnectionField]] = []
+        for field in fields where isVisible(field, among: fields, config: config) {
+            if field.sharesRow, !rows.isEmpty {
+                rows[rows.count - 1].append(field)
+            } else {
+                rows.append([field])
+            }
         }
+        return rows.map(ConnectionFieldRow.init(fields:))
+    }
+
+    static func isVisible(_ field: ConnectionField, among fields: [ConnectionField], config: TargetConnectionConfig) -> Bool {
+        guard let condition = field.visibleWhen else { return true }
+        let current = fields.first { $0.key == condition.key }.map(config.value) ?? config[condition.key]
+        return current.map(condition.values.contains) ?? false
     }
 }
 

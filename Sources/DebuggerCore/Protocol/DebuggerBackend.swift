@@ -101,6 +101,10 @@ public struct BackendDescriptor: Identifiable, Sendable {
     public let displayName: String
     public let subtitle: String
     public let capabilities: BackendCapabilities
+    /// SF Symbol shown on the backend's card in the connection form.
+    public let iconName: String
+    /// The settings the connection form shows for this backend, in order.
+    public let connectionFields: [ConnectionField]
     /// Renders this backend's tagged wire / stderr lines in the console, if it logs any.
     public let logFormatter: (any WireLogFormatter)?
     public let factory: @Sendable () -> any DebuggerBackend
@@ -110,6 +114,8 @@ public struct BackendDescriptor: Identifiable, Sendable {
         displayName: String,
         subtitle: String,
         capabilities: BackendCapabilities,
+        iconName: String = "network",
+        connectionFields: [ConnectionField] = [],
         logFormatter: (any WireLogFormatter)? = nil,
         factory: @escaping @Sendable () -> any DebuggerBackend
     ) {
@@ -117,6 +123,8 @@ public struct BackendDescriptor: Identifiable, Sendable {
         self.displayName = displayName
         self.subtitle = subtitle
         self.capabilities = capabilities
+        self.iconName = iconName
+        self.connectionFields = connectionFields
         self.logFormatter = logFormatter
         self.factory = factory
     }
