@@ -14,13 +14,13 @@ public struct DisassemblyPaneContainer: View {
         DisassemblyPane(
             model: .make(
                 pc: store.activePC,
-                items: store.disassemblyItems,
+                items: store.disassembly.items,
                 frames: store.stackFrames,
-                includeRelated: store.includeRelatedDisassembly,
+                includeRelated: store.disassembly.includeRelated,
                 architecture: store.architecture,
-                syntax: store.disassemblySyntax,
-                mode: store.disassemblyMode,
-                visibleColumns: store.visibleDisassemblyColumns
+                syntax: store.disassembly.syntax,
+                mode: store.disassembly.mode,
+                visibleColumns: store.disassembly.visibleColumns
             ),
             onAction: { store.handle($0) },
             canvas: { DisassemblyCanvasContainer(store: store) }
@@ -32,13 +32,13 @@ extension DebugStore {
     /// Routes intents emitted by `DisassemblyPane`.
     public func handle(_ action: DisassemblyPaneAction) {
         switch action {
-        case .toggleRelated: toggleRelatedDisassembly()
+        case .toggleRelated: disassembly.toggleRelated()
         case .jumpTo(let address): followInDisassembly(address)
-        case .setSyntax(let syntax): setDisassemblySyntax(syntax)
-        case .setMode(let mode): setDisassemblyMode(mode)
-        case .setColumn(let column, let visible): setDisassemblyColumn(column, visible: visible)
-        case .showAllColumns: showAllDisassemblyColumns()
-        case .resetColumns: resetDisassemblyColumns()
+        case .setSyntax(let syntax): disassembly.setSyntax(syntax)
+        case .setMode(let mode): disassembly.setMode(mode)
+        case .setColumn(let column, let visible): disassembly.setColumn(column, visible: visible)
+        case .showAllColumns: disassembly.showAllColumns()
+        case .resetColumns: disassembly.resetColumns()
         }
     }
 }

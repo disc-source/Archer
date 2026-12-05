@@ -16,9 +16,9 @@ public struct LocalsAndWatchesPanelContainer: View {
     public var body: some View {
         LocalsAndWatchesPanel(
             model: .make(
-                locals: store.locals,
-                watches: store.watches,
-                changedNames: store.changedVariableNames,
+                locals: store.variables.locals,
+                watches: store.variables.watches,
+                changedNames: store.variables.changedNames,
                 isPaused: store.status.isPaused,
                 evaluation: evaluation
             ),
@@ -33,28 +33,24 @@ public struct LocalsAndWatchesPanelContainer: View {
             guard !expr.isEmpty else { return }
             evaluation.failed = false
             Task {
-                let res = await store.evaluateHover(expression: expr)
+                let res = await store.variables.evaluateHover(expression: expr)
                 evaluation = EvaluationState(result: res, failed: res == nil)
             }
         default:
-            store.handle(action)
+            store.variables.handle(action)
         }
     }
 }
 
-extension DebugStore {
+extension VariablesStore {
     /// Routes store-backed intents emitted by `LocalsAndWatchesPanel`.
     /// `.evaluate` is request/response and is handled by `LocalsAndWatchesPanelContainer`.
     public func handle(_ action: LocalsAndWatchesPanelAction) {
         switch action {
-        case .expand(let id):
-            expandVariable(id: id)
-        case .addWatch(let expression):
-            addWatch(expression: expression)
-        case .removeWatch(let id):
-            removeWatch(id: id)
-        case .evaluate:
-            break
+        case .expand(let id): expand(id: id)
+        case .addWatch(let expression): addWatch(expression: expression)
+        case .removeWatch(let id): removeWatch(id: id)
+        case .evaluate: break
         }
     }
 }

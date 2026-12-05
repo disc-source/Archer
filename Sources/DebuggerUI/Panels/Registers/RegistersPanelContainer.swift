@@ -14,8 +14,8 @@ public struct RegistersPanelContainer: View {
     public var body: some View {
         RegistersPanel(
             model: .make(
-                registers: store.registers,
-                changedNames: store.changedRegisterNames,
+                registers: store.registers.values,
+                changedNames: store.registers.changedNames,
                 architecture: store.architecture,
                 filter: filter
             ),
@@ -30,16 +30,17 @@ extension DebugStore {
     public func handle(_ action: RegistersPanelAction) {
         switch action {
         case .select(let name):
-            if let reg = registers.first(where: { $0.name == name }) {
-                inspectRegisterValue(reg)
+            if let reg = registers.values.first(where: { $0.name == name }),
+               let bytes = RegistersStore.inspectorBytes(for: reg) {
+                memory.inspect(bytes: bytes, label: reg.name)
             }
-            highlightedToken = name
+            disassembly.highlight(token: name)
         case .followInHex(let address):
             followInHex(address)
         case .toggleFlag(let registerName, let bit):
-            toggleFlagBit(registerName: registerName, bit: bit)
+            registers.toggleFlag(registerName: registerName, bit: bit)
         case .write(let name, let hexValue):
-            writeRegister(name: name, hexValue: hexValue)
+            registers.write(name: name, hexValue: hexValue)
         }
     }
 }

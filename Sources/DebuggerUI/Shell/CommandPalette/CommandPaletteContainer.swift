@@ -28,31 +28,20 @@ extension DebugStore {
     /// Runs a command chosen in the palette.
     public func handle(_ command: PaletteCommand) {
         switch command {
-        case .perspective(let perspective):
-            self.perspective = perspective
-        case .stepOverInstruction:
-            stepOver(granularity: .instruction)
-        case .stepIntoInstruction:
-            stepInto(granularity: .instruction)
-        case .toggleMixedMode:
-            setDisassemblyMode(disassemblyMode == .mixedSourceAndAssembly ? .assemblyOnly : .mixedSourceAndAssembly)
-        case .toggleDocumentationColumn:
-            toggleDisassemblyColumn(.documentation)
-        case .toggleBytesColumn:
-            toggleDisassemblyColumn(.opcodes)
-        case .resetColumns:
-            resetDisassemblyColumns()
+        case .perspective(let perspective): self.perspective = perspective
+        case .stepOverInstruction: stepOver(granularity: .instruction)
+        case .stepIntoInstruction: stepInto(granularity: .instruction)
+        case .toggleMixedMode: disassembly.toggleMixedMode()
+        case .toggleDocumentationColumn: disassembly.toggleColumn(.documentation)
+        case .toggleBytesColumn: disassembly.toggleColumn(.opcodes)
+        case .resetColumns: disassembly.resetColumns()
         case .monitorInfoMem:
             activeBottomTab = .console
-            executeMonitor("info mem")
-        case .monitorSystemReset:
-            executeMonitor("system_reset")
-        case .connect:
-            isConnectionSheetPresented = true
-        case .jumpDisassembly(let address):
-            followInDisassembly(address)
-        case .inspectHex(let address):
-            followInHex(address)
+            console.executeMonitor("info mem")
+        case .monitorSystemReset: console.executeMonitor("system_reset")
+        case .connect: isConnectionSheetPresented = true
+        case .jumpDisassembly(let address): followInDisassembly(address)
+        case .inspectHex(let address): followInHex(address)
         }
     }
 }

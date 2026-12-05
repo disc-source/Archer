@@ -1,0 +1,131 @@
+import Foundation
+import Observation
+import DebuggerCore
+
+/// Hex dump, stack memory, memory map, and the bytes shown in the value inspector.
+@Observable
+@MainActor
+public final class MemoryStore {
+    // Hex dump
+    public internal(set) var hexBaseAddress = Address(0xffff800000208000)
+    /// When set, the hex base is re-evaluated from this expression on every refresh (e.g. `$sp`).
+    public internal(set) var hexLockExpression = ""
+    public internal(set) var hexMemorySpace: MemorySpace = .virtual
+    public internal(set) var hexChunk: MemoryChunk?
+    public internal(set) var changedHexOffsets: Set<Int> = []
+    /// Whether the hex base was placed by the user or by the first automatic anchor.
+    private var hasAnchoredHex = false
+
+    // Value inspector
+    public internal(set) var inspectorBytes = Data()
+    public internal(set) var inspectorLabel = ""
+
+    // Stack
+    public internal(set) var stackChunk: MemoryChunk?
+    public internal(set) var stackPointerAddress: Address?
+
+    // Memory map
+    public internal(set) var regions: [MemoryRegion] = []
+
+    @ObservationIgnored weak var session: (any DebugSession)?
+
+    init() {}
+
+    /// Points the hex dump at `address` (and optionally a memory space), clearing any expression lock.
+    /// The caller refreshes.
+    func showHex(at address: Address, space: MemorySpace?) {
+        hexBaseAddress = address
+        hasAnchoredHex = true
+        hexLockExpression = ""
+        if let space { hexMemorySpace = space }
+    }
+
+    /// Locks the hex base to an expression and refreshes.
+    public func lockHex(expression: String) {
+        hexLockExpression = expression
+        Task { await refreshHex() }
+    }
+
+    public func setHexSpace(_ space: MemorySpace) {
+        hexMemorySpace = space
+        Task { await refreshHex() }
+    }
+
+    public func inspect(bytes: Data, label: String) {
+        inspectorBytes = bytes
+        inspectorLabel = label
+    }
+
+    public func write(address: Address, bytes: Data) {
+        guard !bytes.isEmpty else { return }
+        session?.runBackendAction { backend in
+            try await backend.writeMemory(address: address, bytes: bytes)
+            await self.refreshHex()
+            await self.refreshStack()
+        }
+    }
+
+    /// Reads 256 bytes at the hex base (re-resolving a locked expression first) and records changed bytes.
+    public func refreshHex() async {
+        guard let session, let backend = session.backend else { return }
+        let loadToken = session.beginLoading("Reading memory…")
+        defer { session.endLoading(loadToken) }
+        if !hexLockExpression.isEmpty,
+           let eval = try? await backend.evaluateExpression(hexLockExpression, frameIndex: session.selectedFrameIndex),
+           let resolved = Address(hexString: eval.value) {
+            hexBaseAddress = resolved
+        }
+        do {
+            let chunk = try await backend.readMemory(address: hexBaseAddress, count: 256, space: hexMemorySpace)
+            changedHexOffsets = DiffEngine.changedMemoryOffsets(previous: hexChunk, current: chunk)
+            hexChunk = chunk
+        } catch {
+            session.log(.log, "Memory read (\(hexBaseAddress.shortHex)): \(error.localizedDescription)\n")
+        }
+    }
+
+    /// Reads 128 bytes at the stack pointer.
+    public func refreshStack() async {
+        guard let session, let backend = session.backend else { return }
+        let spName = session.architecture.stackPointerRegister
+        guard let sp = RegistersStore.register(named: spName, in: session.registerValues)?.numericValue else { return }
+        let spAddr = Address(sp)
+        stackPointerAddress = spAddr
+        stackChunk = try? await backend.readMemory(address: spAddr, count: 128, space: .virtual)
+    }
+
+    /// Fetches the memory map. Leaves state untouched if cancelled.
+    func reloadRegions(using backend: any DebuggerBackend) async throws {
+        let fresh = try await backend.fetchMemoryRegions()
+        guard !Task.isCancelled else { return }
+        regions = fresh
+    }
+
+    /// Places the hex base once per session, unless the user already chose one or locked an expression.
+    func anchorHexIfNeeded() {
+        guard !hasAnchoredHex && hexLockExpression.isEmpty else { return }
+        if let anchor = Self.anchorAddress(stackPointer: stackPointerAddress, pc: session?.activePC, firstRegion: regions.first) {
+            hexBaseAddress = anchor
+            hasAnchoredHex = true
+        }
+    }
+
+    func reset() {
+        regions = []
+        hexChunk = nil
+        changedHexOffsets = []
+        hexLockExpression = ""
+        inspectorBytes = Data()
+        inspectorLabel = ""
+        stackChunk = nil
+        stackPointerAddress = nil
+        hasAnchoredHex = false
+    }
+
+    // MARK: - Pure helpers
+
+    /// Stack pointer, else PC, else the start of the first mapped region.
+    static func anchorAddress(stackPointer: Address?, pc: Address?, firstRegion: MemoryRegion?) -> Address? {
+        stackPointer ?? pc ?? firstRegion?.start
+    }
+}

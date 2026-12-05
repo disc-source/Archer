@@ -13,11 +13,11 @@ public struct HexPaneContainer: View {
     public var body: some View {
         HexPane(
             model: .make(
-                baseAddress: store.hexBaseAddress,
-                memorySpace: store.hexMemorySpace,
+                baseAddress: store.memory.hexBaseAddress,
+                memorySpace: store.memory.hexMemorySpace,
                 capabilities: store.capabilities,
                 isPaused: store.status.isPaused,
-                inspectorLabel: store.selectedInspectorLabel
+                inspectorLabel: store.memory.inspectorLabel
             ),
             onAction: { store.handle($0) },
             grid: { HexGridContainer(store: store) }
@@ -29,16 +29,10 @@ extension DebugStore {
     /// Routes intents emitted by `HexPane`.
     public func handle(_ action: HexPaneAction) {
         switch action {
-        case .navigate(.address(let address)):
-            followInHex(address)
-        case .navigate(.expression(let expression)):
-            hexLockExpression = expression
-            Task { await refreshHexMemory() }
-        case .setMemorySpace(let space):
-            hexMemorySpace = space
-            Task { await refreshHexMemory() }
-        case .writeMemory(let address, let bytes):
-            writeMemory(address: address, bytes: bytes)
+        case .navigate(.address(let address)): followInHex(address)
+        case .navigate(.expression(let expression)): memory.lockHex(expression: expression)
+        case .setMemorySpace(let space): memory.setHexSpace(space)
+        case .writeMemory(let address, let bytes): memory.write(address: address, bytes: bytes)
         }
     }
 }

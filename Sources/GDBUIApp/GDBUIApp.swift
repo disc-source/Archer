@@ -26,8 +26,8 @@ struct GDBUIApp: App {
         registry.register(MockBackend.descriptor)
 
         let debugStore = DebugStore(registry: registry)
-        let mergedConfig = cli.apply(to: debugStore.connectionConfig)
-        debugStore.connectionConfig = mergedConfig
+        let mergedConfig = cli.apply(to: debugStore.connection.config)
+        debugStore.connection.use(mergedConfig)
 
         if cli.backendID != nil {
             self.autoConnectConfig = mergedConfig
@@ -103,14 +103,14 @@ struct GDBUIApp: App {
                 Divider()
 
                 Menu("Disassembly Columns") {
-                    let activeCount = DisassemblyColumn.orderedVisible(from: store.visibleDisassemblyColumns).count
+                    let activeCount = DisassemblyColumn.orderedVisible(from: store.disassembly.visibleColumns).count
                     ForEach(DisassemblyColumn.allCases) { col in
-                        let isOn = store.isDisassemblyColumnVisible(col)
+                        let isOn = store.disassembly.isColumnVisible(col)
                         Toggle(
                             col.title,
                             isOn: Binding(
-                                get: { store.isDisassemblyColumnVisible(col) },
-                                set: { store.setDisassemblyColumn(col, visible: $0) }
+                                get: { store.disassembly.isColumnVisible(col) },
+                                set: { store.disassembly.setColumn(col, visible: $0) }
                             )
                         )
                         .disabled(isOn && activeCount <= 1)
@@ -118,8 +118,8 @@ struct GDBUIApp: App {
 
                     Divider()
 
-                    Button("Show All Columns") { store.showAllDisassemblyColumns() }
-                    Button("Reset Default Columns") { store.resetDisassemblyColumns() }
+                    Button("Show All Columns") { store.disassembly.showAllColumns() }
+                    Button("Reset Default Columns") { store.disassembly.resetColumns() }
                 }
 
                 Divider()

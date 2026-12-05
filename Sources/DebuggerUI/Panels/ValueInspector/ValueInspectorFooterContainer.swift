@@ -13,23 +13,22 @@ public struct ValueInspectorFooterContainer: View {
     public var body: some View {
         ValueInspectorFooter(
             model: .make(
-                selectedBytes: store.selectedInspectorBytes,
-                selectedLabel: store.selectedInspectorLabel,
+                selectedBytes: store.memory.inspectorBytes,
+                selectedLabel: store.memory.inspectorLabel,
                 activePC: store.activePC,
-                highlightedToken: store.highlightedToken,
+                highlightedToken: store.disassembly.highlightedToken,
                 architecture: store.architecture
             ),
-            onAction: { store.handle($0) }
+            onAction: { store.disassembly.handle($0) }
         )
     }
 }
 
-extension DebugStore {
+extension DisassemblyStore {
     /// Routes intents emitted by `ValueInspectorFooter`.
     public func handle(_ action: ValueInspectorFooterAction) {
         switch action {
-        case .clearHighlight:
-            highlightedToken = nil
+        case .clearHighlight: highlight(token: nil)
         }
     }
 }

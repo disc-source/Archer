@@ -13,8 +13,8 @@ public struct StackViewPanelContainer: View {
     public var body: some View {
         StackViewPanel(
             model: .make(
-                chunk: store.stackChunk,
-                stackPointer: store.stackPointerAddress,
+                chunk: store.memory.stackChunk,
+                stackPointer: store.memory.stackPointerAddress,
                 architecture: store.architecture
             ),
             onAction: { store.handle($0) }

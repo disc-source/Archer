@@ -12,19 +12,17 @@ public struct HexGridContainer: View {
 
     public var body: some View {
         HexGridView(
-            model: .make(chunk: store.hexChunk, changedOffsets: store.changedHexOffsets, architecture: store.architecture),
-            onAction: { store.handle($0) }
+            model: .make(chunk: store.memory.hexChunk, changedOffsets: store.memory.changedHexOffsets, architecture: store.architecture),
+            onAction: { store.memory.handle($0) }
         )
     }
 }
 
-extension DebugStore {
+extension MemoryStore {
     /// Routes intents emitted by `HexGridView`.
     public func handle(_ action: HexGridAction) {
         switch action {
-        case .inspect(let bytes, let label):
-            selectedInspectorBytes = bytes
-            selectedInspectorLabel = label
+        case .inspect(let bytes, let label): inspect(bytes: bytes, label: label)
         }
     }
 }

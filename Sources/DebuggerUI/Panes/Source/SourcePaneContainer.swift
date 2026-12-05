@@ -13,30 +13,30 @@ public struct SourcePaneContainer: View {
     public var body: some View {
         SourcePane(
             model: .make(
-                activeFile: store.activeSourceFile,
-                activeLine: store.activeSourceLine,
-                pcFile: store.pcSourceFile,
-                activeLines: store.activeSourceLines,
-                missingPath: store.activeSourceMissingPath,
-                openTabs: store.openSourceTabs,
-                breakpoints: store.breakpoints,
-                availableFiles: store.availableSourceFiles
+                activeFile: store.source.activeFile,
+                activeLine: store.source.activeLine,
+                pcFile: store.source.pcFile,
+                activeLines: store.source.activeLines,
+                missingPath: store.source.missingPath,
+                openTabs: store.source.tabs,
+                breakpoints: store.breakpoints.items,
+                availableFiles: store.source.availableFiles
             ),
-            onAction: { store.handle($0) },
+            onAction: { store.source.handle($0) },
             canvas: { SourceCanvasContainer(store: store) }
         )
     }
 }
 
-extension DebugStore {
+extension SourceStore {
     /// Routes intents emitted by `SourcePane`.
     public func handle(_ action: SourcePaneAction) {
         switch action {
-        case .refreshFiles: Task { await refreshAvailableSourceFiles() }
-        case .openFile(let path): openSourceFile(path: path)
-        case .selectTab(let path): selectSourceTab(path: path)
-        case .closeTab(let path): closeSourceTab(path: path)
-        case .addSearchRoot(let path): addSourceSearchRoot(path)
+        case .refreshFiles: Task { await refreshAvailableFiles() }
+        case .openFile(let path): open(path: path)
+        case .selectTab(let path): selectTab(path: path)
+        case .closeTab(let path): closeTab(path: path)
+        case .addSearchRoot(let path): addSearchRoot(path)
         }
     }
 }

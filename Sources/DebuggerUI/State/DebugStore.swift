@@ -2,215 +2,45 @@ import Foundation
 import Observation
 import DebuggerCore
 
-public enum SessionStatus: Equatable, Sendable {
-    case disconnected
-    case connecting
-    case running
-    case paused(StopInfo)
-    case error(String)
-
-    public var label: String {
-        switch self {
-        case .disconnected: return "Disconnected"
-        case .connecting: return "Connecting…"
-        case .running: return "Running"
-        case .paused(let stop): return stop.reason.rawValue
-        case .error: return "Error"
-        }
-    }
-
-    public var isExited: Bool {
-        if case .paused(let stop) = self, stop.reason == .exited { return true }
-        return false
-    }
-
-    public var isPaused: Bool {
-        if case .paused(let stop) = self, stop.reason != .exited { return true }
-        return false
-    }
-
-    public var isConnected: Bool {
-        switch self {
-        case .running, .paused: return true
-        default: return false
-        }
-    }
-}
-
-public enum WorkspacePerspective: Int, CaseIterable, Identifiable, Sendable {
-    case sourceFirst = 1
-    case hybrid = 2
-    case reversing = 3
-
-    public var id: Int { rawValue }
-
-    public var title: String {
-        switch self {
-        case .sourceFirst: return "Source"
-        case .hybrid: return "Hybrid"
-        case .reversing: return "Low-Level"
-        }
-    }
-
-    public var shortcutHint: String { "⌘\(rawValue)" }
-}
-
-public enum BottomDrawerTab: String, CaseIterable, Identifiable, Sendable {
-    case hex = "Hex Dump"
-    case stack = "Stack"
-    case console = "Console"
-    case breakpoints = "Breakpoints"
-    case memoryMap = "Memory Map"
-
-    public var id: String { rawValue }
-}
-
-public struct ConsoleLine: Identifiable, Sendable {
-    public let id = UUID()
-    public let timestamp: Date
-    public let stream: ConsoleStream
-    public let text: String
-    public let prettySpans: [StyledLogSpan]
-    public let compactSpans: [StyledLogSpan]
-
-    public init(
-        stream: ConsoleStream,
-        text: String,
-        timestamp: Date = Date(),
-        prettySpans: [StyledLogSpan],
-        compactSpans: [StyledLogSpan]
-    ) {
-        self.timestamp = timestamp
-        self.stream = stream
-        self.text = text
-        self.prettySpans = prettySpans
-        self.compactSpans = compactSpans
-    }
-
-    public init(stream: ConsoleStream, text: String, timestamp: Date = Date()) {
-        self.timestamp = timestamp
-        self.stream = stream
-        self.text = text
-        self.prettySpans = LogPrettyFormatter.formatConsoleEntry(
-            stream: stream,
-            text: text,
-            timestamp: timestamp,
-            prettyPrint: true
-        )
-        self.compactSpans = LogPrettyFormatter.formatConsoleEntry(
-            stream: stream,
-            text: text,
-            timestamp: timestamp,
-            prettyPrint: false
-        )
-    }
-}
-
-/// Formats and batches debugger console & log output off the MainActor so large
-/// outputs never stall the UI.
-private actor ConsoleLogPipeline {
-    private var pending: [ConsoleLine] = []
-    private var flushTask: Task<Void, Never>?
-    private let onFlush: @Sendable ([ConsoleLine]) async -> Void
-    private let maxPayloadChars = 8_000
-    private let maxBatchSize = 24
-
-    init(onFlush: @escaping @Sendable ([ConsoleLine]) async -> Void) {
-        self.onFlush = onFlush
-    }
-
-    func enqueue(stream: ConsoleStream, text: String, timestamp: Date) async {
-        let boundedText: String
-        if text.count > maxPayloadChars {
-            let extra = text.count - maxPayloadChars
-            boundedText = String(text.prefix(maxPayloadChars)) + " … [truncated \(extra) chars]\n"
-        } else {
-            boundedText = text
-        }
-
-        let pretty = LogPrettyFormatter.formatConsoleEntry(
-            stream: stream,
-            text: boundedText,
-            timestamp: timestamp,
-            prettyPrint: true
-        )
-        guard !pretty.isEmpty else { return }
-        let compact = LogPrettyFormatter.formatConsoleEntry(
-            stream: stream,
-            text: boundedText,
-            timestamp: timestamp,
-            prettyPrint: false
-        )
-
-        let line = ConsoleLine(
-            stream: stream,
-            text: boundedText,
-            timestamp: timestamp,
-            prettySpans: pretty,
-            compactSpans: compact
-        )
-        pending.append(line)
-
-        if pending.count >= maxBatchSize {
-            await flushNow()
-        } else if flushTask == nil {
-            flushTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 55_000_000)
-                await self?.flushNow()
-            }
-        }
-    }
-
-    func flushNow() async {
-        flushTask?.cancel()
-        flushTask = nil
-        guard !pending.isEmpty else { return }
-        let batch = pending
-        pending.removeAll(keepingCapacity: true)
-        await onFlush(batch)
-    }
-}
-
-public struct OpenSourceTab: Identifiable, Hashable, Sendable {
-    public var id: String { path }
-    public let path: String
-    public let displayName: String
-    public let lines: [String]
-
-    public init(path: String, lines: [String]) {
-        self.path = path
-        self.displayName = (path as NSString).lastPathComponent
-        self.lines = lines
-    }
-}
-
-/// Central @Observable @MainActor state container driving the SwiftUI shell and AppKit canvases.
+/// Central @Observable @MainActor session driving the SwiftUI shell and AppKit canvases.
+///
+/// Owns the backend connection, execution control, navigation, and the tiered refresh that
+/// keeps visible views in sync. Feature state and feature-local actions live in the feature
+/// stores below; anything that spans several features is coordinated here.
 @Observable
 @MainActor
 public final class DebugStore {
     public let registry: BackendRegistry
-    private var backend: (any DebuggerBackend)?
+
+    // MARK: - Feature stores
+    public let connection: ConnectionStore
+    public let console: ConsoleStore
+    public let breakpoints: BreakpointsStore
+    public let registers: RegistersStore
+    public let variables: VariablesStore
+    public let disassembly: DisassemblyStore
+    public let memory: MemoryStore
+    public let source: SourceStore
+
+    // MARK: - Session
+    private(set) var backend: (any DebuggerBackend)?
     private var eventPumpTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
-    private let sourceCache = SourceFileCache()
 
-    // MARK: - Session & Configuration
-    public var status: SessionStatus = .disconnected
-    public var sessionInfo: SessionInfo?
-    public var capabilities: BackendCapabilities = []
-    public var architecture: TargetArchitecture = .aarch64
-    public var disassemblyMode: DisassemblyMode = .assemblyOnly
-    public var disassemblySyntax: DisassemblySyntax = .intel
-    public var visibleDisassemblyColumns: Set<DisassemblyColumn> = DisassemblyColumn.defaultVisible
-    public var connectionConfig: TargetConnectionConfig = TargetConnectionConfig()
+    public private(set) var status: SessionStatus = .disconnected
+    public private(set) var sessionInfo: SessionInfo?
+    public private(set) var capabilities: BackendCapabilities = []
+    public private(set) var architecture: TargetArchitecture = .aarch64
 
-    /// Convenience accessor backed by `visibleDisassemblyColumns`.
-    public var showOpcodes: Bool {
-        get { visibleDisassemblyColumns.contains(.opcodes) }
-        set { setDisassemblyColumn(.opcodes, visible: newValue) }
-    }
+    // MARK: - Execution context
+    public private(set) var activePC: Address?
+    public private(set) var stackFrames: [StackFrame] = []
+    public private(set) var selectedFrameIndex: Int = 0
+    public private(set) var threads: [ThreadInfo] = []
+    public private(set) var currentThreadID: String?
+    public private(set) var navigationHistory = NavigationHistory()
 
-    // MARK: - Workspace & Navigation State
+    // MARK: - Workspace
     public var perspective: WorkspacePerspective = .hybrid {
         didSet {
             guard perspective != oldValue, status.isPaused else { return }
@@ -223,7 +53,10 @@ public final class DebugStore {
             Task { await loadMissingForCurrentView() }
         }
     }
+    public var isConnectionSheetPresented: Bool = false
+    public var isCommandPalettePresented: Bool = false
 
+    // Views loaded lazily: data is fetched only while visible and marked stale otherwise.
     private var registersStale = true
     private var disassemblyStale = true
     private var hexStale = true
@@ -235,238 +68,57 @@ public final class DebugStore {
     private var needsHex: Bool { perspective == .reversing || activeBottomTab == .hex }
     private var needsStack: Bool { perspective == .reversing || activeBottomTab == .stack }
     private var needsMemoryMap: Bool { activeBottomTab == .memoryMap }
-    public var isConnectionSheetPresented: Bool = false
-    public var isCommandPalettePresented: Bool = false
 
-    public var activePC: Address?
-    public var activeSourceFile: String?
-    public var activeSourceLines: [String] = []
-    public var activeSourceLine: Int?
-    public var pcSourceFile: String?
-    public var highlightedSourceLine: Int?
-    public var openSourceTabs: [OpenSourceTab] = []
-    public var availableSourceFiles: [String] = []
-    public var includeRelatedDisassembly: Bool = true
-    public var selectedDisasmAddress: Address?
-    public var highlightedToken: String?
-    public var navigationHistory = NavigationHistory()
-
-    // MARK: - Inspection Snapshots & Diffs
-    public var registers: [RegisterValue] = []
-    public var changedRegisterNames: Set<String> = []
-    public var disassemblyItems: [DisassemblyItem] = []
-    public var branchArrows: [BranchArrow] = []
-    public var stackFrames: [StackFrame] = []
-    public var selectedFrameIndex: Int = 0
-    public var threads: [ThreadInfo] = []
-    public var breakpoints: [Breakpoint] = []
-    public var locals: [VariableNode] = []
-    public var watches: [VariableNode] = []
-    public var changedVariableNames: Set<String> = []
-    public var memoryRegions: [MemoryRegion] = []
-
-    // MARK: - Memory & Stack Snapshots
-    public var hexBaseAddress: Address = Address(0xffff800000208000)
-    public var hexLockExpression: String = ""
-    public var hexMemorySpace: MemorySpace = .virtual
-    public var hexChunk: MemoryChunk?
-    public var changedHexOffsets: Set<Int> = []
-    public var selectedInspectorBytes: Data = Data()
-    public var selectedInspectorLabel: String = ""
-
-    public var stackChunk: MemoryChunk?
-    public var stackPointerAddress: Address?
-
-    // MARK: - Console & Background Log Pipeline
-    public var consoleLines: [ConsoleLine] = []
-    private var logPipeline: ConsoleLogPipeline?
-
-    // MARK: - Live Activity & Wire TX/RX Indicators
+    // MARK: - Activity indicator
     private var activeLoadOps: [(id: UUID, label: String)] = []
     public var isLoadingContent: Bool { !activeLoadOps.isEmpty }
     public var activeLoadingLabel: String? { activeLoadOps.last?.label }
-    public var showLoadCompleteFlash: Bool = false
-    public var wireTxActive: Bool = false
-    public var wireRxActive: Bool = false
+    public private(set) var showLoadCompleteFlash: Bool = false
+    public private(set) var wireTxActive: Bool = false
+    public private(set) var wireRxActive: Bool = false
     private var loadCompleteTask: Task<Void, Never>?
 
-    // MARK: - Connection Test State
-    public var isTestingConnection: Bool = false
-    public var lastTestResult: ConnectionTestResult?
-
-    private static let savedConfigKey = "dev.sahayaraj.gdb-ui.lastConnectionConfig"
-    private static let savedDisassemblyColumnsKey = "dev.sahayaraj.gdb-ui.visibleDisassemblyColumns"
-
-    public init(registry: BackendRegistry) {
+    public init(registry: BackendRegistry, defaults: UserDefaults = .standard) {
         self.registry = registry
-        if let data = UserDefaults.standard.data(forKey: Self.savedConfigKey),
-           var decoded = try? JSONDecoder().decode(TargetConnectionConfig.self, from: data) {
-            if !registry.allDescriptors().contains(where: { $0.id == decoded.backendID }) {
-                decoded.backendID = registry.allDescriptors().first?.id ?? "mock"
-                decoded.transport = .mockFixture
-            }
-            self.connectionConfig = decoded
-        } else if let defaultID = registry.allDescriptors().first?.id {
-            self.connectionConfig.backendID = defaultID
-        }
-        if let data = UserDefaults.standard.data(forKey: Self.savedDisassemblyColumnsKey),
-           let decoded = try? JSONDecoder().decode([DisassemblyColumn].self, from: data) {
-            let valid = Set(decoded)
-            self.visibleDisassemblyColumns = valid.isEmpty ? DisassemblyColumn.defaultVisible : valid
-        }
-        self.logPipeline = ConsoleLogPipeline { [weak self] batch in
-            await MainActor.run {
-                self?.appendFormattedConsoleLines(batch)
-            }
-        }
-    }
+        connection = ConnectionStore(registry: registry, defaults: defaults)
+        console = ConsoleStore()
+        breakpoints = BreakpointsStore()
+        registers = RegistersStore()
+        variables = VariablesStore()
+        disassembly = DisassemblyStore(defaults: defaults)
+        memory = MemoryStore()
+        source = SourceStore()
 
-    private func beginLoading(_ label: String) -> UUID {
-        let token = UUID()
-        loadCompleteTask?.cancel()
-        showLoadCompleteFlash = false
-        activeLoadOps.append((token, label))
-        return token
-    }
-
-    private func endLoading(_ token: UUID) {
-        activeLoadOps.removeAll { $0.id == token }
-        if activeLoadOps.isEmpty {
-            showLoadCompleteFlash = true
-            loadCompleteTask?.cancel()
-            loadCompleteTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 1_200_000_000)
-                guard !Task.isCancelled else { return }
-                self?.showLoadCompleteFlash = false
-            }
-        }
-    }
-
-    public func isDisassemblyColumnVisible(_ column: DisassemblyColumn) -> Bool {
-        visibleDisassemblyColumns.contains(column)
-    }
-
-    public func setDisassemblyColumn(_ column: DisassemblyColumn, visible: Bool) {
-        if visible {
-            visibleDisassemblyColumns.insert(column)
-        } else {
-            // Keep at least one column visible so the disassembly view is never empty.
-            guard visibleDisassemblyColumns.count > 1 || !visibleDisassemblyColumns.contains(column) else { return }
-            visibleDisassemblyColumns.remove(column)
-        }
-        persistDisassemblyColumns()
-    }
-
-    public func toggleDisassemblyColumn(_ column: DisassemblyColumn) {
-        setDisassemblyColumn(column, visible: !visibleDisassemblyColumns.contains(column))
-    }
-
-    public func showAllDisassemblyColumns() {
-        visibleDisassemblyColumns = Set(DisassemblyColumn.allCases)
-        persistDisassemblyColumns()
-    }
-
-    public func resetDisassemblyColumns() {
-        visibleDisassemblyColumns = DisassemblyColumn.defaultVisible
-        persistDisassemblyColumns()
-    }
-
-    private func persistDisassemblyColumns() {
-        let ordered = DisassemblyColumn.orderedVisible(from: visibleDisassemblyColumns)
-        if let data = try? JSONEncoder().encode(ordered) {
-            UserDefaults.standard.set(data, forKey: Self.savedDisassemblyColumnsKey)
-        }
-    }
-
-    public func saveConnectionConfig(_ config: TargetConnectionConfig) {
-        connectionConfig = config
-        if let data = try? JSONEncoder().encode(config) {
-            UserDefaults.standard.set(data, forKey: Self.savedConfigKey)
-        }
+        console.session = self
+        breakpoints.session = self
+        registers.session = self
+        variables.session = self
+        disassembly.session = self
+        memory.session = self
+        source.session = self
     }
 
     // MARK: - Session Lifecycle
 
-    public func testConnection(config: TargetConnectionConfig) async {
-        saveConnectionConfig(config)
-        isTestingConnection = true
-        lastTestResult = nil
-        defer { isTestingConnection = false }
-
-        guard let probeBackend = registry.makeBackend(id: config.backendID) else {
-            lastTestResult = ConnectionTestResult(
-                success: false,
-                summary: "Unknown backend '\(config.backendID)'",
-                checks: []
-            )
-            return
-        }
-
-        let result = await probeBackend.testConnection(config: config)
-        lastTestResult = result
-    }
-
-    // MARK: - Source Search Roots
-    public var sourceSearchRoots: [String] = []
-    public var activeSourceMissingPath: String?
-    public var currentThreadID: String?
-    private var hasInitializedHexAddress: Bool = false
-
-    public func addSourceSearchRoot(_ folderPath: String) {
-        guard !folderPath.isEmpty else { return }
-        if !sourceSearchRoots.contains(folderPath) {
-            sourceSearchRoots.insert(folderPath, at: 0)
-        }
-        Task {
-            await sourceCache.clear()
-            if let loc = stackFrames.first?.location {
-                await loadSourceFile(location: loc)
-            }
-        }
-    }
-
     public func connect(config: TargetConnectionConfig) async {
         await disconnect(killTarget: false)
-        saveConnectionConfig(config)
-        lastTestResult = nil
+        connection.save(config)
+        connection.clearTestResult()
         status = .connecting
 
         // Reset all stale state from any prior session
-        await sourceCache.clear()
+        await source.reset(for: config)
         activePC = nil
-        selectedDisasmAddress = nil
-        highlightedSourceLine = nil
-        highlightedToken = nil
         navigationHistory = NavigationHistory()
-        registers = []
-        changedRegisterNames = []
-        disassemblyItems = []
-        branchArrows = []
         stackFrames = []
         selectedFrameIndex = 0
         threads = []
         currentThreadID = nil
-        breakpoints = []
-        locals = []
-        watches = []
-        changedVariableNames = []
-        memoryRegions = []
-        hexChunk = nil
-        changedHexOffsets = []
-        hexLockExpression = ""
-        selectedInspectorBytes = Data()
-        selectedInspectorLabel = ""
-        stackChunk = nil
-        stackPointerAddress = nil
-        activeSourceFile = nil
-        activeSourceLines = []
-        activeSourceLine = nil
-        pcSourceFile = nil
-        openSourceTabs = []
-        availableSourceFiles = []
-        activeSourceMissingPath = nil
-        hasInitializedHexAddress = false
-        seedSourceRoots(from: config)
+        disassembly.reset()
+        registers.reset()
+        variables.reset()
+        memory.reset()
+        breakpoints.items = []
 
         guard let newBackend = registry.makeBackend(id: config.backendID) else {
             status = .error("Unknown backend: \(config.backendID)")
@@ -493,19 +145,8 @@ public final class DebugStore {
             try? await newBackend.disconnect(killTarget: false)
             backend = nil
             status = .error(error.localizedDescription)
-            appendConsole(.log, "Connection failed: \(error.localizedDescription)\n")
+            log(.log, "Connection failed: \(error.localizedDescription)\n")
         }
-    }
-
-    private func seedSourceRoots(from config: TargetConnectionConfig) {
-        var roots: [String] = []
-        if !config.workingDirectory.isEmpty {
-            roots.append(config.workingDirectory)
-        }
-        for existing in sourceSearchRoots where !roots.contains(existing) {
-            roots.append(existing)
-        }
-        sourceSearchRoots = roots
     }
 
     public func disconnect(killTarget: Bool = false) async {
@@ -525,11 +166,12 @@ public final class DebugStore {
         status = .disconnected
     }
 
-    // MARK: - Execution Actions
+    // MARK: - Execution
 
+    /// Continues, or reconnects with the last config once the target has exited.
     public func continueExecution() {
-        if case .paused(let stop) = status, stop.reason == .exited {
-            Task { await self.connect(config: self.connectionConfig) }
+        if status.isExited {
+            Task { await self.connect(config: self.connection.config) }
             return
         }
         runBackendAction { try await $0.continueExecution() }
@@ -570,82 +212,6 @@ public final class DebugStore {
         }
     }
 
-    public func setDisassemblyMode(_ mode: DisassemblyMode) {
-        disassemblyMode = mode
-        Task { await refreshDisassembly(around: selectedDisasmAddress ?? activePC) }
-    }
-
-    public func setDisassemblySyntax(_ syntax: DisassemblySyntax) {
-        disassemblySyntax = syntax
-        runBackendAction {
-            try await $0.setDisassemblySyntax(syntax)
-            await self.refreshDisassembly(around: self.selectedDisasmAddress ?? self.activePC)
-        }
-    }
-
-    // MARK: - Breakpoints & Registers
-
-    public func toggleSourceBreakpoint(file: String, line: Int) {
-        if let existing = breakpoints.first(where: { $0.location?.matches(filePath: file) == true && $0.location?.line == line }) {
-            removeBreakpoint(id: existing.id)
-        } else {
-            let kind: BreakpointKind = capabilities.contains(.hardwareBreakpoints) ? .hardware : .software
-            addBreakpoint(BreakpointSpec(kind: kind, location: "\(file):\(line)"))
-        }
-    }
-
-    public func toggleAddressBreakpoint(address: Address) {
-        if let existing = breakpoints.first(where: { $0.address == address }) {
-            removeBreakpoint(id: existing.id)
-        } else {
-            let kind: BreakpointKind = capabilities.contains(.hardwareBreakpoints) ? .hardware : .software
-            addBreakpoint(BreakpointSpec(kind: kind, location: "*\(address.shortHex)"))
-        }
-    }
-
-    public func addBreakpoint(_ spec: BreakpointSpec) {
-        runBackendAction { backend in
-            _ = try await backend.addBreakpoint(spec)
-            let updated = try await backend.listBreakpoints()
-            await MainActor.run { self.breakpoints = updated }
-        }
-    }
-
-    public func removeBreakpoint(id: String) {
-        runBackendAction { backend in
-            try await backend.removeBreakpoint(id: id)
-            let updated = try await backend.listBreakpoints()
-            await MainActor.run { self.breakpoints = updated }
-        }
-    }
-
-    public func setBreakpointEnabled(id: String, enabled: Bool) {
-        runBackendAction { backend in
-            try await backend.setBreakpointEnabled(id: id, enabled: enabled)
-            let updated = try await backend.listBreakpoints()
-            await MainActor.run { self.breakpoints = updated }
-        }
-    }
-
-    public func setBreakpointCondition(id: String, condition: String?) {
-        let trimmed = condition?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalized = (trimmed?.isEmpty == true) ? nil : trimmed
-        runBackendAction { backend in
-            try await backend.setBreakpointCondition(id: id, condition: normalized)
-            let updated = try await backend.listBreakpoints()
-            await MainActor.run { self.breakpoints = updated }
-        }
-    }
-
-    public func writeMemory(address: Address, bytes: Data) {
-        guard !bytes.isEmpty else { return }
-        runBackendAction { backend in
-            try await backend.writeMemory(address: address, bytes: bytes)
-            await self.refreshHexMemory()
-            await self.refreshStackMemory()
-        }
-    }
-
     public func loadSymbols(path: String, textOffset: Address?) {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -655,44 +221,28 @@ public final class DebugStore {
         }
     }
 
-    public func writeRegister(name: String, hexValue: String) {
-        runBackendAction { backend in
-            try await backend.writeRegister(name: name, hexValue: hexValue)
-            await self.refreshAll(forceFull: false)
-        }
-    }
-
-    public func toggleFlagBit(registerName: String, bit: FlagBit) {
-        guard let reg = registers.first(where: { $0.name.lowercased() == registerName.lowercased() }),
-              let current = reg.numericValue else { return }
-        let mask: UInt64 = 1 << UInt64(bit.bitIndex)
-        let toggled = current ^ mask
-        writeRegister(name: reg.name, hexValue: Address(toggled).shortHex)
-    }
-
-    // MARK: - Navigation & Sync
+    // MARK: - Frames & Threads
 
     public func selectFrame(_ frame: StackFrame) {
         selectedFrameIndex = frame.level
-        selectedDisasmAddress = frame.address
+        disassembly.selectedAddress = frame.address
         if let loc = frame.location {
-            highlightedSourceLine = loc.line
-            Task { await loadSourceFile(location: loc) }
+            source.highlight(line: loc.line)
+            Task { await source.load(location: loc) }
         }
         Task {
             registersStale = true
             if needsDisassembly {
-                await refreshDisassembly(around: frame.address)
+                await disassembly.refresh(around: frame.address)
                 disassemblyStale = false
             } else {
                 disassemblyStale = true
             }
             if let backend {
                 do {
-                    let frameLocals = try await backend.fetchLocals(threadID: currentThreadID, frameIndex: frame.level)
-                    self.locals = frameLocals
+                    try await variables.reloadLocals(using: backend, threadID: currentThreadID, frameIndex: frame.level, trackChanges: false)
                 } catch {
-                    self.appendConsole(.log, "Locals error: \(error.localizedDescription)\n")
+                    log(.log, "Locals error: \(error.localizedDescription)\n")
                 }
             }
         }
@@ -706,22 +256,22 @@ public final class DebugStore {
         }
     }
 
+    // MARK: - Navigation & Cross-View Sync
+
     public func followInDisassembly(_ address: Address, recordHistory: Bool = true) {
         if recordHistory { navigationHistory.push(address) }
-        selectedDisasmAddress = address
+        disassembly.selectedAddress = address
         if perspective == .sourceFirst {
             perspective = .hybrid
         }
-        Task { await refreshDisassembly(around: address) }
+        Task { await disassembly.refresh(around: address) }
     }
 
+    /// Shows `address` in the hex dump and brings the Hex tab forward.
     public func followInHex(_ address: Address, space: MemorySpace? = nil) {
-        hexBaseAddress = address
-        hasInitializedHexAddress = true
-        hexLockExpression = ""
-        if let space { hexMemorySpace = space }
+        memory.showHex(at: address, space: space)
         activeBottomTab = .hex
-        Task { await refreshHexMemory() }
+        Task { await memory.refreshHex() }
     }
 
     public func navigateBack() {
@@ -736,217 +286,46 @@ public final class DebugStore {
         }
     }
 
+    /// Selects an instruction and highlights its source line.
     public func selectDisassemblyInstruction(_ ins: DisassemblyInstruction) {
-        selectedDisasmAddress = ins.address
+        disassembly.selectedAddress = ins.address
         if let line = ins.sourceLine {
-            highlightedSourceLine = line
+            source.highlight(line: line)
         }
     }
 
+    /// Highlights a source line and selects its first instruction, loading disassembly for the
+    /// file when the line isn't in the current listing.
     public func selectSourceLine(_ line: Int) {
-        highlightedSourceLine = line
-        if let match = disassemblyItems.first(where: {
-            if case .instruction(let ins) = $0.kind {
-                if ins.sourceLine != line { return false }
-                if let activeFile = activeSourceFile, let insFile = ins.sourceFile {
-                    return SourceLocation(file: insFile, line: line).matches(filePath: activeFile)
-                }
-                return true
-            }
-            return false
-        }), case .instruction(let ins) = match.kind {
-            selectedDisasmAddress = ins.address
-        } else if let activeFile = activeSourceFile {
+        source.highlight(line: line)
+        if let ins = DisassemblyItemQueries.instruction(forSourceLine: line, file: source.activeFile, in: disassembly.items) {
+            disassembly.selectedAddress = ins.address
+        } else if let activeFile = source.activeFile {
             Task { await syncWorkspaceToSourceFile(path: activeFile, line: line) }
         }
     }
 
-    public func inspectRegisterValue(_ reg: RegisterValue) {
-        guard let val = reg.numericValue else { return }
-        var le = val.littleEndian
-        selectedInspectorBytes = Data(bytes: &le, count: 8)
-        selectedInspectorLabel = reg.name
-    }
-
-    // MARK: - Watches & Console
-
-    public func addWatch(expression: String) {
-        let trimmed = expression.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        runBackendAction { backend in
-            let node = try await backend.createWatch(expression: trimmed, frameIndex: self.selectedFrameIndex)
-            self.watches.append(node)
-        }
-    }
-
-    public func removeWatch(id: String) {
-        watches.removeAll { $0.id == id }
-    }
-
-    public func expandVariable(id: String) {
-        runBackendAction { backend in
-            let children = try await backend.expandVariable(id: id)
-            self.locals = Self.replacingChildren(in: self.locals, targetID: id, children: children)
-            self.watches = Self.replacingChildren(in: self.watches, targetID: id, children: children)
-        }
-    }
-
-    private static func replacingChildren(in nodes: [VariableNode], targetID: String, children: [VariableNode]) -> [VariableNode] {
-        nodes.map { node in
-            var copy = node
-            if copy.id == targetID {
-                copy.children = children
-            } else if let existing = copy.children {
-                copy.children = replacingChildren(in: existing, targetID: targetID, children: children)
-            }
-            return copy
-        }
-    }
-
-    private static func applyingDeltas(to nodes: [VariableNode], deltas: [String: String]) -> [VariableNode] {
-        nodes.map { node in
-            var copy = node
-            if let updated = deltas[copy.id] {
-                copy.value = updated
-            }
-            if let existing = copy.children {
-                copy.children = applyingDeltas(to: existing, deltas: deltas)
-            }
-            return copy
-        }
-    }
-
-    /// Evaluates a source-code expression for the hover bubble in the Source panel.
-    /// Also queries `&expr` (memory address) and, for pointers, `*expr` (value stored at that address) when supported.
-    /// Returns nil when the target isn't paused or the debugger can't evaluate the expression.
-    public func evaluateHover(expression: String) async -> EvalResult? {
-        guard status.isPaused, let backend else { return nil }
-
-        var value: String?
-        var typeName: String?
-
-        // Fast path: reuse value & type from the active frame's locals snapshot for simple identifiers.
-        if !expression.contains("."), !expression.contains("->"), !expression.contains("["),
-           let local = locals.first(where: { $0.name == expression }) {
-            let trimmedVal = local.value.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedVal.isEmpty {
-                value = trimmedVal
-                typeName = local.typeName.isEmpty ? nil : local.typeName
-            }
+    /// Loads disassembly (plus branch/call context) for the given source file without disturbing the Hex Dump.
+    public func syncWorkspaceToSourceFile(path: String, line: Int? = nil) async {
+        guard backend != nil, status.isConnected else { return }
+        guard needsDisassembly else {
+            disassemblyStale = true
+            return
         }
 
-        if value == nil {
-            guard let result = try? await backend.evaluateExpression(expression, frameIndex: selectedFrameIndex) else {
-                return nil
-            }
-            let trimmed = result.value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, !Self.isDebuggerEvalError(trimmed) else { return nil }
-            value = trimmed
-            typeName = (result.typeName?.isEmpty == false && result.typeName != "register") ? result.typeName : nil
+        if path == source.pcFile, let pc = activePC, line == nil || line == source.activeLine {
+            disassembly.selectedAddress = pc
+            await disassembly.refresh(around: pc)
+            return
         }
-
-        guard let resolvedValue = value else { return nil }
-
-        // Query variable's memory address (`&expr`) if the backend/target supports it.
-        var varAddress: String? = nil
-        if let addrRes = try? await backend.evaluateExpression("&(\(expression))", frameIndex: selectedFrameIndex) {
-            let rawAddr = addrRes.value.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !rawAddr.isEmpty, !Self.isDebuggerEvalError(rawAddr) {
-                varAddress = Self.extractHexAddress(from: rawAddr)
-            }
-        }
-
-        // If the value is a non-null pointer address, also query the value stored at that address (`*expr`).
-        var derefValue: String? = nil
-        let mayBePointer: Bool = {
-            if let t = typeName {
-                return t.contains("*") || t.contains("[")
-            }
-            return true
-        }()
-        if mayBePointer,
-           let ptrHex = Self.extractLeadingHexAddress(from: resolvedValue),
-           let parsedAddr = Address(hexString: ptrHex),
-           parsedAddr.rawValue != 0,
-           let derefRes = try? await backend.evaluateExpression("*(\(expression))", frameIndex: selectedFrameIndex) {
-            let trimmedDeref = derefRes.value.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedDeref.isEmpty, !Self.isDebuggerEvalError(trimmedDeref) {
-                derefValue = trimmedDeref
-            }
-        }
-
-        return EvalResult(
-            expression: expression,
-            value: resolvedValue,
-            typeName: typeName,
-            address: varAddress,
-            dereferencedValue: derefValue
-        )
-    }
-
-    private static func isDebuggerEvalError(_ value: String) -> Bool {
-        let lower = value.lowercased()
-        return lower.hasPrefix("error:")
-            || lower.hasPrefix("no symbol")
-            || lower.contains("use of undeclared identifier")
-            || lower.contains("cannot access memory")
-            || lower.contains("can't take address")
-            || lower.contains("attempt to dereference")
-            || lower.contains("indirection requires pointer")
-    }
-
-    private static func extractLeadingHexAddress(from raw: String) -> String? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("0x") || trimmed.hasPrefix("0X") else { return nil }
-        let token = trimmed.prefix { ch in
-            ch.isHexDigit || ch == "x" || ch == "X"
-        }
-        return token.count > 2 ? String(token) : nil
-    }
-
-    private static func extractHexAddress(from raw: String) -> String? {
-        let parts = raw.split { ch in
-            ch.isWhitespace || ch == "(" || ch == ")" || ch == "," || ch == "<" || ch == ">"
-        }
-        for part in parts {
-            let s = String(part)
-            if (s.hasPrefix("0x") || s.hasPrefix("0X")), Address(hexString: s) != nil {
-                return s
-            }
-        }
-        return nil
-    }
-
-    public func executeConsole(_ command: String) {
-        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        appendConsole(.debugger, "(gdb) \(trimmed)\n")
-        runBackendAction { backend in
-            let out = try await backend.executeConsoleCommand(trimmed)
-            if !out.isEmpty {
-                self.appendConsole(.debugger, out)
-            }
-            await self.refreshAll(forceFull: false)
-        }
-    }
-
-    public func executeMonitor(_ command: String) {
-        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        appendConsole(.monitor, "(qemu) \(trimmed)\n")
-        runBackendAction { backend in
-            let out = try await backend.executeMonitorCommand(trimmed)
-            if !out.isEmpty {
-                self.appendConsole(.monitor, out)
-            }
-            if trimmed.contains("reset") {
-                await self.refreshAll(forceFull: true)
-            }
-        }
+        await disassembly.showSourceFile(path: path, line: line)
     }
 
     // MARK: - Coalesced Tiered Refresh
 
+    /// Re-syncs with the target. Tier 1 (threads, frames, registers, PC, disassembly, source)
+    /// paints first; tier 2 (locals, watches, breakpoints, and memory views when visible) follows.
+    /// A newer refresh cancels an older one.
     public func refreshAll(forceFull: Bool) async {
         refreshTask?.cancel()
         guard let backend else { return }
@@ -971,7 +350,7 @@ public final class DebugStore {
                     self.currentThreadID = active.id
                 }
             } catch {
-                self.appendConsole(.log, "Threads error: \(error.localizedDescription)\n")
+                self.log(.log, "Threads error: \(error.localizedDescription)\n")
             }
 
             do {
@@ -982,28 +361,23 @@ public final class DebugStore {
                     self.architecture = arch
                 }
             } catch {
-                self.appendConsole(.log, "Stack frames error: \(error.localizedDescription)\n")
+                self.log(.log, "Stack frames error: \(error.localizedDescription)\n")
             }
 
             if self.needsRegisters {
                 do {
-                    let newRegs = try await backend.fetchRegisters(threadID: self.currentThreadID, frameIndex: self.selectedFrameIndex)
+                    try await self.registers.reload(using: backend, threadID: self.currentThreadID, frameIndex: self.selectedFrameIndex)
                     guard !Task.isCancelled else { return }
-                    self.changedRegisterNames = DiffEngine.changedRegisters(previous: self.registers, current: newRegs)
-                    self.registers = newRegs
                     self.registersStale = false
                 } catch {
-                    self.appendConsole(.log, "Registers error: \(error.localizedDescription)\n")
+                    self.log(.log, "Registers error: \(error.localizedDescription)\n")
                 }
             }
 
-            let pcRegName = self.architecture.programCounterRegister
-            let resolvedPC = (self.registersStale ? nil : self.registers.first(where: { $0.name.lowercased() == pcRegName })?.numericValue.map(Address.init))
-                ?? self.stackFrames.first?.address
-                ?? self.activePC
-            if let resolvedPC {
+            let registerPC = self.registersStale ? nil : self.registers.value(named: self.architecture.programCounterRegister).map(Address.init)
+            if let resolvedPC = registerPC ?? self.stackFrames.first?.address ?? self.activePC {
                 self.activePC = resolvedPC
-                self.selectedDisasmAddress = resolvedPC
+                self.disassembly.selectedAddress = resolvedPC
             }
 
             var stopLocation: SourceLocation? = nil
@@ -1014,96 +388,61 @@ public final class DebugStore {
 
             // Only fetch disassembly if visible OR as a fallback when Frame/Stop lacked source location
             if self.needsDisassembly || primarySourceLoc == nil {
-                await self.refreshDisassembly(around: self.activePC)
+                await self.disassembly.refresh(around: self.activePC)
                 self.disassemblyStale = false
                 guard !Task.isCancelled else { return }
             }
 
-            let disasmLoc: SourceLocation? = {
-                guard primarySourceLoc == nil, let pc = self.activePC else { return nil }
-                for item in self.disassemblyItems {
-                    if case .instruction(let ins) = item.kind, ins.address == pc,
-                       let file = ins.sourceFile, let line = ins.sourceLine {
-                        return SourceLocation(file: file, fullPath: file, line: line)
-                    }
-                }
-                return nil
-            }()
-
+            let disasmLoc = primarySourceLoc == nil
+                ? self.activePC.flatMap { DisassemblyItemQueries.sourceLocation(ofInstructionAt: $0, in: self.disassembly.items) }
+                : nil
             if let loc = primarySourceLoc ?? disasmLoc {
-                self.activeSourceLine = loc.line
-                self.highlightedSourceLine = loc.line
-                await self.loadSourceFile(location: loc, isActivePC: true)
+                self.source.setPCLine(loc.line)
+                await self.source.load(location: loc, isActivePC: true)
             }
 
-            if forceFull || self.availableSourceFiles.isEmpty {
-                await self.refreshAvailableSourceFiles()
+            if forceFull || self.source.availableFiles.isEmpty {
+                await self.source.refreshAvailableFiles()
             }
 
             guard !Task.isCancelled else { return }
 
             // Tier 2: Locals, Watches, Breakpoints (+ Memory Map, Stack, Hex only when visible)
             do {
-                let newLocals = try await backend.fetchLocals(threadID: self.currentThreadID, frameIndex: self.selectedFrameIndex)
+                try await self.variables.reloadLocals(using: backend, threadID: self.currentThreadID, frameIndex: self.selectedFrameIndex, trackChanges: true)
                 guard !Task.isCancelled else { return }
-                self.changedVariableNames = DiffEngine.changedVariables(previous: self.locals, current: newLocals)
-                self.locals = newLocals
             } catch {
-                self.appendConsole(.log, "Locals error: \(error.localizedDescription)\n")
+                self.log(.log, "Locals error: \(error.localizedDescription)\n")
             }
 
-            if !self.watches.isEmpty {
-                if let deltas = try? await backend.updateVariables(), !deltas.isEmpty {
-                    let deltaMap = Dictionary(uniqueKeysWithValues: deltas.map { ($0.id, $0.newValue) })
-                    self.watches = Self.applyingDeltas(to: self.watches, deltas: deltaMap)
-                    for delta in deltas {
-                        if let w = self.watches.first(where: { $0.id == delta.id }) {
-                            self.changedVariableNames.insert(w.name)
-                        }
-                    }
-                } else {
-                    var updatedWatches = self.watches
-                    for idx in updatedWatches.indices {
-                        guard !Task.isCancelled else { return }
-                        if let eval = try? await backend.evaluateExpression(updatedWatches[idx].expression, frameIndex: self.selectedFrameIndex) {
-                            if updatedWatches[idx].value != eval.value {
-                                self.changedVariableNames.insert(updatedWatches[idx].name)
-                                updatedWatches[idx].value = eval.value
-                            }
-                        }
-                    }
-                    self.watches = updatedWatches
-                }
-            }
+            await self.variables.refreshWatches(using: backend, frameIndex: self.selectedFrameIndex)
+            guard !Task.isCancelled else { return }
 
             do {
                 let newBps = try await backend.listBreakpoints()
                 guard !Task.isCancelled else { return }
-                self.breakpoints = newBps
+                self.breakpoints.items = newBps
             } catch {
-                self.appendConsole(.log, "Breakpoints error: \(error.localizedDescription)\n")
+                self.log(.log, "Breakpoints error: \(error.localizedDescription)\n")
             }
 
-            if self.needsMemoryMap && (forceFull || self.memoryRegions.isEmpty || self.memoryMapStale) {
+            if self.needsMemoryMap && (forceFull || self.memory.regions.isEmpty || self.memoryMapStale) {
                 do {
-                    let regions = try await backend.fetchMemoryRegions()
-                    if !Task.isCancelled {
-                        self.memoryRegions = regions
-                        self.memoryMapStale = false
-                    }
+                    try await self.memory.reloadRegions(using: backend)
+                    if !Task.isCancelled { self.memoryMapStale = false }
                 } catch {
-                    self.appendConsole(.log, "Memory map error: \(error.localizedDescription)\n")
+                    self.log(.log, "Memory map error: \(error.localizedDescription)\n")
                 }
             }
 
             if self.needsStack {
-                await self.refreshStackMemory()
+                await self.memory.refreshStack()
                 self.stackStale = false
             }
 
             if self.needsHex {
-                self.anchorHexAddressIfNeeded()
-                await self.refreshHexMemory()
+                self.memory.anchorHexIfNeeded()
+                await self.memory.refreshHex()
                 self.hexStale = false
             }
         }
@@ -1116,7 +455,7 @@ public final class DebugStore {
         guard let backend, status.isPaused else { return }
         let loadRegs = needsRegisters && registersStale
         let loadDisasm = needsDisassembly && disassemblyStale
-        let loadMemMap = needsMemoryMap && (memoryMapStale || memoryRegions.isEmpty)
+        let loadMemMap = needsMemoryMap && (memoryMapStale || memory.regions.isEmpty)
         let loadStack = needsStack && stackStale
         let loadHex = needsHex && hexStale
         guard loadRegs || loadDisasm || loadMemMap || loadStack || loadHex else { return }
@@ -1126,383 +465,40 @@ public final class DebugStore {
 
         if loadRegs {
             do {
-                let newRegs = try await backend.fetchRegisters(threadID: currentThreadID, frameIndex: selectedFrameIndex)
-                changedRegisterNames = DiffEngine.changedRegisters(previous: registers, current: newRegs)
-                registers = newRegs
+                try await registers.reload(using: backend, threadID: currentThreadID, frameIndex: selectedFrameIndex)
                 registersStale = false
             } catch {
-                appendConsole(.log, "Registers error: \(error.localizedDescription)\n")
+                log(.log, "Registers error: \(error.localizedDescription)\n")
             }
         }
 
         if loadDisasm {
-            await refreshDisassembly(around: selectedDisasmAddress ?? activePC)
+            await disassembly.refresh(around: disassembly.focusAddress)
             disassemblyStale = false
         }
 
         if loadMemMap {
             do {
-                memoryRegions = try await backend.fetchMemoryRegions()
+                try await memory.reloadRegions(using: backend)
                 memoryMapStale = false
             } catch {
-                appendConsole(.log, "Memory map error: \(error.localizedDescription)\n")
+                log(.log, "Memory map error: \(error.localizedDescription)\n")
             }
         }
 
         if loadStack {
-            await refreshStackMemory()
+            await memory.refreshStack()
             stackStale = false
         }
 
         if loadHex {
-            anchorHexAddressIfNeeded()
-            await refreshHexMemory()
+            memory.anchorHexIfNeeded()
+            await memory.refreshHex()
             hexStale = false
         }
     }
 
-    private func anchorHexAddressIfNeeded() {
-        guard !hasInitializedHexAddress && hexLockExpression.isEmpty else { return }
-        if let sp = stackPointerAddress {
-            hexBaseAddress = sp
-            hasInitializedHexAddress = true
-        } else if let pc = activePC {
-            hexBaseAddress = pc
-            hasInitializedHexAddress = true
-        } else if let firstRegion = memoryRegions.first {
-            hexBaseAddress = firstRegion.start
-            hasInitializedHexAddress = true
-        }
-    }
-
-    public func toggleRelatedDisassembly() {
-        includeRelatedDisassembly.toggle()
-        Task { await refreshDisassembly(around: selectedDisasmAddress ?? activePC) }
-    }
-
-    public func refreshDisassembly(around address: Address?) async {
-        guard let backend, let addr = address else { return }
-        let loadToken = beginLoading("Disassembling…")
-        defer { endLoading(loadToken) }
-        let before: UInt64 = includeRelatedDisassembly ? 128 : 64
-        let after: UInt64 = includeRelatedDisassembly ? 384 : 192
-        let range = DisassemblyRange.aroundAddress(addr, bytesBefore: before, bytesAfter: after)
-        do {
-            let primaryItems = try await backend.disassemble(range: range, mode: disassemblyMode)
-            await applyDisassemblyWithContext(primaryItems: primaryItems)
-        } catch {
-            self.appendConsole(.log, "Disassembly error: \(error.localizedDescription)\n")
-        }
-    }
-
-    private func applyDisassemblyWithContext(primaryItems: [DisassemblyItem]) async {
-        guard let backend else { return }
-
-        // Paint primary disassembly immediately so the view never waits on secondary branch/call fetches.
-        let primaryArrows = BranchAnalyzer.analyze(
-            items: primaryItems,
-            architecture: architecture,
-            activePC: activePC,
-            registers: registers
-        )
-        self.disassemblyItems = primaryItems
-        self.branchArrows = primaryArrows
-
-        guard includeRelatedDisassembly, !primaryItems.isEmpty, !Task.isCancelled else { return }
-
-        let loadedAddresses = Set(primaryItems.compactMap { item -> Address? in
-            if case .instruction(let ins) = item.kind { return ins.address }
-            return nil
-        })
-
-        var missingTargets: [Address] = []
-        var seenTargets = Set<Address>()
-        for arrow in primaryArrows {
-            let target = arrow.targetAddress
-            if target.rawValue != 0,
-               !loadedAddresses.contains(target),
-               seenTargets.insert(target).inserted {
-                missingTargets.append(target)
-            }
-            if missingTargets.count >= 4 { break }
-        }
-
-        guard !missingTargets.isEmpty else { return }
-
-        var blocks: [[DisassemblyItem]] = [primaryItems]
-        for target in missingTargets {
-            if Task.isCancelled { return }
-            let targetRange = DisassemblyRange.aroundAddress(target, bytesBefore: 0, bytesAfter: 160)
-            if let extra = try? await backend.disassemble(range: targetRange, mode: disassemblyMode),
-               !extra.isEmpty {
-                blocks.append(extra)
-            }
-        }
-        guard !Task.isCancelled, blocks.count > 1 else { return }
-
-        let mergedItems = Self.mergeDisassemblyBlocks(blocks)
-        self.disassemblyItems = mergedItems
-        self.branchArrows = BranchAnalyzer.analyze(
-            items: mergedItems,
-            architecture: architecture,
-            activePC: activePC,
-            registers: registers
-        )
-    }
-
-    /// Merges multiple disassembly chunks into an address-ordered, deduplicated sequence while preserving source headers.
-    private static func mergeDisassemblyBlocks(_ blocks: [[DisassemblyItem]]) -> [DisassemblyItem] {
-        var entries: [(address: Address, header: DisassemblyItem?, item: DisassemblyItem)] = []
-        var seenAddresses = Set<Address>()
-
-        for block in blocks {
-            var pendingHeader: DisassemblyItem? = nil
-            for item in block {
-                switch item.kind {
-                case .sourceHeader:
-                    pendingHeader = item
-                case .instruction(let ins):
-                    if seenAddresses.insert(ins.address).inserted {
-                        entries.append((ins.address, pendingHeader, item))
-                    }
-                    pendingHeader = nil
-                }
-            }
-        }
-
-        entries.sort { $0.address < $1.address }
-        var result: [DisassemblyItem] = []
-        result.reserveCapacity(entries.count * 2)
-        var lastHeaderID: String? = nil
-        for entry in entries {
-            if let hdr = entry.header, hdr.id != lastHeaderID {
-                result.append(hdr)
-                lastHeaderID = hdr.id
-            }
-            result.append(entry.item)
-        }
-        return result
-    }
-
-    public func refreshHexMemory() async {
-        guard let backend else { return }
-        let loadToken = beginLoading("Reading memory…")
-        defer { endLoading(loadToken) }
-        if !hexLockExpression.isEmpty {
-            if let eval = try? await backend.evaluateExpression(hexLockExpression, frameIndex: selectedFrameIndex),
-               let resolved = Address(hexString: eval.value) {
-                hexBaseAddress = resolved
-            }
-        }
-        do {
-            let chunk = try await backend.readMemory(address: hexBaseAddress, count: 256, space: hexMemorySpace)
-            changedHexOffsets = DiffEngine.changedMemoryOffsets(previous: hexChunk, current: chunk)
-            hexChunk = chunk
-        } catch {
-            self.appendConsole(.log, "Memory read (\(hexBaseAddress.shortHex)): \(error.localizedDescription)\n")
-        }
-    }
-
-    public func refreshStackMemory() async {
-        guard let backend else { return }
-        let spName = architecture.stackPointerRegister
-        guard let spVal = registers.first(where: { $0.name.lowercased() == spName })?.numericValue else { return }
-        let spAddr = Address(spVal)
-        stackPointerAddress = spAddr
-        stackChunk = try? await backend.readMemory(address: spAddr, count: 128, space: .virtual)
-    }
-
-    // MARK: - Source File Browser & Tabs
-
-    public func refreshAvailableSourceFiles() async {
-        var seen = Set<String>()
-        var files: [String] = []
-
-        func add(_ path: String) {
-            let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
-            if seen.insert(trimmed).inserted {
-                files.append(trimmed)
-            }
-        }
-
-        if let backend, let backendFiles = try? await backend.fetchSourceFiles() {
-            for f in backendFiles { add(f) }
-        }
-        for frame in stackFrames {
-            if let loc = frame.location { add(loc.fullPath) }
-        }
-        for bp in breakpoints {
-            if let loc = bp.location { add(loc.fullPath) }
-        }
-        for tab in openSourceTabs {
-            add(tab.path)
-        }
-
-        // Scan local sourceSearchRoots on a background thread so disk I/O never stalls the UI
-        let roots = Array(sourceSearchRoots.prefix(3))
-        let localFiles = await Task.detached(priority: .utility) { () -> [String] in
-            let allowedExts: Set<String> = ["c", "h", "cc", "cpp", "cxx", "hpp", "hh", "m", "mm", "s", "S", "asm", "rs", "swift", "go"]
-            let fm = FileManager.default
-            var found: [String] = []
-            for root in roots where fm.fileExists(atPath: root) {
-                if let enumerator = fm.enumerator(
-                    at: URL(fileURLWithPath: root),
-                    includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
-                    options: [.skipsHiddenFiles, .skipsPackageDescendants]
-                ) {
-                    var count = 0
-                    while let url = enumerator.nextObject() as? URL {
-                        let name = url.lastPathComponent
-                        if name == "build" || name == ".build" || name == "DerivedData" || name == "node_modules" || name == "target" {
-                            enumerator.skipDescendants()
-                            continue
-                        }
-                        if allowedExts.contains(url.pathExtension) {
-                            found.append(url.path)
-                            count += 1
-                            if count >= 400 { break }
-                        }
-                    }
-                }
-            }
-            return found
-        }.value
-
-        for f in localFiles { add(f) }
-
-        availableSourceFiles = files.sorted {
-            ($0 as NSString).lastPathComponent.localizedCaseInsensitiveCompare(($1 as NSString).lastPathComponent) == .orderedAscending
-        }
-    }
-
-    public func openSourceFile(path: String, line: Int? = nil) {
-        Task {
-            await loadSourceFile(location: SourceLocation(file: path, fullPath: path, line: line ?? 1), isActivePC: false)
-            if let line {
-                self.highlightedSourceLine = line
-            }
-            if let activePath = self.activeSourceFile {
-                await syncWorkspaceToSourceFile(path: activePath, line: line)
-            }
-        }
-    }
-
-    public func selectSourceTab(path: String) {
-        guard let tab = openSourceTabs.first(where: { $0.path == path }) else { return }
-        activeSourceFile = tab.path
-        activeSourceLines = tab.lines
-        activeSourceMissingPath = nil
-        if tab.path == pcSourceFile {
-            highlightedSourceLine = activeSourceLine
-        } else {
-            highlightedSourceLine = nil
-        }
-        Task {
-            await syncWorkspaceToSourceFile(
-                path: tab.path,
-                line: tab.path == self.pcSourceFile ? self.activeSourceLine : nil
-            )
-        }
-    }
-
-    /// Loads disassembly (plus branch/call context) for the given source file without disturbing the Hex Dump.
-    public func syncWorkspaceToSourceFile(path: String, line: Int? = nil) async {
-        guard let backend, status.isConnected else { return }
-        guard needsDisassembly else {
-            disassemblyStale = true
-            return
-        }
-
-        if path == pcSourceFile, let pc = activePC, line == nil || line == activeSourceLine {
-            selectedDisasmAddress = pc
-            await refreshDisassembly(around: pc)
-            return
-        }
-
-        let targetLine = max(1, line ?? 1)
-        let limit = includeRelatedDisassembly ? 256 : 128
-        if let items = try? await backend.disassemble(
-            range: .sourceFile(path: path, line: targetLine, instructionLimit: limit),
-            mode: disassemblyMode
-        ), !items.isEmpty {
-            await applyDisassemblyWithContext(primaryItems: items)
-
-            let anchorIns: DisassemblyInstruction? = {
-                if let target = line {
-                    for item in self.disassemblyItems {
-                        if case .instruction(let ins) = item.kind, ins.sourceLine == target {
-                            return ins
-                        }
-                    }
-                }
-                for item in self.disassemblyItems {
-                    if case .instruction(let ins) = item.kind {
-                        return ins
-                    }
-                }
-                return nil
-            }()
-
-            if let ins = anchorIns {
-                selectedDisasmAddress = ins.address
-            }
-        }
-    }
-
-    public func closeSourceTab(path: String) {
-        guard let idx = openSourceTabs.firstIndex(where: { $0.path == path }) else { return }
-        openSourceTabs.remove(at: idx)
-        if activeSourceFile == path {
-            if openSourceTabs.isEmpty {
-                activeSourceFile = nil
-                activeSourceLines = []
-                highlightedSourceLine = nil
-            } else {
-                let nextIdx = min(idx, openSourceTabs.count - 1)
-                selectSourceTab(path: openSourceTabs[nextIdx].path)
-            }
-        }
-    }
-
-    private func loadSourceFile(location: SourceLocation, isActivePC: Bool = false) async {
-        // Fast path: already open in a tab
-        if let existing = openSourceTabs.first(where: {
-            $0.path == location.fullPath || location.matches(filePath: $0.path)
-        }) {
-            activeSourceFile = existing.path
-            activeSourceLines = existing.lines
-            activeSourceMissingPath = nil
-            if isActivePC { pcSourceFile = existing.path }
-            return
-        }
-
-        if let loaded = await sourceCache.lines(
-            for: location.fullPath,
-            relativeFile: location.file,
-            searchRoots: sourceSearchRoots,
-            backend: backend
-        ) {
-            let tab = OpenSourceTab(path: loaded.resolvedPath, lines: loaded.lines)
-            if !openSourceTabs.contains(where: { $0.path == tab.path }) {
-                openSourceTabs.append(tab)
-            }
-            activeSourceFile = tab.path
-            activeSourceLines = tab.lines
-            activeSourceMissingPath = nil
-            if isActivePC { pcSourceFile = tab.path }
-            if !availableSourceFiles.contains(tab.path) {
-                availableSourceFiles.append(tab.path)
-            }
-        } else {
-            activeSourceFile = location.fullPath
-            activeSourceLines = []
-            activeSourceMissingPath = location.fullPath
-            if isActivePC { pcSourceFile = location.fullPath }
-        }
-    }
-
-    // MARK: - Event Pump & Helpers
+    // MARK: - Event Pump
 
     private func startEventPump(for backend: any DebuggerBackend) {
         eventPumpTask?.cancel()
@@ -1539,44 +535,64 @@ public final class DebugStore {
             }
             selectedFrameIndex = 0
             // Launch refresh without blocking the event pump so exit/disconnect events are handled immediately.
-            let shouldForceFull = memoryRegions.isEmpty
+            let shouldForceFull = memory.regions.isEmpty
             Task { [weak self] in
                 await self?.refreshAll(forceFull: shouldForceFull)
             }
         case .threadsChanged(let list):
             threads = list
         case .breakpointsChanged(let list):
-            breakpoints = list
+            breakpoints.items = list
         case .consoleOutput(let stream, let text):
-            appendConsole(stream, text)
+            log(stream, text)
         case .disconnected(let reason):
             refreshTask?.cancel()
             status = .disconnected
-            if let reason { appendConsole(.log, "\(reason)\n") }
+            if let reason { log(.log, "\(reason)\n") }
         case .error(let msg):
-            appendConsole(.log, "Error: \(msg)\n")
+            log(.log, "Error: \(msg)\n")
         case .symbolsLoaded(let mod):
-            appendConsole(.log, "Loaded symbols: \(mod.name)\n")
+            log(.log, "Loaded symbols: \(mod.name)\n")
+        }
+    }
+}
+
+// MARK: - DebugSession
+
+extension DebugStore: DebugSession {
+    var registerValues: [RegisterValue] { registers.values }
+    var topFrameLocation: SourceLocation? { stackFrames.first?.location }
+    var referencedSourcePaths: [String] {
+        stackFrames.compactMap { $0.location?.fullPath } + breakpoints.items.compactMap { $0.location?.fullPath }
+    }
+
+    func beginLoading(_ label: String) -> UUID {
+        let token = UUID()
+        loadCompleteTask?.cancel()
+        showLoadCompleteFlash = false
+        activeLoadOps.append((token, label))
+        return token
+    }
+
+    /// Ends a load; when nothing else is loading, flashes "Loaded" for 1.2 s.
+    func endLoading(_ token: UUID) {
+        activeLoadOps.removeAll { $0.id == token }
+        if activeLoadOps.isEmpty {
+            showLoadCompleteFlash = true
+            loadCompleteTask?.cancel()
+            loadCompleteTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                guard !Task.isCancelled else { return }
+                self?.showLoadCompleteFlash = false
+            }
         }
     }
 
-    private func appendConsole(_ stream: ConsoleStream, _ text: String) {
-        guard let pipeline = logPipeline else { return }
-        let now = Date()
-        Task.detached(priority: .utility) {
-            await pipeline.enqueue(stream: stream, text: text, timestamp: now)
-        }
+    func log(_ stream: ConsoleStream, _ text: String) {
+        console.append(stream, text)
     }
 
-    private func appendFormattedConsoleLines(_ batch: [ConsoleLine]) {
-        guard !batch.isEmpty else { return }
-        consoleLines.append(contentsOf: batch)
-        if consoleLines.count > 2000 {
-            consoleLines.removeFirst(consoleLines.count - 2000)
-        }
-    }
-
-    private func runBackendAction(_ operation: @escaping @MainActor (any DebuggerBackend) async throws -> Void) {
+    func runBackendAction(_ operation: @escaping @MainActor (any DebuggerBackend) async throws -> Void) {
         guard let backend else { return }
         Task {
             let loadToken = self.beginLoading("Requesting…")
@@ -1584,7 +600,7 @@ public final class DebugStore {
             do {
                 try await operation(backend)
             } catch {
-                self.appendConsole(.log, "Error: \(error.localizedDescription)\n")
+                self.log(.log, "Error: \(error.localizedDescription)\n")
             }
         }
     }

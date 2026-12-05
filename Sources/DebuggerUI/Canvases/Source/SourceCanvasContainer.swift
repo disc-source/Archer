@@ -14,21 +14,21 @@ public struct SourceCanvasContainer: View {
     public var body: some View {
         SourceCanvasView(
             model: .make(
-                activeFile: store.activeSourceFile,
-                pcFile: store.pcSourceFile,
-                lines: store.activeSourceLines,
-                pcLine: store.activeSourceLine,
-                highlightedLine: store.highlightedSourceLine,
-                breakpoints: store.breakpoints,
-                disassembly: store.disassemblyItems,
-                locals: store.locals,
+                activeFile: store.source.activeFile,
+                pcFile: store.source.pcFile,
+                lines: store.source.activeLines,
+                pcLine: store.source.activeLine,
+                highlightedLine: store.source.highlightedLine,
+                breakpoints: store.breakpoints.items,
+                disassembly: store.disassembly.items,
+                locals: store.variables.locals,
                 isPaused: store.status.isPaused,
                 activePC: store.activePC,
                 frameIndex: store.selectedFrameIndex,
                 threadID: store.currentThreadID
             ),
             onAction: { store.handle($0) },
-            evaluateHover: { expr in await store.evaluateHover(expression: expr) }
+            evaluateHover: { expr in await store.variables.evaluateHover(expression: expr) }
         )
     }
 }
@@ -38,13 +38,13 @@ extension DebugStore {
     public func handle(_ action: SourceCanvasAction) {
         switch action {
         case .toggleBreakpoint(let line):
-            if let file = activeSourceFile {
-                toggleSourceBreakpoint(file: file, line: line)
+            if let file = source.activeFile {
+                breakpoints.toggle(file: file, line: line)
             }
         case .selectLine(let line):
             selectSourceLine(line)
         case .addWatch(let expression):
-            addWatch(expression: expression)
+            variables.addWatch(expression: expression)
         }
     }
 }

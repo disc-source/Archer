@@ -13,17 +13,17 @@ public struct DisassemblyCanvasContainer: View {
     public var body: some View {
         DisassemblyCanvasView(
             model: .make(
-                items: store.disassemblyItems,
-                branchArrows: store.branchArrows,
+                items: store.disassembly.items,
+                branchArrows: store.disassembly.branchArrows,
                 activePC: store.activePC,
-                selectedAddress: store.selectedDisasmAddress,
-                highlightedSourceLine: store.highlightedSourceLine,
-                highlightedToken: store.highlightedToken,
-                breakpoints: store.breakpoints,
-                registers: store.registers,
-                visibleColumns: store.visibleDisassemblyColumns,
+                selectedAddress: store.disassembly.selectedAddress,
+                highlightedSourceLine: store.source.highlightedLine,
+                highlightedToken: store.disassembly.highlightedToken,
+                breakpoints: store.breakpoints.items,
+                registers: store.registers.values,
+                visibleColumns: store.disassembly.visibleColumns,
                 architecture: store.architecture,
-                syntax: store.disassemblySyntax,
+                syntax: store.disassembly.syntax,
                 capabilities: store.capabilities
             ),
             onAction: { store.handle($0) }
@@ -35,24 +35,15 @@ extension DebugStore {
     /// Routes intents emitted by `DisassemblyCanvasView`.
     public func handle(_ action: DisassemblyCanvasAction) {
         switch action {
-        case .selectInstruction(let ins):
-            selectDisassemblyInstruction(ins)
-        case .toggleBreakpoint(let address):
-            toggleAddressBreakpoint(address: address)
-        case .highlightToken(let token):
-            highlightedToken = token
-        case .followAddress(let address):
-            followInDisassembly(address)
-        case .runToAddress(let address):
-            runToAddress(address)
-        case .setProgramCounter(let address):
-            setProgramCounter(address)
-        case .followInHex(let address):
-            followInHex(address)
-        case .toggleColumn(let column):
-            toggleDisassemblyColumn(column)
-        case .resetColumns:
-            resetDisassemblyColumns()
+        case .selectInstruction(let ins): selectDisassemblyInstruction(ins)
+        case .toggleBreakpoint(let address): breakpoints.toggle(address: address)
+        case .highlightToken(let token): disassembly.highlight(token: token)
+        case .followAddress(let address): followInDisassembly(address)
+        case .runToAddress(let address): runToAddress(address)
+        case .setProgramCounter(let address): setProgramCounter(address)
+        case .followInHex(let address): followInHex(address)
+        case .toggleColumn(let column): disassembly.toggleColumn(column)
+        case .resetColumns: disassembly.resetColumns()
         }
     }
 }

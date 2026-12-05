@@ -12,24 +12,20 @@ public struct BreakpointsPanelContainer: View {
 
     public var body: some View {
         BreakpointsPanel(
-            model: .make(breakpoints: store.breakpoints),
-            onAction: { store.handle($0) }
+            model: .make(breakpoints: store.breakpoints.items),
+            onAction: { store.breakpoints.handle($0) }
         )
     }
 }
 
-extension DebugStore {
+extension BreakpointsStore {
     /// Routes intents emitted by `BreakpointsPanel`.
     public func handle(_ action: BreakpointsPanelAction) {
         switch action {
-        case .add(let spec):
-            addBreakpoint(spec)
-        case .remove(let id):
-            removeBreakpoint(id: id)
-        case .setEnabled(let id, let enabled):
-            setBreakpointEnabled(id: id, enabled: enabled)
-        case .setCondition(let id, let condition):
-            setBreakpointCondition(id: id, condition: condition)
+        case .add(let spec): add(spec)
+        case .remove(let id): remove(id: id)
+        case .setEnabled(let id, let enabled): setEnabled(id: id, enabled: enabled)
+        case .setCondition(let id, let condition): setCondition(id: id, condition: condition)
         }
     }
 }

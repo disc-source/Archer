@@ -13,12 +13,12 @@ public struct StartupConnectionContainer: View {
 
     public var body: some View {
         StartupConnectionView(
-            form: .make(descriptors: store.registry.allDescriptors(), config: config, testResult: store.lastTestResult),
-            controls: ConnectionControlsModel(status: store.status, isTesting: store.isTestingConnection),
+            form: .make(descriptors: store.registry.allDescriptors(), config: config, testResult: store.connection.lastTestResult),
+            controls: ConnectionControlsModel(status: store.status, isTesting: store.connection.isTesting),
             config: $config,
             onAction: { store.handle($0) }
         )
-        .onAppear { config = store.connectionConfig }
+        .onAppear { config = store.connection.config }
     }
 }
 
@@ -33,14 +33,14 @@ public struct ConnectionSheetContainer: View {
 
     public var body: some View {
         ConnectionSheet(
-            form: .make(descriptors: store.registry.allDescriptors(), config: config, testResult: store.lastTestResult),
-            controls: ConnectionControlsModel(status: store.status, isTesting: store.isTestingConnection),
+            form: .make(descriptors: store.registry.allDescriptors(), config: config, testResult: store.connection.lastTestResult),
+            controls: ConnectionControlsModel(status: store.status, isTesting: store.connection.isTesting),
             config: $config,
             onAction: { store.handle($0) }
         )
         .onAppear {
-            config = store.connectionConfig
-            store.lastTestResult = nil
+            config = store.connection.config
+            store.connection.clearTestResult()
         }
     }
 }
@@ -51,7 +51,7 @@ extension DebugStore {
     public func handle(_ action: ConnectionAction) {
         switch action {
         case .test(let config):
-            Task { await testConnection(config: config) }
+            Task { await connection.test(config) }
         case .connect(let config):
             isConnectionSheetPresented = false
             Task { await connect(config: config) }
@@ -61,7 +61,7 @@ extension DebugStore {
         case .dismiss:
             isConnectionSheetPresented = false
         case .clearTestResult:
-            lastTestResult = nil
+            connection.clearTestResult()
         }
     }
 }

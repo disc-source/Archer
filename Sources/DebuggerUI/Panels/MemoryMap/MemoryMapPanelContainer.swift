@@ -12,7 +12,7 @@ public struct MemoryMapPanelContainer: View {
 
     public var body: some View {
         MemoryMapPanel(
-            model: .make(regions: store.memoryRegions),
+            model: .make(regions: store.memory.regions),
             onAction: { store.handle($0) }
         )
     }

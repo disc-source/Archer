@@ -16,28 +16,25 @@ public struct ConsolePanelContainer: View {
     public var body: some View {
         ConsolePanel(
             model: .make(
-                lines: store.consoleLines,
+                lines: store.console.lines,
                 filter: filter,
                 prettyPrint: prettyPrint,
                 supportsMonitor: store.capabilities.contains(.monitorCommands)
             ),
             filter: $filter,
             prettyPrint: $prettyPrint,
-            onAction: { store.handle($0) }
+            onAction: { store.console.handle($0) }
         )
     }
 }
 
-extension DebugStore {
+extension ConsoleStore {
     /// Routes intents emitted by `ConsolePanel`.
     public func handle(_ action: ConsolePanelAction) {
         switch action {
-        case .execute(let command, .debugger):
-            executeConsole(command)
-        case .execute(let command, .monitor):
-            executeMonitor(command)
-        case .clear:
-            consoleLines.removeAll()
+        case .execute(let command, .debugger): execute(command)
+        case .execute(let command, .monitor): executeMonitor(command)
+        case .clear: clear()
         }
     }
 }

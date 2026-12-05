@@ -55,8 +55,10 @@ gdb-ui/
 │   │
 │   └── DebuggerUI/                   # Depends ONLY on DebuggerCore (SwiftUI + AppKit)
 │       ├── State/
-│       │   ├── DebugStore.swift              # @Observable @MainActor UI view-model
-│       │   └── WorkspaceLayoutState.swift    # Perspectives (Cmd+1/2/3), splits, selection sync
+│       │   ├── DebugStore.swift              # @Observable @MainActor session core: lifecycle, execution, navigation, tiered refresh
+│       │   ├── DebugSession.swift            # Narrow protocol feature stores use to reach the core
+│       │   ├── SessionModels.swift           # SessionStatus, WorkspacePerspective, BottomDrawerTab
+│       │   └── Features/                     # One @Observable store per domain (Breakpoints, Variables, Source, …)
 │       ├── Shell/                            # SwiftUI: MainWindow, Toolbar, CommandPalette, Popovers
 │       ├── Panels/                           # SwiftUI: Registers, Locals, CallStack, Threads, BPs, Console
 │       └── Canvases/                         # AppKit (NSView + CoreText/CoreGraphics)
@@ -281,14 +283,24 @@ sequenceDiagram
 ## 5. Frontend UI Component Tree & AppKit/SwiftUI Architecture
 
 ### State Ownership (`DebugStore`)
-A single `@Observable @MainActor final class DebugStore` exposes granular sub-stores so SwiftUI only re-renders the exact panel whose data changed:
-* `session: SessionState` (`.disconnected`, `.connecting`, `.running`, `.paused(StopInfo)`, `.faulted(FaultSummary)`)
-* `navigation: NavigationState` (`activeFile`, `activeSourceLine`, `activeDisasmAddress`, `selectedAddress`, `hoveredToken`, `history: NavigationHistory`)
-* `registers: RegisterStore` (grouped banks + `changedIDs: Set<String>`)
-* `disassembly: DisassemblyStore` (instructions + computed `BranchTrackLayout` jump arrows + source-line-to-PC index)
-* `variables: VariableStore` (locals + watches + `changedHandles`)
-* `memory: MemoryStore` (multiple Hex tabs, each with `baseAddress`, `lockExpression: String?`, `memorySpace: .virtual | .physical`, `format`, sparse page cache + diff mask)
-* `layout: WorkspaceLayoutState` (`perspective: .source | .hybrid | .reversing`, visible panels, split ratios, torn-off windows)
+`DebugStore` (`@Observable @MainActor`) is the session core. It owns the backend, the event pump, session status,
+execution control, the execution context (PC, frames, threads, selected frame), navigation history, the workspace
+perspective / drawer tab, the activity indicator, and the tiered `refreshAll` that fetches only what visible views need.
+
+Domain state and domain-local actions live in feature stores it exposes (`State/Features/`):
+* `connection: ConnectionStore`: persisted connection config, "Test Connection" diagnostic
+* `console: ConsoleStore`: console lines (batched off the main actor), debugger / QEMU monitor commands
+* `breakpoints: BreakpointsStore`: breakpoint list and edits
+* `registers: RegistersStore`: register snapshot, changed names, register / flag writes
+* `variables: VariablesStore`: locals, watches, changed names, hover evaluation
+* `disassembly: DisassemblyStore`: listing + branch arrows, mode / syntax / columns, selection and token highlight
+* `memory: MemoryStore`: hex dump (base, lock expression, space, diff), stack memory, memory map, value-inspector bytes
+* `source: SourceStore`: open tabs, file browser list, search roots, active / PC / highlighted lines
+
+Feature stores reach the core only through the `DebugSession` protocol (backend, status, PC, frame, loading indicator,
+console logging, `refreshAll`, source → disassembly sync) and never call each other; cross-feature work such as
+`selectFrame`, `selectSourceLine` or `followInHex` is coordinated by `DebugStore`. Each panel container routes its
+actions with a `handle(_:)` on the feature store it belongs to, or on `DebugStore` when they span features.
 
 ### Component Hierarchy (SwiftUI Shell ↔ AppKit Canvases)
 
