@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import DebuggerCore
 
 /// AppKit-backed virtualized 16-byte Hex & ASCII dump view with diff glow and byte selection.

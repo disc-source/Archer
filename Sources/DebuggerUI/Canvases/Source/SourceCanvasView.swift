@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import DebuggerCore
 
 /// AppKit-backed virtualized source code canvas with gutter breakpoints, synced highlight,

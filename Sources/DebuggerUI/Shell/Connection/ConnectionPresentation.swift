@@ -1,4 +1,3 @@
-import Foundation
 import DebuggerCore
 
 /// One selectable backend card in the connection form.

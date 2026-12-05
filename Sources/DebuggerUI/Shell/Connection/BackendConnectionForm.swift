@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import DebuggerCore
 
 /// Shared form: backend selection, backend-specific configuration, and connection diagnostics.

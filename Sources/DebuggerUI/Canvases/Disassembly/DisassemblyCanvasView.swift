@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import DebuggerCore
 
 /// AppKit-backed OllyDbg/x64dbg-style Disassembly canvas with sticky resizable column headers,

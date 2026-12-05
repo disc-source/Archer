@@ -1,5 +1,4 @@
 import SwiftUI
-import DebuggerCore
 
 /// Source pane chrome: header, open-file tabs, and either the canvas or an empty state.
 ///

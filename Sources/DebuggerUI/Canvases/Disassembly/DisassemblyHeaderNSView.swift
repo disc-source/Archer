@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import DebuggerCore
 
 // MARK: - Sticky Resizable Column Header View

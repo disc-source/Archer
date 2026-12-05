@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// Files button (+ browser popover), current file title, and PC line.
 struct SourcePaneHeader: View {

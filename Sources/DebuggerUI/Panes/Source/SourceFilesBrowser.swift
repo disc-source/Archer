@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// Popover listing known source files with a filter field and an "Open File…" panel.
 struct SourceFilesBrowser: View {

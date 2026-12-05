@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import DebuggerCore
 
 /// Title, function badge, Context / PC buttons, syntax & mode pickers, and Columns popover.

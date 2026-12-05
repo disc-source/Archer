@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// Segmented-style tab strip for the bottom drawer.
 public struct BottomDrawerTabBar: View {

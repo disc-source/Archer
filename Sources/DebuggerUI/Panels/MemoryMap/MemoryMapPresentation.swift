@@ -1,4 +1,3 @@
-import Foundation
 import DebuggerCore
 
 /// Display-ready data for one memory-map region row.

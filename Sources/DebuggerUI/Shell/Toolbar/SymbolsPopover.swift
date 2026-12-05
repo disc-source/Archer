@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import DebuggerCore
 
 /// "Load / Relocate Symbols" form (add-symbol-file).

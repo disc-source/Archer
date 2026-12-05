@@ -1,4 +1,3 @@
-import Foundation
 import DebuggerCore
 
 /// Complete input for the disassembly pane header (the canvas has its own model).

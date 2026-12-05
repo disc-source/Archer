@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// Placeholder shown instead of the canvas: missing local file, or nothing open yet.
 struct SourceEmptyState: View {

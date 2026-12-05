@@ -1,5 +1,4 @@
 import SwiftUI
-import DebuggerCore
 
 /// Pure view: renders a `CallStackAndCoresPanelModel` and reports `CallStackAndCoresPanelAction`s.
 public struct CallStackAndCoresPanel: View {

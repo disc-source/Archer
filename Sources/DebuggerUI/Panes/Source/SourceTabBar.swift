@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// Horizontally scrolling bar of open source files.
 struct SourceTabBar: View {

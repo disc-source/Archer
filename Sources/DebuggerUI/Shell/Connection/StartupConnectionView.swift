@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import DebuggerCore
 
 /// Full-window startup launcher shown when disconnected: pick a backend, test, then connect.

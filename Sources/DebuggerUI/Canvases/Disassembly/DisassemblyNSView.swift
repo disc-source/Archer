@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 import DebuggerCore
 
 // MARK: - Virtualized Disassembly Canvas
