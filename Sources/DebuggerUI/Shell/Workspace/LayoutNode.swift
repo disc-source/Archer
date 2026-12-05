@@ -1,4 +1,5 @@
 import CoreGraphics
+import DebuggerCore
 
 /// Split direction: `.horizontal` lays children side by side (`HSplitView`),
 /// `.vertical` stacks them top to bottom (`VSplitView`).
@@ -67,22 +68,33 @@ public indirect enum LayoutNode: Codable, Hashable, Sendable {
         }
     }
 
-    /// The selected tab of a group: the one in `activeTabs` if the group holds it, else the first.
+    /// A group's tabs the backend supports.
+    public static func availableTabs(_ tabs: [WorkspaceComponent], capabilities: BackendCapabilities) -> [WorkspaceComponent] {
+        tabs.filter { $0.isAvailable(with: capabilities) }
+    }
+
+    /// The selected tab of a group: the one in `activeTabs` if the group shows it, else the first.
+    /// `tabs` are the tabs shown (see `availableTabs`).
     public static func activeTab(of tabs: [WorkspaceComponent], groupID: String,
                                  activeTabs: [String: WorkspaceComponent]) -> WorkspaceComponent? {
         if let chosen = activeTabs[groupID], tabs.contains(chosen) { return chosen }
         return tabs.first
     }
 
-    /// Components on screen: every standalone one plus the selected tab of each group.
-    public func visibleComponents(activeTabs: [String: WorkspaceComponent]) -> Set<WorkspaceComponent> {
+    /// Components on screen: every standalone one plus the selected tab of each group, among
+    /// the tabs `capabilities` allow.
+    public func visibleComponents(activeTabs: [String: WorkspaceComponent],
+                                  capabilities: BackendCapabilities) -> Set<WorkspaceComponent> {
         switch self {
         case .component(let component, _):
             return [component]
         case .split(_, let children, _):
-            return children.reduce(into: []) { $0.formUnion($1.visibleComponents(activeTabs: activeTabs)) }
+            return children.reduce(into: []) {
+                $0.formUnion($1.visibleComponents(activeTabs: activeTabs, capabilities: capabilities))
+            }
         case .tabs(let id, let components, _):
-            return Self.activeTab(of: components, groupID: id, activeTabs: activeTabs).map { [$0] } ?? []
+            let shown = Self.availableTabs(components, capabilities: capabilities)
+            return Self.activeTab(of: shown, groupID: id, activeTabs: activeTabs).map { [$0] } ?? []
         }
     }
 

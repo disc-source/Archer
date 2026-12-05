@@ -327,7 +327,7 @@ flowchart TB
     subgraph Bottom ["Bottom Drawer (Tabbed)"]
         Hex["HexGridView (AppKit NSView)\nMulti-Tab · Lock-to-Reg · Virt/Phys Toggle · Inline Edit"]
         SP["StackCanvasView (AppKit NSView)\nSP-Anchored · Return Addr Badges"]
-        Con["ConsoleView (SwiftUI/NSTextView)\nGDB CLI + QEMU Monitor Tab"]
+        Con["ConsolePanel + QemuMonitorPanel (SwiftUI)\nGDB CLI · QEMU Monitor (own drawer tab)"]
         BPs["BreakpointsAndMapPanel (SwiftUI)\nSW/HW BPs · Watchpoints · Memory Map"]
     end
 

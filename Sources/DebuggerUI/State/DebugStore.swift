@@ -64,7 +64,7 @@ public final class DebugStore {
 
     /// Data needed by the components on screen.
     private var visibleNeeds: Set<WorkspaceData> {
-        perspectives.visibleComponents(workspace).reduce(into: []) { $0.formUnion($1.dataNeeds) }
+        perspectives.visibleComponents(workspace, capabilities: capabilities).reduce(into: []) { $0.formUnion($1.dataNeeds) }
     }
     private var needsDisassembly: Bool { visibleNeeds.contains(.disassembly) }
     private var needsRegisters: Bool { visibleNeeds.contains(.registers) }

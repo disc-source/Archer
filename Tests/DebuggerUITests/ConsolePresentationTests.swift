@@ -11,36 +11,27 @@ final class ConsolePresentationTests: XCTestCase {
     ]
 
     private func streams(_ filter: ConsoleStreamFilter) -> [ConsoleStream] {
-        ConsolePanelModel.make(lines: lines, filter: filter, prettyPrint: true, supportsMonitor: false).rows.map(\.stream)
+        ConsolePanelModel.make(lines: lines, filter: filter, prettyPrint: true).rows.map(\.stream)
     }
 
-    func testStreamFilters() {
-        XCTAssertEqual(streams(.all), [.debugger, .monitor, .target, .log])
-        XCTAssertEqual(streams(.debugger), [.debugger, .monitor])
+    func testStreamFiltersNeverShowMonitorTraffic() {
+        XCTAssertEqual(streams(.all), [.debugger, .target, .log])
+        XCTAssertEqual(streams(.debugger), [.debugger])
         XCTAssertEqual(streams(.target), [.target])
         XCTAssertEqual(streams(.logs), [.log])
     }
 
     func testPrettyPrintSelectsSpansAndKeepsIDs() {
-        let pretty = ConsolePanelModel.make(lines: lines, filter: .all, prettyPrint: true, supportsMonitor: false)
-        let compact = ConsolePanelModel.make(lines: lines, filter: .all, prettyPrint: false, supportsMonitor: false)
+        let pretty = ConsolePanelModel.make(lines: lines, filter: .all, prettyPrint: true)
+        let compact = ConsolePanelModel.make(lines: lines, filter: .all, prettyPrint: false)
         XCTAssertEqual(pretty.rows.first?.spans.map(\.text), ["d-pretty"])
         XCTAssertEqual(compact.rows.first?.spans.map(\.text), ["d-compact"])
-        XCTAssertEqual(pretty.rows.map(\.id), lines.map(\.id))
+        XCTAssertEqual(pretty.rows.map(\.id), lines.filter { $0.stream != .monitor }.map(\.id))
     }
 
-    func testMonitorShortcutsDependOnCapability() {
-        XCTAssertEqual(
-            ConsolePanelModel.make(lines: [], filter: .all, prettyPrint: true, supportsMonitor: true).monitorShortcuts,
-            ConsolePanelModel.defaultMonitorShortcuts
-        )
-        XCTAssertTrue(ConsolePanelModel.make(lines: [], filter: .all, prettyPrint: true, supportsMonitor: false).monitorShortcuts.isEmpty)
-    }
-
-    func testInputModePromptAndPlaceholder() {
-        XCTAssertEqual(ConsoleInputMode.debugger.prompt, "(gdb)")
-        XCTAssertEqual(ConsoleInputMode.monitor.prompt, "(qemu)")
-        XCTAssertEqual(ConsoleInputMode.debugger.placeholder, "Enter debugger command…")
-        XCTAssertEqual(ConsoleInputMode.monitor.placeholder, "Enter QEMU monitor command…")
+    func testPromptAndClearedStreams() {
+        XCTAssertEqual(ConsolePanelModel.prompt, "(gdb)")
+        XCTAssertEqual(ConsolePanelModel.placeholder, "Enter debugger command…")
+        XCTAssertFalse(ConsolePanelModel.streams.contains(.monitor))
     }
 }

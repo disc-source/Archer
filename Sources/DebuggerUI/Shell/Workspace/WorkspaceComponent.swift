@@ -1,4 +1,5 @@
 import Foundation
+import DebuggerCore
 
 /// Every pane and panel a perspective can place. `ComponentHost` maps each to its container.
 public enum WorkspaceComponent: String, CaseIterable, Codable, Identifiable, Sendable {
@@ -10,6 +11,7 @@ public enum WorkspaceComponent: String, CaseIterable, Codable, Identifiable, Sen
     case callStack
     case stack
     case console
+    case qemuMonitor
     case breakpoints
     case memoryMap
 
@@ -26,6 +28,7 @@ public enum WorkspaceComponent: String, CaseIterable, Codable, Identifiable, Sen
         case .callStack: return "Call Stack"
         case .stack: return "Stack"
         case .console: return "Console"
+        case .qemuMonitor: return "QEMU Monitor"
         case .breakpoints: return "Breakpoints"
         case .memoryMap: return "Memory Map"
         }
@@ -39,8 +42,21 @@ public enum WorkspaceComponent: String, CaseIterable, Codable, Identifiable, Sen
         case .hex: return [.hex]
         case .stack: return [.stack, .registers]   // the stack view is anchored at SP
         case .memoryMap: return [.memoryMap]
-        case .source, .localsAndWatches, .callStack, .console, .breakpoints: return []
+        case .source, .localsAndWatches, .callStack, .console, .qemuMonitor, .breakpoints: return []
         }
+    }
+
+    /// Backend features the component needs. Without them its tab is hidden; on its own it
+    /// shows why it is empty.
+    public var requiredCapabilities: BackendCapabilities {
+        switch self {
+        case .qemuMonitor: return .monitorCommands
+        default: return []
+        }
+    }
+
+    public func isAvailable(with capabilities: BackendCapabilities) -> Bool {
+        capabilities.isSuperset(of: requiredCapabilities)
     }
 }
 

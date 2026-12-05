@@ -1,7 +1,7 @@
 import Foundation
 import DebuggerCore
 
-/// Which console streams are visible.
+/// Which console streams are visible. QEMU monitor traffic has its own panel and never shows here.
 public enum ConsoleStreamFilter: String, CaseIterable, Identifiable, Sendable {
     case all = "All"
     case debugger = "Console"
@@ -12,32 +12,10 @@ public enum ConsoleStreamFilter: String, CaseIterable, Identifiable, Sendable {
 
     public func matches(_ stream: ConsoleStream) -> Bool {
         switch self {
-        case .all:      return true
-        case .debugger: return stream == .debugger || stream == .monitor
+        case .all:      return stream != .monitor
+        case .debugger: return stream == .debugger
         case .target:   return stream == .target
         case .logs:     return stream == .log
-        }
-    }
-}
-
-/// Where a typed command is sent.
-public enum ConsoleInputMode: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case debugger = "Debugger Console"
-    case monitor = "QEMU Monitor"
-
-    public var id: String { rawValue }
-
-    public var prompt: String {
-        switch self {
-        case .debugger: return "(gdb)"
-        case .monitor:  return "(qemu)"
-        }
-    }
-
-    public var placeholder: String {
-        switch self {
-        case .debugger: return "Enter debugger command…"
-        case .monitor:  return "Enter QEMU monitor command…"
         }
     }
 }
@@ -63,34 +41,28 @@ public struct ConsoleRowModel: Identifiable, Equatable, Sendable {
 /// Complete input for the console panel view.
 public struct ConsolePanelModel: Equatable, Sendable {
     public let rows: [ConsoleRowModel]
-    /// Quick QEMU monitor command buttons; empty when the backend has no monitor support.
-    public let monitorShortcuts: [String]
 
-    public static let defaultMonitorShortcuts = ["info mem", "info registers", "system_reset"]
-    public static let empty = ConsolePanelModel(rows: [], monitorShortcuts: [])
+    public static let prompt = "(gdb)"
+    public static let placeholder = "Enter debugger command…"
+    public static let empty = ConsolePanelModel(rows: [])
+    /// Streams the console shows, and clears.
+    public static let streams: Set<ConsoleStream> = [.debugger, .target, .log]
 
-    public init(rows: [ConsoleRowModel], monitorShortcuts: [String]) {
+    public init(rows: [ConsoleRowModel]) {
         self.rows = rows
-        self.monitorShortcuts = monitorShortcuts
     }
 
-    public static func make(
-        lines: [ConsoleLine],
-        filter: ConsoleStreamFilter,
-        prettyPrint: Bool,
-        supportsMonitor: Bool
-    ) -> ConsolePanelModel {
+    public static func make(lines: [ConsoleLine], filter: ConsoleStreamFilter, prettyPrint: Bool) -> ConsolePanelModel {
         ConsolePanelModel(
             rows: lines
                 .filter { filter.matches($0.stream) }
-                .map { ConsoleRowModel(line: $0, prettyPrint: prettyPrint) },
-            monitorShortcuts: supportsMonitor ? defaultMonitorShortcuts : []
+                .map { ConsoleRowModel(line: $0, prettyPrint: prettyPrint) }
         )
     }
 }
 
 /// User intents emitted by the console panel.
 public enum ConsolePanelAction: Hashable, Sendable {
-    case execute(command: String, mode: ConsoleInputMode)
+    case execute(command: String)
     case clear
 }

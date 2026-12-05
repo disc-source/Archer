@@ -36,7 +36,7 @@ extension DebugStore {
         case .toggleBytesColumn: disassembly.toggleColumn(.opcodes)
         case .resetColumns: disassembly.resetColumns()
         case .monitorInfoMem:
-            reveal(.console)
+            reveal(.qemuMonitor)
             console.executeMonitor("info mem")
         case .monitorSystemReset: console.executeMonitor("system_reset")
         case .connect: isConnectionSheetPresented = true

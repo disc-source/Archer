@@ -18,8 +18,7 @@ public struct ConsolePanelContainer: View {
             model: .make(
                 lines: store.console.lines,
                 filter: filter,
-                prettyPrint: prettyPrint,
-                supportsMonitor: store.capabilities.contains(.monitorCommands)
+                prettyPrint: prettyPrint
             ),
             filter: $filter,
             prettyPrint: $prettyPrint,
@@ -32,9 +31,8 @@ extension ConsoleStore {
     /// Routes intents emitted by `ConsolePanel`.
     public func handle(_ action: ConsolePanelAction) {
         switch action {
-        case .execute(let command, .debugger): execute(command)
-        case .execute(let command, .monitor): executeMonitor(command)
-        case .clear: clear()
+        case .execute(let command): execute(command)
+        case .clear: clear(ConsolePanelModel.streams)
         }
     }
 }

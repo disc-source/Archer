@@ -1,14 +1,20 @@
 import XCTest
+import DebuggerCore
 @testable import DebuggerUI
 
 final class WorkspaceLayoutTests: XCTestCase {
     private let registry = PerspectiveRegistry.standard
     private let drawer = PerspectiveRegistry.bottomDrawerID
-    private let drawerTabs: [WorkspaceComponent] = [.hex, .stack, .console, .breakpoints, .memoryMap]
+    private let drawerTabs: [WorkspaceComponent] = [.hex, .stack, .console, .qemuMonitor, .breakpoints, .memoryMap]
+    private let monitor: BackendCapabilities = [.monitorCommands]
+
+    private func visible(_ selection: WorkspaceSelection, _ capabilities: BackendCapabilities = [.monitorCommands]) -> Set<WorkspaceComponent> {
+        registry.visibleComponents(selection, capabilities: capabilities)
+    }
 
     private func needs(_ perspective: String, tab: WorkspaceComponent) -> Set<WorkspaceData> {
         let selection = WorkspaceSelection(perspectiveID: perspective, activeTabs: [drawer: tab])
-        return registry.visibleComponents(selection).reduce(into: []) { $0.formUnion($1.dataNeeds) }
+        return visible(selection).reduce(into: []) { $0.formUnion($1.dataNeeds) }
     }
 
     /// The data loaded for each built-in perspective and drawer tab matches the rules that were
@@ -40,13 +46,25 @@ final class WorkspaceLayoutTests: XCTestCase {
     }
 
     func testVisibleComponentsShowOnlyTheSelectedTab() {
-        let visible = registry.visibleComponents(WorkspaceSelection(perspectiveID: "source"))
-        XCTAssertEqual(visible, [.source, .localsAndWatches, .callStack, .hex])   // first tab by default
-        let console = registry.visibleComponents(WorkspaceSelection(perspectiveID: "source", activeTabs: [drawer: .console]))
+        XCTAssertEqual(visible(WorkspaceSelection(perspectiveID: "source")),
+                       [.source, .localsAndWatches, .callStack, .hex])   // first tab by default
+        let console = visible(WorkspaceSelection(perspectiveID: "source", activeTabs: [drawer: .console]))
         XCTAssertTrue(console.contains(.console))
         XCTAssertFalse(console.contains(.hex))
         // A selected tab the group doesn't hold falls back to the first.
         XCTAssertEqual(LayoutNode.activeTab(of: [.hex, .stack], groupID: "g", activeTabs: ["g": .console]), .hex)
+    }
+
+    func testTabsNeedingMissingCapabilitiesAreHidden() {
+        XCTAssertEqual(LayoutNode.availableTabs(drawerTabs, capabilities: []),
+                       [.hex, .stack, .console, .breakpoints, .memoryMap])
+        XCTAssertEqual(LayoutNode.availableTabs(drawerTabs, capabilities: monitor), drawerTabs)
+        // A selected tab the backend can't show falls back to the first one, which then loads its data.
+        let selection = WorkspaceSelection(perspectiveID: "source", activeTabs: [drawer: .qemuMonitor])
+        XCTAssertTrue(visible(selection, monitor).contains(.qemuMonitor))
+        XCTAssertEqual(visible(selection, []), [.source, .localsAndWatches, .callStack, .hex])
+        // On its own (not in a tab group) a component always shows, with its own empty state.
+        XCTAssertEqual(LayoutNode.component(.qemuMonitor).visibleComponents(activeTabs: [:], capabilities: []), [.qemuMonitor])
     }
 
     func testRevealSelectsTabOrSwitchesPerspective() {
@@ -60,9 +78,9 @@ final class WorkspaceLayoutTests: XCTestCase {
         // Not in the current perspective: the first one that has it (Source → Hybrid, as before).
         let source = WorkspaceSelection(perspectiveID: "source")
         XCTAssertEqual(registry.revealing(.disassembly, from: source).perspectiveID, "hybrid")
-        // Low-Level has no Console: switch to Source and select the Console tab.
-        XCTAssertEqual(registry.revealing(.console, from: WorkspaceSelection(perspectiveID: "low-level")),
-                       WorkspaceSelection(perspectiveID: "source", activeTabs: [drawer: .console]))
+        // Low-Level has no QEMU Monitor: switch to Source and select its tab.
+        XCTAssertEqual(registry.revealing(.qemuMonitor, from: WorkspaceSelection(perspectiveID: "low-level")),
+                       WorkspaceSelection(perspectiveID: "source", activeTabs: [drawer: .qemuMonitor]))
         // Hex is a pane in Low-Level: stay.
         let lowLevel = WorkspaceSelection(perspectiveID: "low-level")
         XCTAssertEqual(registry.revealing(.hex, from: lowLevel), lowLevel)
@@ -120,6 +138,6 @@ final class WorkspaceLayoutTests: XCTestCase {
         for component in WorkspaceComponent.allCases {
             XCTAssertFalse(component.title.isEmpty)
         }
-        XCTAssertEqual(drawerTabs.map(\.title), ["Hex Dump", "Stack", "Console", "Breakpoints", "Memory Map"])
+        XCTAssertEqual(drawerTabs.map(\.title), ["Hex Dump", "Stack", "Console", "QEMU Monitor", "Breakpoints", "Memory Map"])
     }
 }

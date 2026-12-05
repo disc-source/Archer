@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import DebuggerCore
 
-/// Debugger console output and the debugger / QEMU monitor command line.
+/// Debugger console and QEMU monitor output, and their command lines.
 @Observable
 @MainActor
 public final class ConsoleStore {
@@ -46,6 +46,11 @@ public final class ConsoleStore {
 
     public func clear() {
         lines.removeAll()
+    }
+
+    /// Removes the lines of `streams` only (the Console and QEMU Monitor panels clear their own).
+    public func clear(_ streams: Set<ConsoleStream>) {
+        lines.removeAll { streams.contains($0.stream) }
     }
 
     /// Runs a debugger console command, echoing it and its output.

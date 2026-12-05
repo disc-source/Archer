@@ -67,6 +67,7 @@ public struct ComponentHost: View {
         case .callStack: CallStackAndCoresPanelContainer(store: store)
         case .stack: StackViewPanelContainer(store: store)
         case .console: ConsolePanelContainer(store: store)
+        case .qemuMonitor: QemuMonitorPanelContainer(store: store)
         case .breakpoints: BreakpointsPanelContainer(store: store)
         case .memoryMap: MemoryMapPanelContainer(store: store)
         }

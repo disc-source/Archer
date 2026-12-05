@@ -1,4 +1,5 @@
 import Foundation
+import DebuggerCore
 
 /// A named workspace layout: which components show, and where.
 public struct PerspectiveDescriptor: Identifiable, Hashable, Sendable {
@@ -86,9 +87,10 @@ public struct PerspectiveRegistry: Sendable {
         }
     }
 
-    /// Components on screen for `selection`.
-    public func visibleComponents(_ selection: WorkspaceSelection) -> Set<WorkspaceComponent> {
-        descriptor(id: selection.perspectiveID)?.layout.visibleComponents(activeTabs: selection.activeTabs) ?? []
+    /// Components on screen for `selection` with a backend offering `capabilities`.
+    public func visibleComponents(_ selection: WorkspaceSelection, capabilities: BackendCapabilities) -> Set<WorkspaceComponent> {
+        descriptor(id: selection.perspectiveID)?.layout
+            .visibleComponents(activeTabs: selection.activeTabs, capabilities: capabilities) ?? []
     }
 
     /// `selection` changed to bring `component` on screen: its tab is selected if the current
@@ -116,10 +118,10 @@ public struct PerspectiveRegistry: Sendable {
 extension PerspectiveRegistry {
     public static let bottomDrawerID = "drawer"
 
-    /// Hex / Stack / Console / Breakpoints / Memory Map, shared by the source perspectives.
+    /// Hex / Stack / Console / QEMU Monitor / Breakpoints / Memory Map, shared by the source perspectives.
     public static let bottomDrawer = LayoutNode.tabs(
         id: bottomDrawerID,
-        [.hex, .stack, .console, .breakpoints, .memoryMap],
+        [.hex, .stack, .console, .qemuMonitor, .breakpoints, .memoryMap],
         size: SizeHints(minHeight: 180, idealHeight: 230)
     )
 
