@@ -2,47 +2,29 @@ import SwiftUI
 import AppKit
 import DebuggerCore
 
-/// AppKit-backed virtualized source code canvas with gutter breakpoints, synced highlight, inline ghost values, and variable hover inspection.
+/// AppKit-backed virtualized source code canvas with gutter breakpoints, synced highlight,
+/// inline ghost values, and variable hover inspection.
+///
+/// Pure view: renders a `SourceCanvasModel` and reports `SourceCanvasAction`s. Hover values are
+/// fetched through `evaluateHover`, an async request/response that the canvas debounces and caches
+/// per `hoverContextKey`.
 public struct SourceCanvasView: NSViewRepresentable {
-    public let filePath: String
-    public let lines: [String]
-    public let activeLine: Int?
-    public let highlightedLine: Int?
-    public let breakpointLines: Set<Int>
-    public let inlineValues: [Int: String]
-    public let isHoverEnabled: Bool
-    public let hoverContextKey: String
-    public let onToggleBreakpoint: (Int) -> Void
-    public let onSelectLine: (Int) -> Void
-    public let onEvaluateHover: ((String) async -> EvalResult?)?
-    public let onAddWatch: ((String) -> Void)?
+    public let model: SourceCanvasModel
+    public let onAction: (SourceCanvasAction) -> Void
+    public let evaluateHover: ((String) async -> EvalResult?)?
+    /// Whether the context menu offers "Add Watch".
+    public let canAddWatch: Bool
 
     public init(
-        filePath: String,
-        lines: [String],
-        activeLine: Int?,
-        highlightedLine: Int?,
-        breakpointLines: Set<Int>,
-        inlineValues: [Int: String] = [:],
-        isHoverEnabled: Bool = false,
-        hoverContextKey: String = "",
-        onToggleBreakpoint: @escaping (Int) -> Void,
-        onSelectLine: @escaping (Int) -> Void,
-        onEvaluateHover: ((String) async -> EvalResult?)? = nil,
-        onAddWatch: ((String) -> Void)? = nil
+        model: SourceCanvasModel,
+        onAction: @escaping (SourceCanvasAction) -> Void,
+        evaluateHover: ((String) async -> EvalResult?)? = nil,
+        canAddWatch: Bool = true
     ) {
-        self.filePath = filePath
-        self.lines = lines
-        self.activeLine = activeLine
-        self.highlightedLine = highlightedLine
-        self.breakpointLines = breakpointLines
-        self.inlineValues = inlineValues
-        self.isHoverEnabled = isHoverEnabled
-        self.hoverContextKey = hoverContextKey
-        self.onToggleBreakpoint = onToggleBreakpoint
-        self.onSelectLine = onSelectLine
-        self.onEvaluateHover = onEvaluateHover
-        self.onAddWatch = onAddWatch
+        self.model = model
+        self.onAction = onAction
+        self.evaluateHover = evaluateHover
+        self.canAddWatch = canAddWatch
     }
 
     public func makeNSView(context: Context) -> NSScrollView {
@@ -53,35 +35,33 @@ public struct SourceCanvasView: NSViewRepresentable {
         scrollView.backgroundColor = NSColor(calibratedRed: 0.10, green: 0.11, blue: 0.13, alpha: 1.0)
 
         let canvas = SourceNSView()
-        canvas.onToggleBreakpoint = onToggleBreakpoint
-        canvas.onSelectLine = onSelectLine
-        canvas.onEvaluateHover = onEvaluateHover
-        canvas.onAddWatch = onAddWatch
+        canvas.onAction = onAction
+        canvas.evaluateHover = evaluateHover
+        canvas.canAddWatch = canAddWatch
         scrollView.documentView = canvas
         return scrollView
     }
 
     public func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let canvas = scrollView.documentView as? SourceNSView else { return }
-        let lineChanged = canvas.activeLine != activeLine
-        canvas.updateFile(path: filePath, lines: lines)
-        canvas.activeLine = activeLine
-        canvas.highlightedLine = highlightedLine
-        canvas.breakpointLines = breakpointLines
-        canvas.inlineValues = inlineValues
-        canvas.isHoverEnabled = isHoverEnabled
-        canvas.updateHoverContextKey(hoverContextKey)
-        canvas.onToggleBreakpoint = onToggleBreakpoint
-        canvas.onSelectLine = onSelectLine
-        canvas.onEvaluateHover = onEvaluateHover
-        canvas.onAddWatch = onAddWatch
+        let lineChanged = canvas.activeLine != model.activeLine
+        canvas.updateFile(path: model.filePath, lines: model.lines)
+        canvas.activeLine = model.activeLine
+        canvas.highlightedLine = model.highlightedLine
+        canvas.breakpointLines = model.breakpointLines
+        canvas.inlineValues = model.inlineValues
+        canvas.isHoverEnabled = model.isHoverEnabled
+        canvas.updateHoverContextKey(model.hoverContextKey)
+        canvas.onAction = onAction
+        canvas.evaluateHover = evaluateHover
+        canvas.canAddWatch = canAddWatch
 
         let minWidth = max(scrollView.contentSize.width, canvas.preferredContentWidth)
-        let height = max(scrollView.contentSize.height, CGFloat(max(lines.count, 1)) * canvas.rowHeight + 24)
+        let height = max(scrollView.contentSize.height, CGFloat(max(model.lines.count, 1)) * canvas.rowHeight + 24)
         canvas.frame = NSRect(x: 0, y: 0, width: minWidth, height: height)
         canvas.needsDisplay = true
 
-        if lineChanged, let line = activeLine, line > 0 {
+        if lineChanged, let line = model.activeLine, line > 0 {
             let targetY = CGFloat(line - 1) * canvas.rowHeight
             let visibleRect = scrollView.documentVisibleRect
             if targetY < visibleRect.minY + 40 || targetY > visibleRect.maxY - 60 {
@@ -121,15 +101,14 @@ final class SourceNSView: NSView {
             }
         }
     }
-    var onToggleBreakpoint: ((Int) -> Void)?
-    var onSelectLine: ((Int) -> Void)?
-    var onEvaluateHover: ((String) async -> EvalResult?)?
-    var onAddWatch: ((String) -> Void)?
+    var onAction: ((SourceCanvasAction) -> Void)?
+    var evaluateHover: ((String) async -> EvalResult?)?
+    var canAddWatch: Bool = true
 
     private var hoveredRow: Int?
     private var hoveredGutterRow: Int?
     private var highlightedCache: [Int: NSAttributedString] = [:]
-    private var contextMenuLine: Int?
+    private var contextMenu: SourceContextMenuModel?
     private var contextMenuExpression: String?
 
     private let codeFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
@@ -158,12 +137,12 @@ final class SourceNSView: NSView {
         highlightedCache.removeAll(keepingCapacity: true)
 
         // Scale gutter dynamically for 4+/5+ digit source files so line numbers never collide with PC arrow
-        let digits = max(3, String(max(1, newLines.count)).count)
+        let digits = SourceCanvasLayout.gutterDigitCount(lineCount: newLines.count)
         let digitWidth = ("8" as NSString).size(withAttributes: [.font: gutterFont]).width
         gutterWidth = ceil(22 + CGFloat(digits) * digitWidth + 16)
 
         // Compute horizontal scroll width from the longest line (capped reasonably for huge minified files)
-        let maxChars = min(400, newLines.reduce(0) { max($0, $1.count) })
+        let maxChars = SourceCanvasLayout.maxLineLength(newLines)
         let charWidth = ("M" as NSString).size(withAttributes: [.font: codeFont]).width
         preferredContentWidth = max(900, gutterWidth + codeLeftPadding + CGFloat(maxChars) * charWidth + 240)
     }
@@ -199,8 +178,7 @@ final class SourceNSView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        let row = Int(point.y / rowHeight)
-        let validRow = (row >= 0 && row < lines.count) ? row : nil
+        let validRow = SourceCanvasLayout.row(atY: point.y, rowHeight: rowHeight, lineCount: lines.count)
         let newGutterRow = (validRow != nil && point.x < gutterWidth) ? validRow : nil
 
         if hoveredRow != validRow || hoveredGutterRow != newGutterRow {
@@ -209,7 +187,7 @@ final class SourceNSView: NSView {
             needsDisplay = true
         }
 
-        guard isHoverEnabled, onEvaluateHover != nil else {
+        guard isHoverEnabled, evaluateHover != nil else {
             clearHover()
             return
         }
@@ -252,7 +230,7 @@ final class SourceNSView: NSView {
         }
 
         let capturedContextKey = hoverContextKey
-        let evaluator = onEvaluateHover
+        let evaluator = evaluateHover
         hoverTask = Task { @MainActor [weak self] in
             // Debounce fast cursor sweeps across code.
             try? await Task.sleep(nanoseconds: 160_000_000)
@@ -290,10 +268,10 @@ final class SourceNSView: NSView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let point = convert(event.locationInWindow, from: nil)
-        let row = Int(point.y / rowHeight)
-        guard row >= 0, row < lines.count else { return nil }
+        guard let row = SourceCanvasLayout.row(atY: point.y, rowHeight: rowHeight, lineCount: lines.count) else {
+            return nil
+        }
         let lineNum = row + 1
-        contextMenuLine = lineNum
 
         let codeOriginX = gutterWidth + codeLeftPadding
         if point.x >= codeOriginX,
@@ -304,22 +282,21 @@ final class SourceNSView: NSView {
             contextMenuExpression = nil
         }
 
-        let menu = NSMenu(title: "Source")
-        let hasBP = breakpointLines.contains(lineNum)
-        let bpItem = NSMenuItem(
-            title: hasBP ? "Remove Breakpoint (Line \(lineNum))" : "Add Breakpoint (Line \(lineNum))",
-            action: #selector(contextToggleBreakpoint),
-            keyEquivalent: ""
+        let model = SourceContextMenuModel(
+            line: lineNum,
+            hasBreakpoint: breakpointLines.contains(lineNum),
+            expression: contextMenuExpression,
+            canAddWatch: canAddWatch
         )
+        contextMenu = model
+
+        let menu = NSMenu(title: "Source")
+        let bpItem = NSMenuItem(title: model.breakpointTitle, action: #selector(contextToggleBreakpoint), keyEquivalent: "")
         bpItem.target = self
         menu.addItem(bpItem)
 
-        if let expr = contextMenuExpression, onAddWatch != nil {
-            let watchItem = NSMenuItem(
-                title: "Add Watch for \"\(expr)\"",
-                action: #selector(contextAddWatch),
-                keyEquivalent: ""
-            )
+        if let watchTitle = model.watchTitle {
+            let watchItem = NSMenuItem(title: watchTitle, action: #selector(contextAddWatch), keyEquivalent: "")
             watchItem.target = self
             menu.addItem(watchItem)
         }
@@ -333,19 +310,19 @@ final class SourceNSView: NSView {
     }
 
     @objc private func contextToggleBreakpoint() {
-        if let line = contextMenuLine {
-            onToggleBreakpoint?(line)
+        if let line = contextMenu?.line {
+            onAction?(.toggleBreakpoint(line: line))
         }
     }
 
     @objc private func contextAddWatch() {
         if let expr = contextMenuExpression {
-            onAddWatch?(expr)
+            onAction?(.addWatch(expression: expr))
         }
     }
 
     @objc private func contextCopyLine() {
-        guard let line = contextMenuLine, line >= 1, line <= lines.count else { return }
+        guard let line = contextMenu?.line, line >= 1, line <= lines.count else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(lines[line - 1], forType: .string)
     }
@@ -363,13 +340,13 @@ final class SourceNSView: NSView {
     override func mouseDown(with event: NSEvent) {
         clearHover()
         let point = convert(event.locationInWindow, from: nil)
-        let lineNumber = Int(point.y / rowHeight) + 1
-        guard lineNumber >= 1, lineNumber <= lines.count else { return }
+        guard let row = SourceCanvasLayout.row(atY: point.y, rowHeight: rowHeight, lineCount: lines.count) else { return }
+        let lineNumber = row + 1
 
         if point.x < gutterWidth {
-            onToggleBreakpoint?(lineNumber)
+            onAction?(.toggleBreakpoint(line: lineNumber))
         } else {
-            onSelectLine?(lineNumber)
+            onAction?(.selectLine(line: lineNumber))
         }
     }
 
@@ -513,8 +490,9 @@ final class SourceNSView: NSView {
     }
 
     private func drawHoverBubble(for hover: ActiveHover) {
+        let card = SourceHoverCardContent(result: hover.result)
         let content = NSMutableAttributedString()
-        content.append(NSAttributedString(string: hover.result.expression, attributes: [
+        content.append(NSAttributedString(string: card.expression, attributes: [
             .font: hoverBoldMonoFont,
             .foregroundColor: NSColor(calibratedRed: 0.46, green: 0.82, blue: 0.98, alpha: 1.0)
         ]))
@@ -522,21 +500,13 @@ final class SourceNSView: NSView {
             .font: hoverMonoFont,
             .foregroundColor: NSColor(white: 0.60, alpha: 1.0)
         ]))
-
-        let displayValue: String
-        if hover.result.value.count > 240 {
-            displayValue = String(hover.result.value.prefix(240)) + "…"
-        } else {
-            displayValue = hover.result.value
-        }
-        content.append(NSAttributedString(string: displayValue, attributes: [
+        content.append(NSAttributedString(string: card.value, attributes: [
             .font: hoverMonoFont,
             .foregroundColor: NSColor(calibratedRed: 0.56, green: 0.88, blue: 0.62, alpha: 1.0)
         ]))
 
-        if let deref = hover.result.dereferencedValue, !deref.isEmpty {
-            let trimmedDeref = deref.count > 240 ? String(deref.prefix(240)) + "…" : deref
-            content.append(NSAttributedString(string: "\n*\(hover.result.expression)", attributes: [
+        if let deref = card.dereferenced {
+            content.append(NSAttributedString(string: "\n*\(card.expression)", attributes: [
                 .font: hoverBoldMonoFont,
                 .foregroundColor: NSColor(calibratedRed: 0.98, green: 0.78, blue: 0.42, alpha: 1.0)
             ]))
@@ -544,14 +514,14 @@ final class SourceNSView: NSView {
                 .font: hoverMonoFont,
                 .foregroundColor: NSColor(white: 0.60, alpha: 1.0)
             ]))
-            content.append(NSAttributedString(string: trimmedDeref, attributes: [
+            content.append(NSAttributedString(string: deref, attributes: [
                 .font: hoverMonoFont,
                 .foregroundColor: NSColor(calibratedRed: 0.96, green: 0.88, blue: 0.64, alpha: 1.0)
             ]))
         }
 
-        if let addr = hover.result.address, !addr.isEmpty {
-            content.append(NSAttributedString(string: "\n&\(hover.result.expression)", attributes: [
+        if let addr = card.address {
+            content.append(NSAttributedString(string: "\n&\(card.expression)", attributes: [
                 .font: hoverTypeFont,
                 .foregroundColor: NSColor(white: 0.62, alpha: 1.0)
             ]))
@@ -561,7 +531,7 @@ final class SourceNSView: NSView {
             ]))
         }
 
-        if let typeName = hover.result.typeName, !typeName.isEmpty {
+        if let typeName = card.typeName {
             content.append(NSAttributedString(string: "\n\(typeName)", attributes: [
                 .font: hoverTypeFont,
                 .foregroundColor: NSColor(white: 0.58, alpha: 1.0)

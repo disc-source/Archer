@@ -347,7 +347,7 @@ public struct MainWindowView: View {
     // MARK: - Sub-Panes
 
     private var sourcePane: some View {
-        let isViewingPCFile = (store.activeSourceFile != nil && store.activeSourceFile == store.pcSourceFile)
+        let isViewingPCFile = SourceCanvasModel.isViewingPCFile(activeFile: store.activeSourceFile, pcFile: store.pcSourceFile)
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Button {
@@ -439,32 +439,6 @@ public struct MainWindowView: View {
 
             Divider()
 
-            let bpLines: Set<Int> = {
-                guard let activeFile = store.activeSourceFile else { return [] }
-                var lines = Set<Int>()
-                for bp in store.breakpoints {
-                    if let loc = bp.location, loc.matches(filePath: activeFile) {
-                        lines.insert(loc.line)
-                    } else if let addr = bp.address {
-                        for item in store.disassemblyItems {
-                            if case .instruction(let ins) = item.kind,
-                               ins.address == addr,
-                               let line = ins.sourceLine,
-                               let insFile = ins.sourceFile,
-                               SourceLocation(file: insFile, line: line).matches(filePath: activeFile) {
-                                lines.insert(line)
-                            }
-                        }
-                    }
-                }
-                return lines
-            }()
-            let inlineMap: [Int: String] = {
-                guard isViewingPCFile, let activeLine = store.activeSourceLine, !store.locals.isEmpty else { return [:] }
-                let summary = store.locals.prefix(3).map { "\($0.name)=\($0.value)" }.joined(separator: ", ")
-                return [activeLine: summary]
-            }()
-
             if store.activeSourceLines.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "doc.questionmark")
@@ -499,31 +473,7 @@ public struct MainWindowView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: NSColor(calibratedRed: 0.10, green: 0.11, blue: 0.13, alpha: 1.0)))
             } else {
-                let hoverKey = "\(store.activePC?.rawValue ?? 0):\(store.selectedFrameIndex):\(store.currentThreadID ?? ""):\(store.activeSourceFile ?? ""):\(store.locals.hashValue)"
-                SourceCanvasView(
-                    filePath: store.activeSourceFile ?? "",
-                    lines: store.activeSourceLines,
-                    activeLine: isViewingPCFile ? store.activeSourceLine : nil,
-                    highlightedLine: store.highlightedSourceLine,
-                    breakpointLines: bpLines,
-                    inlineValues: inlineMap,
-                    isHoverEnabled: store.status.isPaused,
-                    hoverContextKey: hoverKey,
-                    onToggleBreakpoint: { line in
-                        if let file = store.activeSourceFile {
-                            store.toggleSourceBreakpoint(file: file, line: line)
-                        }
-                    },
-                    onSelectLine: { line in
-                        store.selectSourceLine(line)
-                    },
-                    onEvaluateHover: { expr in
-                        await store.evaluateHover(expression: expr)
-                    },
-                    onAddWatch: { expr in
-                        store.addWatch(expression: expr)
-                    }
-                )
+                SourceCanvasContainer(store: store)
             }
         }
     }
@@ -712,30 +662,7 @@ public struct MainWindowView: View {
 
             Divider()
 
-            let bpAddrs = Set(store.breakpoints.compactMap(\.address))
-            DisassemblyCanvasView(
-                items: store.disassemblyItems,
-                branchArrows: store.branchArrows,
-                activePC: store.activePC,
-                selectedAddress: store.selectedDisasmAddress,
-                highlightedSourceLine: store.highlightedSourceLine,
-                highlightedToken: store.highlightedToken,
-                breakpointAddresses: bpAddrs,
-                registers: store.registers,
-                visibleColumns: store.visibleDisassemblyColumns,
-                architecture: store.architecture,
-                disassemblySyntax: store.disassemblySyntax,
-                addressWidth: store.architecture.hexAddressWidth,
-                onSelectInstruction: { store.selectDisassemblyInstruction($0) },
-                onToggleBreakpoint: { store.toggleAddressBreakpoint(address: $0) },
-                onHighlightToken: { store.highlightedToken = $0 },
-                onFollowAddress: { store.followInDisassembly($0) },
-                onRunToAddress: { store.runToAddress($0) },
-                onSetProgramCounter: store.capabilities.contains(.setNextStatement) ? { store.setProgramCounter($0) } : nil,
-                onFollowInHex: { store.followInHex($0) },
-                onToggleColumn: { store.toggleDisassemblyColumn($0) },
-                onResetColumns: { store.resetDisassemblyColumns() }
-            )
+            DisassemblyCanvasContainer(store: store)
         }
     }
 
@@ -823,15 +750,7 @@ public struct MainWindowView: View {
 
             Divider()
 
-            HexGridView(
-                chunk: store.hexChunk,
-                changedOffsets: store.changedHexOffsets,
-                addressWidth: store.architecture.hexAddressWidth,
-                onSelectBytes: { bytes, label in
-                    store.selectedInspectorBytes = bytes
-                    store.selectedInspectorLabel = label
-                }
-            )
+            HexGridContainer(store: store)
         }
     }
 
