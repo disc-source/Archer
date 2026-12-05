@@ -6,6 +6,14 @@ import DebuggerCore
 public enum GDBTransport: String, CaseIterable, Sendable {
     case remoteTCP = "Remote TCP (QEMU / gdbserver)"
     case sshRemote = "SSH Remote GDB"
+
+    /// The name accepted on the command line.
+    public var commandLineName: String {
+        switch self {
+        case .remoteTCP: return "tcp"
+        case .sshRemote: return "ssh"
+        }
+    }
 }
 
 /// Discovers installed cross-GDB and GNU GDB binaries on macOS (Homebrew / PATH).
@@ -34,7 +42,7 @@ public struct GDBConnectionSettings: Equatable, Sendable {
     public enum Field {
         public static let transport = ConnectionField(
             key: "transport", label: "Transport",
-            kind: .choice(GDBTransport.allCases.map { ConnectionChoice($0.rawValue, title: $0.rawValue) }),
+            kind: .choice(GDBTransport.allCases.map { ConnectionChoice($0.rawValue, title: $0.rawValue, aliases: [$0.commandLineName]) }),
             defaultValue: .string(GDBTransport.remoteTCP.rawValue)
         )
         public static let gdbBinaryPath = ConnectionField(

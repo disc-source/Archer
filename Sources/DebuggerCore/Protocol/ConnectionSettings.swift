@@ -33,13 +33,25 @@ public struct ConnectionChoice: Identifiable, Hashable, Sendable {
     public let value: String
     public let title: String
     public let implies: [String: ConnectionValue]
+    /// Short names accepted on the command line; the first is the one usage shows.
+    public let aliases: [String]
 
     public var id: String { value }
 
-    public init(_ value: String, title: String, implies: [String: ConnectionValue] = [:]) {
+    public init(_ value: String, title: String, implies: [String: ConnectionValue] = [:], aliases: [String] = []) {
         self.value = value
         self.title = title
         self.implies = implies
+        self.aliases = aliases
+    }
+
+    /// The name usage shows for this option.
+    public var commandLineName: String { aliases.first ?? value }
+
+    /// Whether `input` names this option: its value, title or an alias, ignoring case.
+    public func matches(_ input: String) -> Bool {
+        let needle = input.trimmingCharacters(in: .whitespaces).lowercased()
+        return ([value, title] + aliases).contains { $0.lowercased() == needle }
     }
 }
 
@@ -102,6 +114,8 @@ public struct ConnectionField: Identifiable, Hashable, Sendable {
     public let visibleWhen: ConnectionCondition?
     /// Lays the field out on the same row as the previous one (e.g. host and port).
     public let sharesRow: Bool
+    /// The command-line option, without the leading `--` (by default the key in kebab case).
+    public let flag: String
 
     public var id: String { key }
 
@@ -111,7 +125,8 @@ public struct ConnectionField: Identifiable, Hashable, Sendable {
         kind: Kind,
         defaultValue: ConnectionValue,
         visibleWhen: ConnectionCondition? = nil,
-        sharesRow: Bool = false
+        sharesRow: Bool = false,
+        flag: String? = nil
     ) {
         self.key = key
         self.label = label
@@ -119,6 +134,19 @@ public struct ConnectionField: Identifiable, Hashable, Sendable {
         self.defaultValue = defaultValue
         self.visibleWhen = visibleWhen
         self.sharesRow = sharesRow
+        self.flag = flag ?? Self.kebabCase(key)
+    }
+
+    /// `gdbBinaryPath` → `gdb-binary-path`, `fixtureID` → `fixture-id`.
+    static func kebabCase(_ key: String) -> String {
+        var out = ""
+        var previous: Character?
+        for ch in key {
+            if ch.isUppercase, let p = previous, p.isLowercase || p.isNumber { out.append("-") }
+            out.append(contentsOf: ch.lowercased())
+            previous = ch
+        }
+        return out
     }
 }
 
@@ -128,8 +156,9 @@ public extension ConnectionField {
         ConnectionField(
             key: TargetConnectionConfig.CommonKey.architecture,
             label: label,
-            kind: .choice(architectures.map { ConnectionChoice($0.rawValue, title: $0.displayName) }),
-            defaultValue: .string(TargetArchitecture.aarch64.rawValue)
+            kind: .choice(architectures.map { ConnectionChoice($0.rawValue, title: $0.displayName, aliases: $0.commandLineNames) }),
+            defaultValue: .string(TargetArchitecture.aarch64.rawValue),
+            flag: "arch"
         )
     }
 
@@ -138,12 +167,14 @@ public extension ConnectionField {
         ConnectionField(
             key: TargetConnectionConfig.CommonKey.disassemblySyntax,
             label: "Disassembly Syntax",
-            kind: .choice(DisassemblySyntax.allCases.map { ConnectionChoice($0.rawValue, title: $0.displayName) }, segmented: true),
+            kind: .choice(DisassemblySyntax.allCases.map { ConnectionChoice($0.rawValue, title: $0.displayName, aliases: $0.commandLineNames) },
+                          segmented: true),
             defaultValue: .string(DisassemblySyntax.intel.rawValue),
             visibleWhen: ConnectionCondition(
                 TargetConnectionConfig.CommonKey.architecture,
                 isOneOf: [TargetArchitecture.x86_64, .x86_32, .x86_16].map { .string($0.rawValue) }
-            )
+            ),
+            flag: "syntax"
         )
     }
 
@@ -153,8 +184,34 @@ public extension ConnectionField {
             key: TargetConnectionConfig.CommonKey.workingDirectory,
             label: label,
             kind: .path(ConnectionPathSpec(selects: .directory, browseTitle: "Select Working Directory")),
-            defaultValue: .string("")
+            defaultValue: .string(""),
+            flag: "cwd"
         )
+    }
+}
+
+extension TargetArchitecture {
+    /// Names accepted on the command line; the first is the one usage shows.
+    var commandLineNames: [String] {
+        switch self {
+        case .aarch64: return ["aarch64", "arm64"]
+        case .x86_64: return ["x86_64", "x86-64"]
+        case .x86_32: return ["x86_32", "x86-32", "i386"]
+        case .x86_16: return ["x86_16", "x86-16", "i8086"]
+        case .riscv64: return ["riscv64"]
+        case .arm32: return ["arm32", "arm"]
+        case .unknown: return ["auto", "unknown"]
+        }
+    }
+}
+
+extension DisassemblySyntax {
+    /// Names accepted on the command line; the first is the one usage shows.
+    var commandLineNames: [String] {
+        switch self {
+        case .intel: return ["intel"]
+        case .att: return ["att", "at&t"]
+        }
     }
 }
 

@@ -11,7 +11,8 @@ public enum MockConnectionSettings {
             ConnectionChoice(MockKernelFixtures.x86_64KernelPaging.id, title: "QEMU x86-64 Kernel (Page Fault Handler)",
                              implies: [TargetConnectionConfig.CommonKey.architecture: .string(TargetArchitecture.x86_64.rawValue)]),
         ]),
-        defaultValue: .string(MockKernelFixtures.aarch64KernelBoot.id)
+        defaultValue: .string(MockKernelFixtures.aarch64KernelBoot.id),
+        flag: "fixture"
     )
 
     public static let fields: [ConnectionField] = [fixture]

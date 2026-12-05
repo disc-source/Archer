@@ -13,12 +13,6 @@ struct GDBUIApp: App {
     private let autoConnectConfig: TargetConnectionConfig?
 
     init() {
-        let cli = LaunchArguments.parse(CommandLine.arguments)
-        if cli.showHelp {
-            print(LaunchArguments.usage)
-            Foundation.exit(0)
-        }
-
         if let iconURL = Bundle.module.url(forResource: "AppIcon", withExtension: "png"),
            let icon = NSImage(contentsOf: iconURL) {
             NSApplication.shared.applicationIconImage = icon
@@ -30,14 +24,9 @@ struct GDBUIApp: App {
         registry.register(LLDBBackend.descriptor)
 
         let debugStore = DebugStore(registry: registry)
-        let mergedConfig = cli.apply(to: debugStore.connection.config)
-        debugStore.connection.use(mergedConfig)
-
-        if cli.backendID != nil {
-            self.autoConnectConfig = mergedConfig
-        } else {
-            self.autoConnectConfig = nil
-        }
+        let launch = LaunchArguments.resolve(CommandLine.arguments, registry: registry, base: debugStore.connection.config)
+        debugStore.connection.use(launch.config)
+        self.autoConnectConfig = launch.autoConnect ? launch.config : nil
 
         _store = State(initialValue: debugStore)
     }
