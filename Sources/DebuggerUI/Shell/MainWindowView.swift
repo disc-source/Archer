@@ -781,7 +781,7 @@ public struct MainWindowView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(!store.status.isPaused)
-                    .help("Patch target memory bytes (-data-write-memory-bytes)")
+                    .help("Patch target memory bytes")
                     .popover(isPresented: $isPatchMemoryPopoverPresented, arrowEdge: .bottom) {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Patch Memory Bytes")

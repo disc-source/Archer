@@ -106,8 +106,8 @@ public struct ConsoleLine: Identifiable, Sendable {
     }
 }
 
-/// Formats and batches GDB/LLDB console & wire logs entirely off the MainActor so large
-/// responses (-data-disassemble, -file-list-exec-source-files, registers) never stall the UI.
+/// Formats and batches debugger console & log output off the MainActor so large
+/// outputs never stall the UI.
 private actor ConsoleLogPipeline {
     private var pending: [ConsoleLine] = []
     private var flushTask: Task<Void, Never>?
@@ -288,8 +288,6 @@ public final class DebugStore {
     public var showLoadCompleteFlash: Bool = false
     public var wireTxActive: Bool = false
     public var wireRxActive: Bool = false
-    private var txResetTask: Task<Void, Never>?
-    private var rxResetTask: Task<Void, Never>?
     private var loadCompleteTask: Task<Void, Never>?
 
     // MARK: - Connection Test State
@@ -302,8 +300,14 @@ public final class DebugStore {
     public init(registry: BackendRegistry) {
         self.registry = registry
         if let data = UserDefaults.standard.data(forKey: Self.savedConfigKey),
-           let decoded = try? JSONDecoder().decode(TargetConnectionConfig.self, from: data) {
+           var decoded = try? JSONDecoder().decode(TargetConnectionConfig.self, from: data) {
+            if !registry.allDescriptors().contains(where: { $0.id == decoded.backendID }) {
+                decoded.backendID = registry.allDescriptors().first?.id ?? "mock"
+                decoded.transport = .mockFixture
+            }
             self.connectionConfig = decoded
+        } else if let defaultID = registry.allDescriptors().first?.id {
+            self.connectionConfig.backendID = defaultID
         }
         if let data = UserDefaults.standard.data(forKey: Self.savedDisassemblyColumnsKey),
            let decoded = try? JSONDecoder().decode([DisassemblyColumn].self, from: data) {
@@ -335,26 +339,6 @@ public final class DebugStore {
                 guard !Task.isCancelled else { return }
                 self?.showLoadCompleteFlash = false
             }
-        }
-    }
-
-    private func pulseWireTX() {
-        wireTxActive = true
-        txResetTask?.cancel()
-        txResetTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 240_000_000)
-            guard !Task.isCancelled else { return }
-            self?.wireTxActive = false
-        }
-    }
-
-    private func pulseWireRX() {
-        wireRxActive = true
-        rxResetTask?.cancel()
-        rxResetTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 240_000_000)
-            guard !Task.isCancelled else { return }
-            self?.wireRxActive = false
         }
     }
 
@@ -518,15 +502,6 @@ public final class DebugStore {
         if !config.workingDirectory.isEmpty {
             roots.append(config.workingDirectory)
         }
-        for filePath in [config.executablePath, config.symbolFilePath] where !filePath.isEmpty {
-            var dir = (filePath as NSString).deletingLastPathComponent
-            for _ in 0..<4 where !dir.isEmpty && dir != "/" {
-                if !roots.contains(dir) { roots.append(dir) }
-                let parent = (dir as NSString).deletingLastPathComponent
-                if parent == dir { break }
-                dir = parent
-            }
-        }
         for existing in sourceSearchRoots where !roots.contains(existing) {
             roots.append(existing)
         }
@@ -537,8 +512,6 @@ public final class DebugStore {
         refreshTask?.cancel()
         eventPumpTask?.cancel()
         loadCompleteTask?.cancel()
-        txResetTask?.cancel()
-        rxResetTask?.cancel()
         activeLoadOps.removeAll()
         showLoadCompleteFlash = false
         wireTxActive = false
@@ -947,8 +920,7 @@ public final class DebugStore {
     public func executeConsole(_ command: String) {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let prompt = (sessionInfo?.backendID == "lldb-dap") ? "(lldb)" : "(gdb)"
-        appendConsole(.debugger, "\(prompt) \(trimmed)\n")
+        appendConsole(.debugger, "(gdb) \(trimmed)\n")
         runBackendAction { backend in
             let out = try await backend.executeConsoleCommand(trimmed)
             if !out.isEmpty {
@@ -1589,13 +1561,6 @@ public final class DebugStore {
     }
 
     private func appendConsole(_ stream: ConsoleStream, _ text: String) {
-        if stream == .log {
-            if text.hasPrefix("[MI3 >>>]") || text.hasPrefix("[DAP >>>]") {
-                pulseWireTX()
-            } else if text.hasPrefix("[MI3 <<<]") || text.hasPrefix("[DAP <<<]") {
-                pulseWireRX()
-            }
-        }
         guard let pipeline = logPipeline else { return }
         let now = Date()
         Task.detached(priority: .utility) {

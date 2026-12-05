@@ -30,7 +30,7 @@ public enum DebugEvent: Sendable {
     case error(String)
 }
 
-/// Pluggable backend interface implemented by GDB/MI3, Mock, and future LLDB/DAP drivers.
+/// Pluggable backend interface implemented by debugger drivers (e.g., MockBackend).
 public protocol DebuggerBackend: Actor {
     nonisolated var id: String { get }
     nonisolated var displayName: String { get }

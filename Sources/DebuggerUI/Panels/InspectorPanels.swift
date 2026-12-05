@@ -705,13 +705,8 @@ public struct ConsolePanel: View {
         self.store = store
     }
 
-    private var isLLDBSession: Bool {
-        store.sessionInfo?.backendID == "lldb-dap"
-    }
-
     private var consolePrompt: String {
-        if isMonitorMode { return "(qemu)" }
-        return isLLDBSession ? "(lldb)" : "(gdb)"
+        isMonitorMode ? "(qemu)" : "(gdb)"
     }
 
     private var filteredLines: [ConsoleLine] {
@@ -731,7 +726,7 @@ public struct ConsolePanel: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Picker("", selection: $isMonitorMode) {
-                    Text(isLLDBSession ? "LLDB Console" : "GDB Console").tag(false)
+                    Text("Debugger Console").tag(false)
                     Text("QEMU Monitor").tag(true)
                 }
                 .pickerStyle(.segmented)
@@ -760,7 +755,7 @@ public struct ConsolePanel: View {
                 Toggle("Pretty", isOn: $prettyPrint)
                     .toggleStyle(.checkbox)
                     .font(.caption)
-                    .help("Pretty-print structured GDB/MI3 and LLDB/DAP logs")
+                    .help("Pretty-print structured console & JSON logs")
                 Button("Clear") { store.consoleLines.removeAll() }
                     .buttonStyle(.borderless)
                     .font(.caption)
@@ -801,9 +796,9 @@ public struct ConsolePanel: View {
             HStack(spacing: 8) {
                 Text(consolePrompt)
                     .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundStyle(isMonitorMode ? Color.purple : (isLLDBSession ? Color.pink : Color.accentColor))
+                    .foregroundStyle(isMonitorMode ? Color.purple : Color.accentColor)
                 TextField(
-                    isMonitorMode ? "Enter QEMU monitor command…" : (isLLDBSession ? "Enter LLDB command…" : "Enter GDB command…"),
+                    isMonitorMode ? "Enter QEMU monitor command…" : "Enter debugger command…",
                     text: $input
                 )
                     .textFieldStyle(.plain)
@@ -847,7 +842,7 @@ public struct ConsolePanel: View {
 
     private func fontWeight(for kind: LogTokenKind) -> Font.Weight {
         switch kind {
-        case .badgeGDB, .badgeLLDB, .badgeMonitor, .badgeTarget, .badgeSystem,
+        case .badgeDebugger, .badgeMonitor, .badgeTarget, .badgeSystem,
              .directionOut, .directionIn, .directionErr, .prompt, .command,
              .statusOK, .statusWarn, .statusError:
             return .semibold
@@ -858,11 +853,10 @@ public struct ConsolePanel: View {
 
     private func color(for kind: LogTokenKind) -> Color {
         switch kind {
-        case .plain:        return Color(white: 0.88)
-        case .timestamp:    return Color(white: 0.48)
-        case .badgeGDB:     return Color(red: 0.35, green: 0.82, blue: 0.96)
-        case .badgeLLDB:    return Color(red: 0.92, green: 0.52, blue: 0.88)
-        case .badgeMonitor: return Color(red: 0.72, green: 0.58, blue: 0.98)
+        case .plain:         return Color(white: 0.88)
+        case .timestamp:     return Color(white: 0.48)
+        case .badgeDebugger: return Color(red: 0.35, green: 0.82, blue: 0.96)
+        case .badgeMonitor:  return Color(red: 0.72, green: 0.58, blue: 0.98)
         case .badgeTarget:  return Color(red: 0.45, green: 0.86, blue: 0.52)
         case .badgeSystem:  return Color(red: 0.96, green: 0.76, blue: 0.36)
         case .directionOut: return Color(red: 0.45, green: 0.72, blue: 1.00)

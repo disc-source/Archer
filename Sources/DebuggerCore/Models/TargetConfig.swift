@@ -3,9 +3,6 @@ import Foundation
 /// Configuration used to initialize a session on any pluggable DebuggerBackend.
 public struct TargetConnectionConfig: Codable, Sendable, Equatable {
     public enum TransportKind: String, Codable, Sendable, CaseIterable, Identifiable {
-        case remoteTCP = "Remote TCP (QEMU / gdbserver)"
-        case sshRemote = "SSH Remote GDB"
-        case localProcess = "Local Executable"
         case mockFixture = "Mock Kernel Fixture"
 
         public var id: String { rawValue }
@@ -13,79 +10,35 @@ public struct TargetConnectionConfig: Codable, Sendable, Equatable {
 
     public var backendID: String
     public var transport: TransportKind
-    public var gdbBinaryPath: String
-    public var lldbBinaryPath: String
-    public var executablePath: String
-    public var executableArgs: String
-    public var stopOnEntry: Bool
-    public var host: String
-    public var port: Int
-    public var sshTarget: String
-    public var symbolFilePath: String
-    public var symbolTextOffset: Address?
     public var workingDirectory: String
     public var architecture: TargetArchitecture
     public var disassemblySyntax: DisassemblySyntax
     public var fixtureID: String
-    public var useExtendedRemote: Bool
 
     public init(
-        backendID: String = "gdb-mi3",
-        transport: TransportKind = .remoteTCP,
-        gdbBinaryPath: String = GDBPathDetector.defaultPath(),
-        lldbBinaryPath: String = LLDBPathDetector.defaultPath(),
-        executablePath: String = "",
-        executableArgs: String = "",
-        stopOnEntry: Bool = true,
-        host: String = "127.0.0.1",
-        port: Int = 1234,
-        sshTarget: String = "",
-        symbolFilePath: String = "",
-        symbolTextOffset: Address? = nil,
+        backendID: String = "mock",
+        transport: TransportKind = .mockFixture,
         workingDirectory: String = "",
         architecture: TargetArchitecture = .aarch64,
         disassemblySyntax: DisassemblySyntax = .intel,
-        fixtureID: String = "aarch64-kernel-boot",
-        useExtendedRemote: Bool = false
+        fixtureID: String = "aarch64-kernel-boot"
     ) {
         self.backendID = backendID
         self.transport = transport
-        self.gdbBinaryPath = gdbBinaryPath
-        self.lldbBinaryPath = lldbBinaryPath
-        self.executablePath = executablePath
-        self.executableArgs = executableArgs
-        self.stopOnEntry = stopOnEntry
-        self.host = host
-        self.port = port
-        self.sshTarget = sshTarget
-        self.symbolFilePath = symbolFilePath
-        self.symbolTextOffset = symbolTextOffset
         self.workingDirectory = workingDirectory
         self.architecture = architecture
         self.disassemblySyntax = disassemblySyntax
         self.fixtureID = fixtureID
-        self.useExtendedRemote = useExtendedRemote
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.backendID = try c.decodeIfPresent(String.self, forKey: .backendID) ?? "gdb-mi3"
-        self.transport = try c.decodeIfPresent(TransportKind.self, forKey: .transport) ?? .remoteTCP
-        self.gdbBinaryPath = try c.decodeIfPresent(String.self, forKey: .gdbBinaryPath) ?? GDBPathDetector.defaultPath()
-        self.lldbBinaryPath = try c.decodeIfPresent(String.self, forKey: .lldbBinaryPath) ?? LLDBPathDetector.defaultPath()
-        self.executablePath = try c.decodeIfPresent(String.self, forKey: .executablePath) ?? ""
-        self.executableArgs = try c.decodeIfPresent(String.self, forKey: .executableArgs) ?? ""
-        self.stopOnEntry = try c.decodeIfPresent(Bool.self, forKey: .stopOnEntry) ?? true
-        self.host = try c.decodeIfPresent(String.self, forKey: .host) ?? "127.0.0.1"
-        self.port = try c.decodeIfPresent(Int.self, forKey: .port) ?? 1234
-        self.sshTarget = try c.decodeIfPresent(String.self, forKey: .sshTarget) ?? ""
-        self.symbolFilePath = try c.decodeIfPresent(String.self, forKey: .symbolFilePath) ?? ""
-        self.symbolTextOffset = try c.decodeIfPresent(Address.self, forKey: .symbolTextOffset)
+        self.backendID = try c.decodeIfPresent(String.self, forKey: .backendID) ?? "mock"
+        self.transport = try c.decodeIfPresent(TransportKind.self, forKey: .transport) ?? .mockFixture
         self.workingDirectory = try c.decodeIfPresent(String.self, forKey: .workingDirectory) ?? ""
         self.architecture = try c.decodeIfPresent(TargetArchitecture.self, forKey: .architecture) ?? .aarch64
         self.disassemblySyntax = try c.decodeIfPresent(DisassemblySyntax.self, forKey: .disassemblySyntax) ?? .intel
         self.fixtureID = try c.decodeIfPresent(String.self, forKey: .fixtureID) ?? "aarch64-kernel-boot"
-        self.useExtendedRemote = try c.decodeIfPresent(Bool.self, forKey: .useExtendedRemote) ?? false
     }
 }
 
@@ -111,69 +64,6 @@ public struct ConnectionTestResult: Sendable, Equatable {
         self.success = success
         self.summary = summary
         self.checks = checks
-    }
-}
-
-/// Discovers installed cross-GDB and GNU GDB binaries on macOS (Homebrew / PATH).
-public enum GDBPathDetector {
-    public static let candidateNames = [
-        "aarch64-elf-gdb",
-        "x86_64-elf-gdb",
-        "arm-none-eabi-gdb",
-        "riscv64-elf-gdb",
-        "gdb-multiarch",
-        "gdb"
-    ]
-
-    public static func discoverInstalledBinaries() -> [String] {
-        let searchDirs = [
-            "/opt/homebrew/bin",
-            "/usr/local/bin",
-            "/usr/bin"
-        ]
-        var found: [String] = []
-        let fm = FileManager.default
-        for dir in searchDirs {
-            for name in candidateNames {
-                let path = "\(dir)/\(name)"
-                if fm.isExecutableFile(atPath: path), !found.contains(path) {
-                    found.append(path)
-                }
-            }
-        }
-        return found
-    }
-
-    public static func defaultPath() -> String {
-        discoverInstalledBinaries().first ?? "/opt/homebrew/bin/aarch64-elf-gdb"
-    }
-}
-
-/// Discovers installed LLDB Debug Adapter (`lldb-dap`) binaries on macOS (Command Line Tools / Xcode / Homebrew).
-public enum LLDBPathDetector {
-    public static let candidatePaths = [
-        "/Library/Developer/CommandLineTools/usr/bin/lldb-dap",
-        "/Applications/Xcode.app/Contents/Developer/usr/bin/lldb-dap",
-        "/opt/homebrew/opt/llvm/bin/lldb-dap",
-        "/opt/homebrew/bin/lldb-dap",
-        "/usr/local/opt/llvm/bin/lldb-dap",
-        "/usr/local/bin/lldb-dap",
-        "/usr/bin/lldb-dap"
-    ]
-
-    public static func discoverInstalledBinaries() -> [String] {
-        let fm = FileManager.default
-        var found: [String] = []
-        for path in candidatePaths {
-            if fm.isExecutableFile(atPath: path), !found.contains(path) {
-                found.append(path)
-            }
-        }
-        return found
-    }
-
-    public static func defaultPath() -> String {
-        discoverInstalledBinaries().first ?? "/Library/Developer/CommandLineTools/usr/bin/lldb-dap"
     }
 }
 

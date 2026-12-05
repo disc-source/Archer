@@ -3,7 +3,7 @@ import AppKit
 import Observation
 import DebuggerCore
 
-/// Full-window startup launcher shown when disconnected so the user picks a backend & tests GDB before starting.
+/// Full-window startup launcher shown when disconnected so the user picks a backend & tests connection before starting.
 public struct StartupConnectionView: View {
     @Bindable var store: DebugStore
     @State private var config: TargetConnectionConfig = TargetConnectionConfig()
@@ -170,12 +170,10 @@ public struct ConnectionSheet: View {
     }
 }
 
-/// Shared form allowing selection between GDB/MI3 and Mock backends, binary browsing, and test diagnostics.
+/// Shared form allowing backend selection, fixture configuration, and connection diagnostics.
 public struct BackendConnectionForm: View {
     @Bindable var store: DebugStore
     @Binding var config: TargetConnectionConfig
-    @State private var detectedBinaries: [String] = []
-    @State private var detectedLLDBBinaries: [String] = []
 
     public init(store: DebugStore, config: Binding<TargetConnectionConfig>) {
         self.store = store
@@ -196,16 +194,12 @@ public struct BackendConnectionForm: View {
                             config.backendID = desc.id
                             if desc.id == "mock" {
                                 config.transport = .mockFixture
-                            } else if desc.id == "lldb-dap" {
-                                config.transport = .localProcess
-                            } else if config.transport == .mockFixture || config.transport == .localProcess {
-                                config.transport = .remoteTCP
                             }
                             store.lastTestResult = nil
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
-                                    Image(systemName: desc.id == "mock" ? "testtube.2" : (desc.id == "lldb-dap" ? "apple.terminal" : "network"))
+                                    Image(systemName: desc.id == "mock" ? "testtube.2" : "network")
                                         .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
                                     Text(desc.displayName)
                                         .font(.system(size: 13, weight: .semibold))
@@ -250,114 +244,10 @@ public struct BackendConnectionForm: View {
                             config.architecture = (newValue == "x86_64-kernel-paging") ? .x86_64 : .aarch64
                             store.lastTestResult = nil
                         }
-                    } else if config.backendID == "lldb-dap" {
-                        HStack(spacing: 6) {
-                            TextField("Mach-O Executable (e.g. /path/to/hello)", text: $config.executablePath)
-                                .font(.system(size: 12, design: .monospaced))
-                            Button("Browse…") {
-                                if let chosen = pickFile(title: "Select Mach-O Executable") {
-                                    config.executablePath = chosen
-                                }
-                            }
-                        }
-
-                        TextField("Program Arguments (optional)", text: $config.executableArgs)
-                            .font(.system(size: 12, design: .monospaced))
-
-                        HStack(spacing: 6) {
-                            TextField("Working Directory (optional)", text: $config.workingDirectory)
-                                .font(.system(size: 12, design: .monospaced))
-                            Button("Browse…") {
-                                if let chosen = pickDirectory(title: "Select Working Directory") {
-                                    config.workingDirectory = chosen
-                                }
-                            }
-                        }
-
-                        HStack(spacing: 6) {
-                            TextField("lldb-dap Binary Path", text: $config.lldbBinaryPath)
-                                .font(.system(size: 12, design: .monospaced))
-                            if !detectedLLDBBinaries.isEmpty {
-                                Menu("Detected") {
-                                    ForEach(detectedLLDBBinaries, id: \.self) { path in
-                                        Button(path) { config.lldbBinaryPath = path }
-                                    }
-                                }
-                                .frame(width: 96)
-                            }
-                            Button("Browse…") {
-                                if let chosen = pickFile(title: "Select lldb-dap Executable") {
-                                    config.lldbBinaryPath = chosen
-                                }
-                            }
-                        }
-
-                        Toggle("Stop on entry (pause before running)", isOn: $config.stopOnEntry)
                     } else {
-                        Picker("Transport", selection: $config.transport) {
-                            Text("Remote TCP (QEMU / gdbserver)").tag(TargetConnectionConfig.TransportKind.remoteTCP)
-                            Text("SSH Remote GDB").tag(TargetConnectionConfig.TransportKind.sshRemote)
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 6) {
-                                TextField("GDB Binary Path", text: $config.gdbBinaryPath)
-                                    .font(.system(size: 12, design: .monospaced))
-                                if !detectedBinaries.isEmpty {
-                                    Menu("Detected") {
-                                        ForEach(detectedBinaries, id: \.self) { path in
-                                            Button(path) { config.gdbBinaryPath = path }
-                                        }
-                                    }
-                                    .frame(width: 96)
-                                }
-                                Button("Browse…") {
-                                    if let chosen = pickFile(title: "Select GDB Executable") {
-                                        config.gdbBinaryPath = chosen
-                                    }
-                                }
-                            }
-                        }
-
-                        if config.transport == .sshRemote {
-                            TextField("SSH Target (e.g. user@linux-vm)", text: $config.sshTarget)
-                                .font(.system(size: 12, design: .monospaced))
-                        }
-
-                        HStack {
-                            TextField("Remote Host", text: $config.host)
-                                .font(.system(size: 12, design: .monospaced))
-                            TextField("Port", value: $config.port, format: .number)
-                                .font(.system(size: 12, design: .monospaced))
-                                .frame(width: 100)
-                        }
-
-                        HStack(spacing: 6) {
-                            TextField("ELF Symbol File (optional)", text: $config.symbolFilePath)
-                                .font(.system(size: 12, design: .monospaced))
-                            Button("Browse…") {
-                                if let chosen = pickFile(title: "Select ELF Symbol File") {
-                                    config.symbolFilePath = chosen
-                                }
-                            }
-                        }
-
-                        Picker("Target Architecture", selection: $config.architecture) {
-                            ForEach([TargetArchitecture.aarch64, .x86_64, .x86_32, .x86_16, .riscv64, .arm32, .unknown]) { arch in
-                                Text(arch.displayName).tag(arch)
-                            }
-                        }
-
-                        if config.architecture == .x86_64 || config.architecture == .x86_32 || config.architecture == .x86_16 {
-                            Picker("Disassembly Syntax", selection: $config.disassemblySyntax) {
-                                ForEach(DisassemblySyntax.allCases) { syn in
-                                    Text(syn.displayName).tag(syn)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                        }
-
-                        Toggle("Use extended-remote protocol", isOn: $config.useExtendedRemote)
+                        Text("No configuration options available for backend '\(config.backendID)'.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .formStyle(.grouped)
@@ -400,29 +290,5 @@ public struct BackendConnectionForm: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
         }
-        .onAppear {
-            detectedBinaries = GDBPathDetector.discoverInstalledBinaries()
-            detectedLLDBBinaries = LLDBPathDetector.discoverInstalledBinaries()
-        }
-    }
-
-    private func pickFile(title: String) -> String? {
-        let panel = NSOpenPanel()
-        panel.title = title
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.showsHiddenFiles = true
-        return panel.runModal() == .OK ? panel.url?.path : nil
-    }
-
-    private func pickDirectory(title: String) -> String? {
-        let panel = NSOpenPanel()
-        panel.title = title
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.showsHiddenFiles = true
-        return panel.runModal() == .OK ? panel.url?.path : nil
     }
 }

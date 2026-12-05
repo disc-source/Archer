@@ -163,40 +163,35 @@ final class DebuggerCoreTests: XCTestCase {
         XCTAssertEqual(decoded, original)
     }
 
-    func testLogPrettyFormatterMI3AndDAPAndANSI() {
-        // GDB/MI3 incoming result record pretty-printing
-        let mi3Spans = LogPrettyFormatter.formatMI3(
-            direction: "<<<",
-            line: #"12^done,frame={addr="0xffff800000102400",func="kmain"}"#,
+    func testLogPrettyFormatterConsoleAndJSONAndANSI() {
+        // Structured JSON console payload pretty-printing
+        let jsonPayload = #"{"command":"disassemble","ok":true,"address":"0x100003f40"}"#
+        let jsonSpans = LogPrettyFormatter.formatConsoleEntry(
+            stream: .log,
+            text: jsonPayload,
             timestamp: nil,
             prettyPrint: true
         )
-        let mi3Plain = LogPrettyFormatter.renderPlain(mi3Spans)
-        XCTAssertTrue(mi3Plain.contains("[GDB/MI3] <<< #12 ^done"))
-        XCTAssertTrue(mi3Plain.contains("frame = {\n"))
-        XCTAssertTrue(mi3Spans.contains(where: { $0.kind == .address && $0.text == "\"0xffff800000102400\"" }))
-        XCTAssertTrue(mi3Spans.contains(where: { $0.kind == .statusOK && $0.text == "^done" }))
+        let jsonPlain = LogPrettyFormatter.renderPlain(jsonSpans)
+        XCTAssertTrue(jsonPlain.contains("[LOG] "))
+        XCTAssertTrue(jsonPlain.contains("\n  {\n"))
+        XCTAssertTrue(jsonSpans.contains(where: { $0.kind == .badgeSystem }))
+        XCTAssertTrue(jsonSpans.contains(where: { $0.kind == .address && $0.text == "\"0x100003f40\"" }))
+        XCTAssertTrue(jsonSpans.contains(where: { $0.kind == .boolean && $0.text == "true" }))
 
-        let mi3ANSI = LogPrettyFormatter.renderANSI(mi3Spans, useColor: true)
-        XCTAssertTrue(mi3ANSI.contains("\u{1B}["))
-        XCTAssertEqual(LogPrettyFormatter.renderANSI(mi3Spans, useColor: false), mi3Plain)
+        let jsonANSI = LogPrettyFormatter.renderANSI(jsonSpans, useColor: true)
+        XCTAssertTrue(jsonANSI.contains("\u{1B}["))
+        XCTAssertEqual(LogPrettyFormatter.renderANSI(jsonSpans, useColor: false), jsonPlain)
 
-        // LLDB/DAP response JSON pretty-printing
-        let dapPayload = #"{"type":"response","request_seq":4,"command":"disassemble","success":true,"body":{"instructions":[{"address":"0x100003f40","instruction":"ret"}]}}"#
-        let dapSpans = LogPrettyFormatter.formatDAP(direction: "<<<", payload: dapPayload, timestamp: nil, prettyPrint: true)
-        let dapPlain = LogPrettyFormatter.renderPlain(dapSpans)
-        XCTAssertTrue(dapPlain.contains("[LLDB/DAP] <<< res #4  disassemble  OK"))
-        XCTAssertTrue(dapPlain.contains("\n  {\n"))
-        XCTAssertTrue(dapSpans.contains(where: { $0.kind == .statusOK && $0.text == "OK" }))
-        XCTAssertTrue(dapSpans.contains(where: { $0.kind == .address && $0.text == "\"0x100003f40\"" }))
+        // Console entry inline prompts & hex addresses
+        let promptSpans = LogPrettyFormatter.formatConsoleEntry(stream: .debugger, text: "(gdb) x/4gx 0xffff800000102400\n")
+        XCTAssertTrue(promptSpans.contains(where: { $0.kind == .badgeDebugger }))
+        XCTAssertTrue(promptSpans.contains(where: { $0.kind == .prompt && $0.text == "(gdb)" }))
+        XCTAssertTrue(promptSpans.contains(where: { $0.kind == .address && $0.text == "0xffff800000102400" }))
 
-        // Console entry routing for tagged wire logs & inline prompts/addresses
-        let routed = LogPrettyFormatter.formatConsoleEntry(stream: .log, text: "[DAP <<<] \(dapPayload)\n")
-        XCTAssertTrue(routed.contains(where: { $0.kind == .badgeLLDB }))
-
-        let promptSpans = LogPrettyFormatter.formatConsoleEntry(stream: .debugger, text: "(lldb) memory read 0x100003f40\n")
-        XCTAssertTrue(promptSpans.contains(where: { $0.kind == .prompt && $0.text == "(lldb)" }))
-        XCTAssertTrue(promptSpans.contains(where: { $0.kind == .address && $0.text == "0x100003f40" }))
+        let monitorSpans = LogPrettyFormatter.formatConsoleEntry(stream: .monitor, text: "(qemu) info mem\n")
+        XCTAssertTrue(monitorSpans.contains(where: { $0.kind == .badgeMonitor }))
+        XCTAssertTrue(monitorSpans.contains(where: { $0.kind == .prompt && $0.text == "(qemu)" }))
     }
 
     func testSourceHoverExpressionExtraction() {
