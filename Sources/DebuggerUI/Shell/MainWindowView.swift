@@ -20,7 +20,7 @@ public struct MainWindowView: View {
                     ValueInspectorFooterContainer(store: store)
                 }
             } else {
-                StartupConnectionView(store: store)
+                StartupConnectionContainer(store: store)
             }
 
             if store.isCommandPalettePresented {
@@ -31,7 +31,7 @@ public struct MainWindowView: View {
             WorkspaceToolbar(model: store.toolbarModel, onAction: { store.handle($0) })
         }
         .sheet(isPresented: $store.isConnectionSheetPresented) {
-            ConnectionSheet(store: store)
+            ConnectionSheetContainer(store: store)
         }
         .frame(minWidth: 1100, minHeight: 720)
     }
