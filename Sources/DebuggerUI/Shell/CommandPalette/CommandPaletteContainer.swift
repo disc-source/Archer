@@ -13,7 +13,7 @@ public struct CommandPaletteContainer: View {
 
     public var body: some View {
         CommandPaletteOverlay(
-            commands: CommandPaletteModel.commands(query: query),
+            commands: CommandPaletteModel.commands(query: query, perspectives: store.perspectives.choices),
             query: $query,
             onRun: { command in
                 store.handle(command)
@@ -28,7 +28,7 @@ extension DebugStore {
     /// Runs a command chosen in the palette.
     public func handle(_ command: PaletteCommand) {
         switch command {
-        case .perspective(let perspective): self.perspective = perspective
+        case .perspective(let perspective): selectPerspective(perspective.id)
         case .stepOverInstruction: stepOver(granularity: .instruction)
         case .stepIntoInstruction: stepInto(granularity: .instruction)
         case .toggleMixedMode: disassembly.toggleMixedMode()
@@ -36,7 +36,7 @@ extension DebugStore {
         case .toggleBytesColumn: disassembly.toggleColumn(.opcodes)
         case .resetColumns: disassembly.resetColumns()
         case .monitorInfoMem:
-            activeBottomTab = .console
+            reveal(.console)
             console.executeMonitor("info mem")
         case .monitorSystemReset: console.executeMonitor("system_reset")
         case .connect: isConnectionSheetPresented = true

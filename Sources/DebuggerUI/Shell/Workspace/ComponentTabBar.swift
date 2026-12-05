@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// Segmented-style tab strip for the bottom drawer.
-public struct BottomDrawerTabBar: View {
-    public let tabs: [BottomDrawerTab]
-    public let active: BottomDrawerTab
-    public let onSelect: (BottomDrawerTab) -> Void
+/// Segmented-style tab strip for a tab group (e.g. the bottom drawer).
+public struct ComponentTabBar: View {
+    public let tabs: [WorkspaceComponent]
+    public let active: WorkspaceComponent
+    public let onSelect: (WorkspaceComponent) -> Void
 
-    public init(tabs: [BottomDrawerTab] = BottomDrawerTab.allCases, active: BottomDrawerTab, onSelect: @escaping (BottomDrawerTab) -> Void) {
+    public init(tabs: [WorkspaceComponent], active: WorkspaceComponent, onSelect: @escaping (WorkspaceComponent) -> Void) {
         self.tabs = tabs
         self.active = active
         self.onSelect = onSelect
@@ -19,7 +19,7 @@ public struct BottomDrawerTabBar: View {
                 Button {
                     onSelect(tab)
                 } label: {
-                    Text(tab.rawValue)
+                    Text(tab.title)
                         .font(.system(size: 11.5, weight: isActive ? .semibold : .regular))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)

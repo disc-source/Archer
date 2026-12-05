@@ -1,0 +1,54 @@
+import Foundation
+
+/// Every pane and panel a perspective can place. `ComponentHost` maps each to its container.
+public enum WorkspaceComponent: String, CaseIterable, Codable, Identifiable, Sendable {
+    case source
+    case disassembly
+    case hex
+    case registers
+    case localsAndWatches
+    case callStack
+    case stack
+    case console
+    case breakpoints
+    case memoryMap
+
+    public var id: String { rawValue }
+
+    /// Tab label when the component sits in a tab group.
+    public var title: String {
+        switch self {
+        case .source: return "Source"
+        case .disassembly: return "Disassembly"
+        case .hex: return "Hex Dump"
+        case .registers: return "Registers"
+        case .localsAndWatches: return "Locals"
+        case .callStack: return "Call Stack"
+        case .stack: return "Stack"
+        case .console: return "Console"
+        case .breakpoints: return "Breakpoints"
+        case .memoryMap: return "Memory Map"
+        }
+    }
+
+    /// Data the store fetches when the target stops, but only while this component is visible.
+    public var dataNeeds: Set<WorkspaceData> {
+        switch self {
+        case .disassembly: return [.disassembly]
+        case .registers: return [.registers]
+        case .hex: return [.hex]
+        case .stack: return [.stack, .registers]   // the stack view is anchored at SP
+        case .memoryMap: return [.memoryMap]
+        case .source, .localsAndWatches, .callStack, .console, .breakpoints: return []
+        }
+    }
+}
+
+/// Lazily loaded data sets: fetched only while a visible component needs them.
+public enum WorkspaceData: Hashable, Sendable {
+    case disassembly
+    case registers
+    case hex
+    case stack
+    case memoryMap
+}

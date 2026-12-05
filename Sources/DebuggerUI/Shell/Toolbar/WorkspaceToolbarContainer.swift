@@ -21,7 +21,8 @@ extension DebugStore {
             canGoForward: navigationHistory.canGoForward,
             architecture: architecture,
             capabilities: capabilities,
-            perspective: perspective
+            perspectives: perspectives.choices,
+            perspectiveID: workspace.perspectiveID
         )
     }
 
@@ -39,7 +40,7 @@ extension DebugStore {
         case .stepOut: stepOut()
         case .setArchitecture(let arch): setArchitecture(arch)
         case .loadSymbols(let path, let offset): loadSymbols(path: path, textOffset: offset)
-        case .setPerspective(let perspective): self.perspective = perspective
+        case .setPerspective(let id): selectPerspective(id)
         case .toggleCommandPalette: isCommandPalettePresented.toggle()
         }
     }

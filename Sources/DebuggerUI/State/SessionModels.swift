@@ -34,31 +34,3 @@ public enum SessionStatus: Equatable, Sendable {
         }
     }
 }
-
-public enum WorkspacePerspective: Int, CaseIterable, Identifiable, Sendable {
-    case sourceFirst = 1
-    case hybrid = 2
-    case reversing = 3
-
-    public var id: Int { rawValue }
-
-    public var title: String {
-        switch self {
-        case .sourceFirst: return "Source"
-        case .hybrid: return "Hybrid"
-        case .reversing: return "Low-Level"
-        }
-    }
-
-    public var shortcutHint: String { "⌘\(rawValue)" }
-}
-
-public enum BottomDrawerTab: String, CaseIterable, Identifiable, Sendable {
-    case hex = "Hex Dump"
-    case stack = "Stack"
-    case console = "Console"
-    case breakpoints = "Breakpoints"
-    case memoryMap = "Memory Map"
-
-    public var id: String { rawValue }
-}

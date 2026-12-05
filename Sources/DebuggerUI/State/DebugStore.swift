@@ -43,15 +43,12 @@ public final class DebugStore {
     public private(set) var navigationHistory = NavigationHistory()
 
     // MARK: - Workspace
-    public var perspective: WorkspacePerspective = .hybrid {
+    /// The perspectives on offer; the toolbar, View menu and palette list them in this order.
+    public let perspectives: PerspectiveRegistry
+    /// The perspective showing and each tab group's selected tab.
+    public private(set) var workspace: WorkspaceSelection {
         didSet {
-            guard perspective != oldValue, status.isPaused else { return }
-            Task { await loadMissingForCurrentView() }
-        }
-    }
-    public var activeBottomTab: BottomDrawerTab = .hex {
-        didSet {
-            guard activeBottomTab != oldValue, status.isPaused else { return }
+            guard workspace != oldValue, status.isPaused else { return }
             Task { await loadMissingForCurrentView() }
         }
     }
@@ -65,11 +62,15 @@ public final class DebugStore {
     private var stackStale = true
     private var memoryMapStale = true
 
-    private var needsDisassembly: Bool { perspective != .sourceFirst }
-    private var needsRegisters: Bool { perspective != .sourceFirst || activeBottomTab == .stack }
-    private var needsHex: Bool { perspective == .reversing || activeBottomTab == .hex }
-    private var needsStack: Bool { perspective == .reversing || activeBottomTab == .stack }
-    private var needsMemoryMap: Bool { activeBottomTab == .memoryMap }
+    /// Data needed by the components on screen.
+    private var visibleNeeds: Set<WorkspaceData> {
+        perspectives.visibleComponents(workspace).reduce(into: []) { $0.formUnion($1.dataNeeds) }
+    }
+    private var needsDisassembly: Bool { visibleNeeds.contains(.disassembly) }
+    private var needsRegisters: Bool { visibleNeeds.contains(.registers) }
+    private var needsHex: Bool { visibleNeeds.contains(.hex) }
+    private var needsStack: Bool { visibleNeeds.contains(.stack) }
+    private var needsMemoryMap: Bool { visibleNeeds.contains(.memoryMap) }
 
     // MARK: - Activity indicator
     private var activeLoadOps: [(id: UUID, label: String)] = []
@@ -80,8 +81,14 @@ public final class DebugStore {
     public private(set) var wireRxActive: Bool = false
     private var loadCompleteTask: Task<Void, Never>?
 
-    public init(registry: BackendRegistry, defaults: UserDefaults = .standard) {
+    public init(
+        registry: BackendRegistry,
+        perspectives: PerspectiveRegistry = .standard,
+        defaults: UserDefaults = .standard
+    ) {
         self.registry = registry
+        self.perspectives = perspectives
+        workspace = perspectives.initialSelection
         connection = ConnectionStore(registry: registry, defaults: defaults)
         console = ConsoleStore(wireFormatters: { registry.wireLogFormatters() })
         breakpoints = BreakpointsStore()
@@ -282,17 +289,36 @@ public final class DebugStore {
     public func followInDisassembly(_ address: Address, recordHistory: Bool = true) {
         if recordHistory { navigationHistory.push(address) }
         disassembly.selectedAddress = address
-        if perspective == .sourceFirst {
-            perspective = .hybrid
-        }
+        reveal(.disassembly)
         disassembly.requestRefresh(around: address)
     }
 
     /// Shows `address` in the hex dump and brings the Hex tab forward.
     public func followInHex(_ address: Address, space: MemorySpace? = nil) {
         memory.showHex(at: address, space: space)
-        activeBottomTab = .hex
+        reveal(.hex)
         memory.requestHexRefresh()
+    }
+
+    // MARK: - Workspace
+
+    public var currentPerspective: PerspectiveDescriptor? {
+        perspectives.descriptor(id: workspace.perspectiveID)
+    }
+
+    /// Shows the perspective `id`; an id that isn't registered is ignored.
+    public func selectPerspective(_ id: String) {
+        guard perspectives.all.contains(where: { $0.id == id }) else { return }
+        workspace.perspectiveID = id
+    }
+
+    public func selectTab(_ component: WorkspaceComponent, inGroup groupID: String) {
+        workspace.activeTabs[groupID] = component
+    }
+
+    /// Brings `component` on screen: selects its tab, or switches to a perspective that has it.
+    public func reveal(_ component: WorkspaceComponent) {
+        workspace = perspectives.revealing(component, from: workspace)
     }
 
     public func navigateBack() {

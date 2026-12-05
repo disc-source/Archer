@@ -3,7 +3,7 @@ import DebuggerCore
 
 /// A command offered by the Cmd+K palette.
 public enum PaletteCommand: Hashable, Sendable {
-    case perspective(WorkspacePerspective)
+    case perspective(PerspectiveChoice)
     case stepOverInstruction
     case stepIntoInstruction
     case toggleMixedMode
@@ -18,9 +18,8 @@ public enum PaletteCommand: Hashable, Sendable {
 
     public var title: String {
         switch self {
-        case .perspective(.sourceFirst): return "Switch to Source Perspective (⌘1)"
-        case .perspective(.hybrid): return "Switch to Hybrid Perspective (⌘2)"
-        case .perspective(.reversing): return "Switch to Low-Level Perspective (⌘3)"
+        case .perspective(let p):
+            return "Switch to \(p.title) Perspective" + (p.shortcut.map { " (⌘\($0))" } ?? "")
         case .stepOverInstruction: return "Step Over Instruction (ni)"
         case .stepIntoInstruction: return "Step Into Instruction (si)"
         case .toggleMixedMode: return "Toggle Mixed Source/Disassembly"
@@ -37,9 +36,7 @@ public enum PaletteCommand: Hashable, Sendable {
 
     public var subtitle: String {
         switch self {
-        case .perspective(.sourceFirst): return "Calm source-first layout"
-        case .perspective(.hybrid): return "Synced Source + Disassembly + Registers"
-        case .perspective(.reversing): return "Classic OllyDbg/x64dbg 4-pane layout"
+        case .perspective(let p): return p.subtitle
         case .stepOverInstruction: return "Execute next machine instruction"
         case .stepIntoInstruction: return "Step into next machine instruction"
         case .toggleMixedMode: return "Interleave source lines inside disassembly"
@@ -61,11 +58,12 @@ extension PaletteCommand: Identifiable {
 
 /// Builds the palette's command list for a query.
 public enum CommandPaletteModel {
-    /// Fixed commands, in display order.
-    public static let baseCommands: [PaletteCommand] = [
-        .perspective(.sourceFirst),
-        .perspective(.hybrid),
-        .perspective(.reversing),
+    /// Commands in display order: one per perspective, then the fixed ones.
+    public static func baseCommands(perspectives: [PerspectiveChoice]) -> [PaletteCommand] {
+        perspectives.map(PaletteCommand.perspective) + fixedCommands
+    }
+
+    public static let fixedCommands: [PaletteCommand] = [
         .stepOverInstruction,
         .stepIntoInstruction,
         .toggleMixedMode,
@@ -79,9 +77,9 @@ public enum CommandPaletteModel {
 
     /// A hex-address query adds "jump" / "inspect" commands first; then everything is
     /// filtered by case-insensitive title or subtitle match. Blank query returns all.
-    public static func commands(query: String) -> [PaletteCommand] {
+    public static func commands(query: String, perspectives: [PerspectiveChoice]) -> [PaletteCommand] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        var list = baseCommands
+        var list = baseCommands(perspectives: perspectives)
         if let addr = Address(hexString: trimmed) {
             list.insert(contentsOf: [.jumpDisassembly(addr), .inspectHex(addr)], at: 0)
         }

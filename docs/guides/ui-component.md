@@ -21,8 +21,29 @@ Each component is three files in its own folder, under `Panels/`, `Panes/`, `Can
 ## Checklist
 
 1. Write the three files above.
-2. Use `XContainer(store:)` from the parent, such as `WorkspaceLayout`.
+2. Use `XContainer(store:)` from the parent. A top-level pane or panel instead gets a `WorkspaceComponent` case (title and `dataNeeds`) and a line in `ComponentHost`; perspectives then place it (see [Perspectives](#perspectives)).
 3. Add `Tests/DebuggerUITests/XPresentationTests.swift`, covering `make` for each status and capability that matters.
 4. If the component needs new store state, add it to the matching `State/Features/<Feature>Store`, not to `DebugStore`.
 
 Example: `Panes/Hex/` (`HexPanePresentation`, `HexPane`, `HexPaneContainer`).
+
+## Perspectives
+
+A perspective is data: a `PerspectiveDescriptor` whose `LayoutNode` tree places components (`Shell/Workspace/`).
+
+- `.component(c, size:)` shows one component; `.split(.horizontal | .vertical, [...])` is an `HSplitView` / `VSplitView`; `.tabs(id:, [...])` is a tab group with a tab bar. Groups that share an `id` across perspectives (the bottom drawer) share their selected tab.
+- `SizeHints` carries the frame limits (`minWidth`, `idealHeight`, …).
+- A component may appear once per layout; `register` rejects duplicates and empty splits or groups (`LayoutNode.issues`).
+- Register in `GDBUIApp.makePerspectives()`. Order sets the toolbar, the View menu and ⌘1…⌘9. Registering an existing `id` replaces it in place.
+- The store loads data only for visible components (`WorkspaceComponent.dataNeeds`), so a new perspective needs no store changes.
+- To bring a component forward from code, call `store.reveal(.hex)`: it selects its tab, or switches to the first perspective that has it.
+
+```swift
+registry.register(PerspectiveDescriptor(
+    id: "console", title: "Console", subtitle: "Console beside breakpoints and registers",
+    layout: .split(.horizontal, [
+        .component(.console, size: SizeHints(minWidth: 500)),
+        .tabs(id: "side", [.breakpoints, .registers]),
+    ])
+))
+```

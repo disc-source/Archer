@@ -75,7 +75,7 @@ public struct CommandPaletteOverlay: View {
 struct CommandPaletteOverlay_Previews: PreviewProvider {
     static var previews: some View {
         CommandPaletteOverlay(
-            commands: CommandPaletteModel.commands(query: "0x1000"),
+            commands: CommandPaletteModel.commands(query: "0x1000", perspectives: PerspectiveRegistry.standard.choices),
             query: .constant("0x1000"),
             onRun: { _ in },
             onDismiss: {}

@@ -53,16 +53,16 @@ public struct WorkspaceToolbar: ToolbarContent {
             }
 
             Picker("Perspective", selection: Binding(
-                get: { model.perspective },
+                get: { model.perspectiveID },
                 set: { onAction(.setPerspective($0)) }
             )) {
-                ForEach(WorkspacePerspective.allCases) { p in
-                    Text(p.title).tag(p)
+                ForEach(model.perspectives) { p in
+                    Text(p.title).tag(p.id)
                 }
             }
             .pickerStyle(.segmented)
-            .frame(width: 210)
-            .help("Switch Workspace Perspective (⌘1 / ⌘2 / ⌘3)")
+            .fixedSize()
+            .help("Switch Workspace Perspective (⌘1 … ⌘\(min(model.perspectives.count, 9)))")
 
             Button { onAction(.toggleCommandPalette) } label: {
                 Image(systemName: "magnifyingglass")

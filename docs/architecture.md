@@ -57,9 +57,10 @@ gdb-ui/
 │       ├── State/
 │       │   ├── DebugStore.swift              # @Observable @MainActor session core: lifecycle, execution, navigation, tiered refresh
 │       │   ├── DebugSession.swift            # Narrow protocol feature stores use to reach the core
-│       │   ├── SessionModels.swift           # SessionStatus, WorkspacePerspective, BottomDrawerTab
+│       │   ├── SessionModels.swift           # SessionStatus
 │       │   └── Features/                     # One @Observable store per domain (Breakpoints, Variables, Source, …)
 │       ├── Shell/                            # SwiftUI: MainWindow, Toolbar, CommandPalette, Popovers
+│       │   └── Workspace/                    # Perspectives as data: WorkspaceComponent, LayoutNode, PerspectiveRegistry
 │       ├── Panels/                           # SwiftUI: Registers, Locals, CallStack, Threads, BPs, Console
 │       └── Canvases/                         # AppKit (NSView + CoreText/CoreGraphics)
 │           ├── SourceCanvasView.swift        # Virtualized syntax-highlighted source + inline values
@@ -285,7 +286,7 @@ sequenceDiagram
 ### State Ownership (`DebugStore`)
 `DebugStore` (`@Observable @MainActor`) is the session core. It owns the backend, the event pump, session status,
 execution control, the execution context (PC, frames, threads, selected frame), navigation history, the workspace
-perspective / drawer tab, the activity indicator, and the tiered `refreshAll` that fetches only what visible views need.
+selection (perspective and tab-group tabs, from its `PerspectiveRegistry`), the activity indicator, and the tiered `refreshAll` that fetches only what visible views need.
 
 Domain state and domain-local actions live in feature stores it exposes (`State/Features/`):
 * `connection: ConnectionStore`: persisted connection config, "Test Connection" diagnostic

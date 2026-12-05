@@ -108,7 +108,8 @@ public struct ToolbarModel: Hashable, Sendable {
     /// Empty when the backend cannot switch architectures (menu hidden).
     public let archChoices: [TargetArchitecture]
     public let supportsSymbolRelocation: Bool
-    public let perspective: WorkspacePerspective
+    public let perspectives: [PerspectiveChoice]
+    public let perspectiveID: String
 
     public init(
         execution: ExecutionControlsModel,
@@ -120,7 +121,8 @@ public struct ToolbarModel: Hashable, Sendable {
         architectureName: String,
         archChoices: [TargetArchitecture],
         supportsSymbolRelocation: Bool,
-        perspective: WorkspacePerspective
+        perspectives: [PerspectiveChoice],
+        perspectiveID: String
     ) {
         self.execution = execution
         self.badge = badge
@@ -131,7 +133,8 @@ public struct ToolbarModel: Hashable, Sendable {
         self.architectureName = architectureName
         self.archChoices = archChoices
         self.supportsSymbolRelocation = supportsSymbolRelocation
-        self.perspective = perspective
+        self.perspectives = perspectives
+        self.perspectiveID = perspectiveID
     }
 
     public static func make(
@@ -142,7 +145,8 @@ public struct ToolbarModel: Hashable, Sendable {
         canGoForward: Bool,
         architecture: TargetArchitecture,
         capabilities: BackendCapabilities,
-        perspective: WorkspacePerspective
+        perspectives: [PerspectiveChoice],
+        perspectiveID: String
     ) -> ToolbarModel {
         ToolbarModel(
             execution: ExecutionControlsModel(status: status),
@@ -154,7 +158,8 @@ public struct ToolbarModel: Hashable, Sendable {
             architectureName: architecture.displayName,
             archChoices: capabilities.contains(.dynamicArchSwitch) ? switchableArchitectures : [],
             supportsSymbolRelocation: capabilities.contains(.symbolRelocation),
-            perspective: perspective
+            perspectives: perspectives,
+            perspectiveID: perspectiveID
         )
     }
 }
@@ -172,6 +177,6 @@ public enum ToolbarAction: Hashable, Sendable {
     case stepOut
     case setArchitecture(TargetArchitecture)
     case loadSymbols(path: String, textOffset: Address?)
-    case setPerspective(WorkspacePerspective)
+    case setPerspective(String)
     case toggleCommandPalette
 }

@@ -19,7 +19,8 @@ extension DebugStore {
             status: status,
             canGoBack: navigationHistory.canGoBack,
             canGoForward: navigationHistory.canGoForward,
-            perspective: perspective,
+            perspectives: perspectives.choices,
+            perspectiveID: workspace.perspectiveID,
             visibleColumns: disassembly.visibleColumns
         )
     }

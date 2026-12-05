@@ -6,20 +6,23 @@ public struct AppMenusModel: Hashable, Sendable {
     public let execution: ExecutionControlsModel
     public let canGoBack: Bool
     public let canGoForward: Bool
-    public let perspective: WorkspacePerspective
+    public let perspectives: [PerspectiveChoice]
+    public let perspectiveID: String
     public let columns: [DisassemblyColumnMenuItem]
 
     public init(
         execution: ExecutionControlsModel,
         canGoBack: Bool,
         canGoForward: Bool,
-        perspective: WorkspacePerspective,
+        perspectives: [PerspectiveChoice],
+        perspectiveID: String,
         columns: [DisassemblyColumnMenuItem]
     ) {
         self.execution = execution
         self.canGoBack = canGoBack
         self.canGoForward = canGoForward
-        self.perspective = perspective
+        self.perspectives = perspectives
+        self.perspectiveID = perspectiveID
         self.columns = columns
     }
 
@@ -27,14 +30,16 @@ public struct AppMenusModel: Hashable, Sendable {
         status: SessionStatus,
         canGoBack: Bool,
         canGoForward: Bool,
-        perspective: WorkspacePerspective,
+        perspectives: [PerspectiveChoice],
+        perspectiveID: String,
         visibleColumns: Set<DisassemblyColumn>
     ) -> AppMenusModel {
         AppMenusModel(
             execution: ExecutionControlsModel(status: status),
             canGoBack: canGoBack,
             canGoForward: canGoForward,
-            perspective: perspective,
+            perspectives: perspectives,
+            perspectiveID: perspectiveID,
             columns: DisassemblyColumnMenuItem.items(visibleColumns: visibleColumns)
         )
     }
@@ -42,15 +47,6 @@ public struct AppMenusModel: Hashable, Sendable {
     /// "Restart" once the target has exited, as on the toolbar button.
     public var continueTitle: String {
         execution.continueIsRestart ? "Restart" : "Continue"
-    }
-
-    /// Menu titles for the perspective switch (⌘1–3).
-    public static func perspectiveTitle(_ perspective: WorkspacePerspective) -> String {
-        switch perspective {
-        case .sourceFirst: return "Source-First Perspective"
-        case .hybrid: return "Hybrid Source + Disassembly"
-        case .reversing: return "Low-Level 4-Pane Perspective"
-        }
     }
 }
 

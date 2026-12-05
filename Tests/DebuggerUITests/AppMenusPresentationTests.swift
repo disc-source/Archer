@@ -4,7 +4,8 @@ import DebuggerCore
 
 final class AppMenusPresentationTests: XCTestCase {
     private func model(_ status: SessionStatus, columns: Set<DisassemblyColumn> = DisassemblyColumn.defaultVisible) -> AppMenusModel {
-        .make(status: status, canGoBack: true, canGoForward: false, perspective: .hybrid, visibleColumns: columns)
+        .make(status: status, canGoBack: true, canGoForward: false,
+              perspectives: PerspectiveRegistry.standard.choices, perspectiveID: "hybrid", visibleColumns: columns)
     }
 
     func testExecutionRulesMatchToolbarForEveryStatus() {
@@ -16,7 +17,8 @@ final class AppMenusPresentationTests: XCTestCase {
             let toolbar = ToolbarModel.make(
                 status: status, sessionTitle: nil,
                 activity: ActivityModel(txActive: false, rxActive: false, isLoading: false, loadingLabel: nil, showLoadedFlash: false),
-                canGoBack: true, canGoForward: false, architecture: .x86_64, capabilities: [], perspective: .hybrid
+                canGoBack: true, canGoForward: false, architecture: .x86_64, capabilities: [],
+                perspectives: [], perspectiveID: "hybrid"
             )
             XCTAssertEqual(model(status).execution, toolbar.execution, "\(status)")
         }
@@ -38,9 +40,9 @@ final class AppMenusPresentationTests: XCTestCase {
         let m = model(.disconnected)
         XCTAssertTrue(m.canGoBack)
         XCTAssertFalse(m.canGoForward)
-        XCTAssertEqual(WorkspacePerspective.allCases.map(AppMenusModel.perspectiveTitle), [
+        XCTAssertEqual(m.perspectives.map(\.menuTitle), [
             "Source-First Perspective", "Hybrid Source + Disassembly", "Low-Level 4-Pane Perspective",
         ])
-        XCTAssertEqual(WorkspacePerspective.allCases.map(\.rawValue), [1, 2, 3])   // ⌘1–3 shortcuts
+        XCTAssertEqual(m.perspectives.map(\.shortcut), [1, 2, 3])   // ⌘1–3 shortcuts
     }
 }

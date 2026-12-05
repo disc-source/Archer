@@ -69,14 +69,16 @@ final class ToolbarPresentationTests: XCTestCase {
     func testToolbarMakeCapabilities() {
         let activity = ActivityModel(txActive: false, rxActive: false, isLoading: false, loadingLabel: nil, showLoadedFlash: false)
         let plain = ToolbarModel.make(status: .running, sessionTitle: nil, activity: activity, canGoBack: true, canGoForward: false,
-                                      architecture: .x86_64, capabilities: [], perspective: .hybrid)
+                                      architecture: .x86_64, capabilities: [],
+                                      perspectives: [], perspectiveID: "hybrid")
         XCTAssertTrue(plain.archChoices.isEmpty)
         XCTAssertFalse(plain.supportsSymbolRelocation)
         XCTAssertTrue(plain.isConnected)
         XCTAssertTrue(plain.canGoBack)
 
         let full = ToolbarModel.make(status: .disconnected, sessionTitle: nil, activity: activity, canGoBack: false, canGoForward: false,
-                                     architecture: .x86_64, capabilities: [.dynamicArchSwitch, .symbolRelocation], perspective: .reversing)
+                                     architecture: .x86_64, capabilities: [.dynamicArchSwitch, .symbolRelocation],
+                                     perspectives: [], perspectiveID: "low-level")
         XCTAssertEqual(full.archChoices, ToolbarModel.switchableArchitectures)
         XCTAssertTrue(full.supportsSymbolRelocation)
         XCTAssertEqual(full.architectureName, TargetArchitecture.x86_64.displayName)

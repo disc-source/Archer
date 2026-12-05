@@ -21,7 +21,7 @@ struct GDBUIApp: App {
         let registry = BackendRegistry()
         Self.registerBackends(in: registry, logTraffic: false)
 
-        let debugStore = DebugStore(registry: registry)
+        let debugStore = DebugStore(registry: registry, perspectives: Self.makePerspectives())
         let launch = LaunchArguments.resolve(CommandLine.arguments, registry: registry, base: debugStore.connection.config)
         debugStore.connection.use(launch.config)
         if launch.logTraffic {
@@ -37,6 +37,11 @@ struct GDBUIApp: App {
         registry.register(MockBackend.descriptor)
         registry.register(GDBMI3Backend.descriptor(logTraffic: logTraffic))
         registry.register(LLDBBackend.descriptor(logTraffic: logTraffic))
+    }
+
+    /// The workspace perspectives, in toolbar / View menu (⌘1…⌘9) order. Register more here.
+    private static func makePerspectives() -> PerspectiveRegistry {
+        PerspectiveRegistry.standard
     }
 
     var body: some Scene {

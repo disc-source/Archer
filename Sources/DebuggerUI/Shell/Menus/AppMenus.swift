@@ -39,11 +39,15 @@ struct AppMenus: Commands {
 
             Divider()
 
-            ForEach(WorkspacePerspective.allCases) { perspective in
-                Button(AppMenusModel.perspectiveTitle(perspective)) {
-                    onAction(.toolbar(.setPerspective(perspective)))
+            ForEach(model.perspectives) { perspective in
+                let button = Button(perspective.menuTitle) {
+                    onAction(.toolbar(.setPerspective(perspective.id)))
                 }
-                .keyboardShortcut(KeyEquivalent(Character(String(perspective.rawValue))), modifiers: [.command])
+                if let digit = perspective.shortcut {
+                    button.keyboardShortcut(KeyEquivalent(Character(String(digit))), modifiers: [.command])
+                } else {
+                    button
+                }
             }
 
             Divider()
