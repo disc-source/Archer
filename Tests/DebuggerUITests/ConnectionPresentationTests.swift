@@ -49,6 +49,72 @@ final class ConnectionPresentationTests: XCTestCase {
         XCTAssertEqual(gdb.testResult, result)
     }
 
+    func testSelectingBackendPicksASupportedTransport() {
+        let mock = TargetConnectionConfig(backendID: "mock", transport: .mockFixture)
+        XCTAssertEqual(ConnectionConfigEditor.selectingBackend("lldb-dap", in: mock).transport, .localProcess)
+        let gdb = ConnectionConfigEditor.selectingBackend("gdb-mi3", in: mock)
+        XCTAssertEqual(gdb.transport, .remoteTCP)
+        XCTAssertEqual(ConnectionConfigEditor.selectingBackend("gdb-mi3", in: ConnectionConfigEditor.selectingBackend("lldb-dap", in: mock)).transport, .remoteTCP)
+
+        var ssh = gdb
+        ssh.transport = .sshRemote
+        XCTAssertEqual(ConnectionConfigEditor.selectingBackend("gdb-mi3", in: ssh).transport, .sshRemote)   // kept
+        XCTAssertEqual(ConnectionConfigEditor.selectingBackend("mock", in: ssh).transport, .mockFixture)
+    }
+
+    func testSettingsSectionPerBackend() {
+        func section(_ id: String) -> ConnectionSettingsSection {
+            ConnectionFormModel.make(descriptors: [], config: TargetConnectionConfig(backendID: id), testResult: nil).section
+        }
+        XCTAssertEqual(section("mock"), .mockFixture)
+        XCTAssertEqual(section("gdb-mi3"), .gdb)
+        XCTAssertEqual(section("lldb-dap"), .lldb)
+        XCTAssertEqual(section("other"), .none)
+
+        let lldb = ConnectionFormModel.make(descriptors: [], config: TargetConnectionConfig(backendID: "lldb-dap"), testResult: nil)
+        XCTAssertNil(lldb.gdb)
+        XCTAssertFalse(lldb.showsFixturePicker)
+    }
+
+    func testGDBSettings() {
+        var config = TargetConnectionConfig(backendID: "gdb-mi3", transport: .remoteTCP, architecture: .aarch64)
+        var gdb = GDBSettingsModel(config: config)
+        XCTAssertEqual(gdb.transports, [.remoteTCP, .sshRemote])
+        XCTAssertFalse(gdb.showsSSHTarget)
+        XCTAssertFalse(gdb.showsSyntaxPicker)
+        XCTAssertTrue(gdb.architectures.contains(.unknown))
+
+        config.transport = .sshRemote
+        config.architecture = .x86_16
+        gdb = GDBSettingsModel(config: config)
+        XCTAssertTrue(gdb.showsSSHTarget)
+        XCTAssertTrue(gdb.showsSyntaxPicker)
+        XCTAssertEqual(ConnectionFormModel.make(descriptors: [], config: config, testResult: nil).gdb, gdb)
+    }
+
+    func testBackendIcons() {
+        XCTAssertEqual(BackendCardModel.iconName(forBackend: "mock"), "testtube.2")
+        XCTAssertEqual(BackendCardModel.iconName(forBackend: "lldb-dap"), "apple.terminal")
+        XCTAssertEqual(BackendCardModel.iconName(forBackend: "gdb-mi3"), "network")
+    }
+
+    func testConfigDecodesOlderSavedConfigWithDefaults() throws {
+        // A config saved while only the mock backend existed has none of the GDB / LLDB fields.
+        let json = #"{"backendID":"mock","transport":"Mock Kernel Fixture","workingDirectory":"","architecture":"aarch64","disassemblySyntax":"intel","fixtureID":"x86_64-kernel-paging"}"#
+        let decoded = try JSONDecoder().decode(TargetConnectionConfig.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.fixtureID, "x86_64-kernel-paging")
+        XCTAssertEqual(decoded.host, "127.0.0.1")
+        XCTAssertEqual(decoded.port, 1234)
+        XCTAssertTrue(decoded.stopOnEntry)
+        XCTAssertFalse(decoded.useExtendedRemote)
+        XCTAssertNil(decoded.symbolTextOffset)
+
+        var gdb = TargetConnectionConfig(backendID: "gdb-mi3", transport: .sshRemote, host: "10.0.0.2", port: 2331, sshTarget: "me@vm")
+        gdb.symbolTextOffset = Address(0x8000)
+        let roundTrip = try JSONDecoder().decode(TargetConnectionConfig.self, from: JSONEncoder().encode(gdb))
+        XCTAssertEqual(roundTrip, gdb)
+    }
+
     func testControlsPerStatus() {
         let idle = ConnectionControlsModel(status: .disconnected, isTesting: false)
         XCTAssertFalse(idle.isBusy)
