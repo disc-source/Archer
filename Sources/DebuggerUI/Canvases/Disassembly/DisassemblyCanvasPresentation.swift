@@ -308,13 +308,13 @@ struct DisassemblyContextMenuModel: Equatable {
 }
 
 /// One entry in the column header's show/hide menu.
-struct DisassemblyColumnMenuItem: Equatable {
-    let column: DisassemblyColumn
-    let isVisible: Bool
+public struct DisassemblyColumnMenuItem: Hashable, Sendable {
+    public let column: DisassemblyColumn
+    public let isVisible: Bool
     /// The last visible column cannot be hidden.
-    let isEnabled: Bool
+    public let isEnabled: Bool
 
-    static func items(visibleColumns: Set<DisassemblyColumn>) -> [DisassemblyColumnMenuItem] {
+    public static func items(visibleColumns: Set<DisassemblyColumn>) -> [DisassemblyColumnMenuItem] {
         let activeCount = DisassemblyColumn.orderedVisible(from: visibleColumns).count
         return DisassemblyColumn.allCases.map { col in
             let isVisible = visibleColumns.contains(col)
