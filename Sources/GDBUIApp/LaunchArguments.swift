@@ -9,6 +9,8 @@ enum LaunchArguments {
         let config: TargetConnectionConfig
         /// Connect at launch: `--backend` was given.
         let autoConnect: Bool
+        /// Log backend wire traffic: `--log-traffic` was given.
+        let logTraffic: Bool
     }
 
     /// Prints usage and exits for `--help`; prints the error and exits with status 2 for a bad option.
@@ -21,7 +23,7 @@ enum LaunchArguments {
                 print(commandLine.usage(executable: executable))
                 Foundation.exit(0)
             }
-            return Launch(config: options.apply(to: base), autoConnect: options.backendID != nil)
+            return Launch(config: options.apply(to: base), autoConnect: options.backendID != nil, logTraffic: options.logTraffic)
         } catch {
             FileHandle.standardError.write(Data("\(executable): \(error.localizedDescription)\nRun '\(executable) --help' for the options.\n".utf8))
             Foundation.exit(2)

@@ -35,7 +35,7 @@ public struct LLDBConnectionSettings: Equatable, Sendable {
         )
         public static let lldbBinaryPath = ConnectionField(
             key: "lldbBinaryPath", label: "lldb-dap Binary Path",
-            kind: .path(ConnectionPathSpec(browseTitle: "Select lldb-dap Executable", detect: LLDBPathDetector.discoverInstalledBinaries)),
+            kind: .path(ConnectionPathSpec(browseTitle: "Select lldb-dap Executable", detect: { LLDBPathDetector.discoverInstalledBinaries() })),
             defaultValue: .string(LLDBPathDetector.defaultPath())
         )
         public static let stopOnEntry = ConnectionField(

@@ -22,7 +22,8 @@ public actor GDBMI3Backend: DebuggerBackend {
     public nonisolated let events: AsyncStream<DebugEvent>
     private let eventContinuation: AsyncStream<DebugEvent>.Continuation
 
-    private let transport = MI3Transport()
+    private let transport: MI3Transport
+    private let logTraffic: Bool
     private var readerTask: Task<Void, Never>?
     private var registerNames: [String] = []
     private var currentArch: TargetArchitecture = .aarch64
@@ -32,7 +33,10 @@ public actor GDBMI3Backend: DebuggerBackend {
     private var isRemoteSession = false
     private var hasExited = false
 
-    public static var descriptor: BackendDescriptor {
+    public static var descriptor: BackendDescriptor { descriptor(logTraffic: false) }
+
+    /// `logTraffic` logs the MI3 wire traffic with gdb (the `--log-traffic` launch flag).
+    public static func descriptor(logTraffic: Bool) -> BackendDescriptor {
         BackendDescriptor(
             id: "gdb-mi3",
             displayName: "GDB/MI3 (Remote / Cross / QEMU)",
@@ -45,11 +49,13 @@ public actor GDBMI3Backend: DebuggerBackend {
             iconName: "network",
             connectionFields: GDBConnectionSettings.fields,
             logFormatter: MI3LogFormatter(),
-            factory: { GDBMI3Backend() }
+            factory: { GDBMI3Backend(logTraffic: logTraffic) }
         )
     }
 
-    public init() {
+    public init(logTraffic: Bool = false) {
+        self.logTraffic = logTraffic
+        self.transport = MI3Transport(logTraffic: logTraffic)
         var cont: AsyncStream<DebugEvent>.Continuation!
         self.events = AsyncStream<DebugEvent> { continuation in
             cont = continuation
@@ -96,7 +102,7 @@ public actor GDBMI3Backend: DebuggerBackend {
             }
         }
 
-        let probe = MI3Transport()
+        let probe = MI3Transport(logTraffic: logTraffic)
         let executable: String
         let args: [String]
         if gdb.transport == .sshRemote {

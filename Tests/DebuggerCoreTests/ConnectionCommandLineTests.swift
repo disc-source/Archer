@@ -125,6 +125,25 @@ final class ConnectionCommandLineTests: XCTestCase {
         XCTAssertEqual(error("--host", "--port", "1", backend: "gdb-mi3"), .missingValue("--host"))
     }
 
+    func testLogTrafficIsALaunchOnlySwitch() throws {
+        XCTAssertFalse(try parse().logTraffic)
+        let options = try parse("--log-traffic", "--fixture", "x86")
+        XCTAssertTrue(options.logTraffic)
+        XCTAssertEqual(options.settings.map(\.field.key), ["fixtureID"])
+        // Not a connection setting: nothing about it is stored in the config.
+        XCTAssertNil(options.apply(to: TargetConnectionConfig()).settings["logTraffic"])
+        XCTAssertTrue(commandLine.usage().contains("--log-traffic"))
+    }
+
+    func testRegisteringAnExistingBackendReplacesItInPlace() {
+        let registry = BackendRegistry()
+        registry.register(descriptor("mock", []))
+        registry.register(descriptor("gdb-mi3", []))
+        registry.register(descriptor("mock", [fixture]))
+        XCTAssertEqual(registry.allDescriptors().map(\.id), ["mock", "gdb-mi3"])
+        XCTAssertEqual(registry.allDescriptors()[0].connectionFields, [fixture])
+    }
+
     func testAppKitArgumentsPassThrough() throws {
         let options = try parse("-NSDocumentRevisionsDebugMode", "YES", "--fixture", "x86")
         XCTAssertEqual(options.settings, [LaunchSetting(field: fixture, value: .string("x86"))])

@@ -18,7 +18,8 @@ public actor LLDBBackend: DebuggerBackend {
     public nonisolated let events: AsyncStream<DebugEvent>
     private let eventContinuation: AsyncStream<DebugEvent>.Continuation
 
-    private let transport = DAPTransport()
+    private let transport: DAPTransport
+    private let logTraffic: Bool
     private var eventPumpTask: Task<Void, Never>?
     private var isConnected = false
     private var isConnecting = false
@@ -53,7 +54,10 @@ public actor LLDBBackend: DebuggerBackend {
     private var nextLocalBPID: Int = 1
     private var activeWatches: [String: String] = [:] // id -> expression
 
-    public static var descriptor: BackendDescriptor {
+    public static var descriptor: BackendDescriptor { descriptor(logTraffic: false) }
+
+    /// `logTraffic` logs the DAP wire traffic with lldb-dap (the `--log-traffic` launch flag).
+    public static func descriptor(logTraffic: Bool) -> BackendDescriptor {
         BackendDescriptor(
             id: "lldb-dap",
             displayName: "LLDB (macOS Mach-O / arm64)",
@@ -65,11 +69,13 @@ public actor LLDBBackend: DebuggerBackend {
             iconName: "apple.terminal",
             connectionFields: LLDBConnectionSettings.fields,
             logFormatter: DAPLogFormatter(),
-            factory: { LLDBBackend() }
+            factory: { LLDBBackend(logTraffic: logTraffic) }
         )
     }
 
-    public init() {
+    public init(logTraffic: Bool = false) {
+        self.logTraffic = logTraffic
+        self.transport = DAPTransport(logTraffic: logTraffic)
         var cont: AsyncStream<DebugEvent>.Continuation!
         self.events = AsyncStream<DebugEvent> { continuation in
             cont = continuation
@@ -136,7 +142,7 @@ public actor LLDBBackend: DebuggerBackend {
             return ConnectionTestResult(success: false, summary: "Not a Mach-O binary", checks: checks)
         }
 
-        let probe = DAPTransport(logTraffic: false)
+        let probe = DAPTransport(logTraffic: logTraffic)
         do {
             try await probe.start(executable: dapBin, arguments: ["--repl-mode", "command"])
         } catch {

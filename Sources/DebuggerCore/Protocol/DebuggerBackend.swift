@@ -137,11 +137,15 @@ public final class BackendRegistry: @unchecked Sendable {
 
     public init() {}
 
+    /// Adds `descriptor`, or replaces the one with its id in place (keeping the card order).
     public func register(_ descriptor: BackendDescriptor) {
         lock.lock()
         defer { lock.unlock() }
-        descriptors.removeAll { $0.id == descriptor.id }
-        descriptors.append(descriptor)
+        if let index = descriptors.firstIndex(where: { $0.id == descriptor.id }) {
+            descriptors[index] = descriptor
+        } else {
+            descriptors.append(descriptor)
+        }
     }
 
     public func allDescriptors() -> [BackendDescriptor] {

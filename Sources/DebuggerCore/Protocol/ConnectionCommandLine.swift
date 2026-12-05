@@ -13,6 +13,9 @@ public struct ConnectionCommandLine: Sendable {
         self.descriptors = descriptors
     }
 
+    /// Launch-only switch (never saved): log the wire traffic between backends and gdb / lldb-dap.
+    public static let logTrafficFlag = "--log-traffic"
+
     /// Target settings every backend accepts; a backend's own field of the same key (e.g. GDB's
     /// architecture list) takes its place.
     public static let sharedFields: [ConnectionField] = [
@@ -54,7 +57,9 @@ public struct ConnectionCommandLine: Sendable {
         var pending: [(token: Token, index: Int)] = []
         while i < tokens.count {
             let token = tokens[i]
-            if token.name == "-b" || token.name == "--backend" {
+            if token.raw == Self.logTrafficFlag {
+                options.logTraffic = true
+            } else if token.name == "-b" || token.name == "--backend" {
                 options.backendID = try backendID(named: try value(for: token))
             } else if token.name.hasPrefix("--") {
                 pending.append((token, i))
@@ -165,6 +170,7 @@ public struct ConnectionCommandLine: Sendable {
         var sections: [(title: String, rows: [(String, String)])] = []
         sections.append(("General", [
             ("-b, --backend <id>", "Debugger backend: " + descriptors.map(\.id).joined(separator: ", ")),
+            (Self.logTrafficFlag, "Log the wire traffic with gdb / lldb-dap to the console and stdout"),
             ("-h, --help", "Show this help and exit"),
         ]))
         sections.append(("Target (every backend)", Self.sharedFields.map(Self.usageRow)))
@@ -239,13 +245,16 @@ public struct LaunchSetting: Equatable, Sendable {
 /// What the command line asked for.
 public struct LaunchOptions: Equatable, Sendable {
     public var showHelp = false
+    /// Log backend wire traffic (`--log-traffic`); off by default, applies to this launch only.
+    public var logTraffic = false
     /// The backend to connect with at launch, if `--backend` was given.
     public var backendID: String?
     /// Settings in command-line order.
     public var settings: [LaunchSetting] = []
 
-    public init(showHelp: Bool = false, backendID: String? = nil, settings: [LaunchSetting] = []) {
+    public init(showHelp: Bool = false, logTraffic: Bool = false, backendID: String? = nil, settings: [LaunchSetting] = []) {
         self.showHelp = showHelp
+        self.logTraffic = logTraffic
         self.backendID = backendID
         self.settings = settings
     }

@@ -19,16 +19,24 @@ struct GDBUIApp: App {
         }
 
         let registry = BackendRegistry()
-        registry.register(MockBackend.descriptor)
-        registry.register(GDBMI3Backend.descriptor)
-        registry.register(LLDBBackend.descriptor)
+        Self.registerBackends(in: registry, logTraffic: false)
 
         let debugStore = DebugStore(registry: registry)
         let launch = LaunchArguments.resolve(CommandLine.arguments, registry: registry, base: debugStore.connection.config)
         debugStore.connection.use(launch.config)
+        if launch.logTraffic {
+            Self.registerBackends(in: registry, logTraffic: true)
+        }
         self.autoConnectConfig = launch.autoConnect ? launch.config : nil
 
         _store = State(initialValue: debugStore)
+    }
+
+    /// Registers every backend; `logTraffic` turns on their wire logs (`--log-traffic`).
+    private static func registerBackends(in registry: BackendRegistry, logTraffic: Bool) {
+        registry.register(MockBackend.descriptor)
+        registry.register(GDBMI3Backend.descriptor(logTraffic: logTraffic))
+        registry.register(LLDBBackend.descriptor(logTraffic: logTraffic))
     }
 
     var body: some Scene {

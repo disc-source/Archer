@@ -130,7 +130,8 @@ public actor DAPTransport {
     private let eventContinuation: AsyncStream<DAPEvent>.Continuation
     public nonisolated let events: AsyncStream<DAPEvent>
 
-    public init(logTraffic: Bool = true) {
+    /// `logTraffic` echoes DAP requests, responses and events to the console and stdout (`--log-traffic`).
+    public init(logTraffic: Bool = false) {
         self.logTraffic = logTraffic
         var cont: AsyncStream<DAPEvent>.Continuation!
         self.events = AsyncStream<DAPEvent> { continuation in

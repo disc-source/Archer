@@ -47,7 +47,7 @@ public struct GDBConnectionSettings: Equatable, Sendable {
         )
         public static let gdbBinaryPath = ConnectionField(
             key: "gdbBinaryPath", label: "GDB Binary Path",
-            kind: .path(ConnectionPathSpec(browseTitle: "Select GDB Executable", detect: GDBPathDetector.discoverInstalledBinaries)),
+            kind: .path(ConnectionPathSpec(browseTitle: "Select GDB Executable", detect: { GDBPathDetector.discoverInstalledBinaries() })),
             defaultValue: .string(GDBPathDetector.defaultPath())
         )
         public static let sshTarget = ConnectionField(

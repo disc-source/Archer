@@ -43,7 +43,8 @@ public actor MI3Transport {
     private let recordContinuation: AsyncStream<MI3Record>.Continuation
     public nonisolated let records: AsyncStream<MI3Record>
 
-    public init(logTraffic: Bool = true) {
+    /// `logTraffic` echoes MI3 commands and records to the console and stdout (`--log-traffic`).
+    public init(logTraffic: Bool = false) {
         self.logTraffic = logTraffic
         var cont: AsyncStream<MI3Record>.Continuation!
         self.records = AsyncStream<MI3Record> { continuation in
