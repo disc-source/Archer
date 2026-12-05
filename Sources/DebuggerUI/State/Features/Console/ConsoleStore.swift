@@ -12,23 +12,35 @@ public final class ConsoleStore {
     public private(set) var lines: [ConsoleLine] = []
 
     @ObservationIgnored weak var session: (any DebugSession)?
-    @ObservationIgnored private var pipeline: ConsoleLogPipeline?
+    /// Raw output in arrival order; one consumer formats it off the main actor, keeping that order.
+    @ObservationIgnored private let input: AsyncStream<RawEntry>.Continuation
+
+    struct RawEntry: Sendable {
+        let stream: ConsoleStream
+        let text: String
+        let timestamp: Date
+    }
 
     init() {
-        pipeline = ConsoleLogPipeline { [weak self] batch in
-            await MainActor.run {
-                self?.appendFormatted(batch)
+        let (entries, input) = AsyncStream.makeStream(of: RawEntry.self)
+        self.input = input
+        let pipeline = ConsoleLogPipeline { [weak self] batch in
+            await self?.appendFormatted(batch)
+        }
+        Task.detached(priority: .utility) {
+            for await entry in entries {
+                await pipeline.enqueue(stream: entry.stream, text: entry.text, timestamp: entry.timestamp)
             }
         }
     }
 
-    /// Formats `text` off the main actor and appends it in batches.
+    deinit {
+        input.finish()
+    }
+
+    /// Queues `text` for formatting; lines appear in the order they were appended, in batches.
     public func append(_ stream: ConsoleStream, _ text: String) {
-        guard let pipeline else { return }
-        let now = Date()
-        Task.detached(priority: .utility) {
-            await pipeline.enqueue(stream: stream, text: text, timestamp: now)
-        }
+        input.yield(RawEntry(stream: stream, text: text, timestamp: Date()))
     }
 
     public func clear() {

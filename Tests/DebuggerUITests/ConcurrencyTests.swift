@@ -1,0 +1,217 @@
+import XCTest
+import Foundation
+import DebuggerCore
+@testable import DebuggerUI
+
+/// Backend stand-in with scriptable delays: every call answers with empty data, except that
+/// `disassemble` and `readMemory` take `delays[n]` for their n-th call and echo what was asked
+/// (the address, the memory space), and `connect` can be made slow and failing.
+private actor ScriptedBackend: DebuggerBackend {
+    nonisolated let id: String
+    nonisolated let displayName = "Scripted"
+    nonisolated let capabilities: BackendCapabilities = []
+    nonisolated let events = AsyncStream<DebugEvent> { _ in }
+
+    private let delays: [Duration]
+    private let connectDelay: Duration
+    private let connectFails: Bool
+    private var disassembleCalls = 0
+    private var readCalls = 0
+
+    init(id: String = "scripted", delays: [Duration] = [], connectDelay: Duration = .zero, connectFails: Bool = false) {
+        self.id = id
+        self.delays = delays
+        self.connectDelay = connectDelay
+        self.connectFails = connectFails
+    }
+
+    private func delay(forCall n: Int) -> Duration { n < delays.count ? delays[n] : .zero }
+
+    func testConnection(config: TargetConnectionConfig) async -> ConnectionTestResult {
+        ConnectionTestResult(success: true, summary: "", checks: [])
+    }
+
+    func connect(config: TargetConnectionConfig) async throws -> SessionInfo {
+        try? await Task.sleep(for: connectDelay)
+        if connectFails { throw BackendError.launchFailed("scripted failure") }
+        return SessionInfo(backendID: id, targetTitle: id, architecture: .x86_64, initialPC: Address(0x1000), isRemote: false)
+    }
+
+    func disassemble(range: DisassemblyRange, mode: DisassemblyMode) async throws -> [DisassemblyItem] {
+        let call = disassembleCalls
+        disassembleCalls += 1
+        try? await Task.sleep(for: delay(forCall: call))
+        guard case .aroundAddress(let address, _, _) = range else { return [] }
+        return [DisassemblyItem(sourceFile: address.shortHex, line: 1)]
+    }
+
+    func readMemory(address: Address, count: Int, space: MemorySpace) async throws -> MemoryChunk {
+        let call = readCalls
+        readCalls += 1
+        try? await Task.sleep(for: delay(forCall: call))
+        return MemoryChunk(address: address, space: space, bytes: Data([0]))
+    }
+
+    func disconnect(killTarget: Bool) async throws {}
+    func loadSymbols(path: String, textOffset: Address?) async throws {}
+    func setArchitecture(_ arch: TargetArchitecture) async throws {}
+    func continueExecution() async throws {}
+    func interrupt() async throws {}
+    func stepOver(granularity: StepGranularity) async throws {}
+    func stepInto(granularity: StepGranularity) async throws {}
+    func stepOut() async throws {}
+    func runToAddress(_ address: Address) async throws {}
+    func setProgramCounter(_ address: Address) async throws {}
+    func addBreakpoint(_ spec: BreakpointSpec) async throws -> Breakpoint { throw BackendError.cancelled }
+    func removeBreakpoint(id: String) async throws {}
+    func setBreakpointEnabled(id: String, enabled: Bool) async throws {}
+    func setBreakpointCondition(id: String, condition: String?) async throws {}
+    func listBreakpoints() async throws -> [Breakpoint] { [] }
+    func fetchThreads() async throws -> [ThreadInfo] { [] }
+    func selectThread(id: String) async throws {}
+    func fetchStackFrames(threadID: String?, range: Range<Int>) async throws -> [StackFrame] { [] }
+    func fetchRegisters(threadID: String?, frameIndex: Int) async throws -> [RegisterValue] { [] }
+    func writeRegister(name: String, hexValue: String) async throws {}
+    func writeMemory(address: Address, bytes: Data) async throws {}
+    func fetchMemoryRegions() async throws -> [MemoryRegion] { [] }
+    func fetchLocals(threadID: String?, frameIndex: Int) async throws -> [VariableNode] { [] }
+    func createWatch(expression: String, frameIndex: Int) async throws -> VariableNode { throw BackendError.cancelled }
+    func expandVariable(id: String) async throws -> [VariableNode] { [] }
+    func updateVariables() async throws -> [VariableDelta] { [] }
+    func evaluateExpression(_ expr: String, frameIndex: Int) async throws -> EvalResult { throw BackendError.cancelled }
+    func executeConsoleCommand(_ command: String) async throws -> String { "" }
+    func executeMonitorCommand(_ command: String) async throws -> String { "" }
+}
+
+/// Minimal session that hands a backend to a feature store.
+@MainActor
+private final class BackendSession: DebugSession {
+    var backend: (any DebuggerBackend)?
+    var status: SessionStatus = .paused(StopInfo(reason: .paused))
+    var architecture: TargetArchitecture = .x86_64
+    var capabilities: BackendCapabilities = []
+    var activePC: Address?
+    var selectedFrameIndex = 0
+    var currentThreadID: String?
+    var registerValues: [RegisterValue] = []
+    var topFrameLocation: SourceLocation?
+    var referencedSourcePaths: [String] = []
+    var logged: [String] = []
+
+    init(backend: any DebuggerBackend) { self.backend = backend }
+
+    func beginLoading(_ label: String) -> UUID { UUID() }
+    func endLoading(_ token: UUID) {}
+    func log(_ stream: ConsoleStream, _ text: String) { logged.append(text) }
+    func runBackendAction(_ operation: @escaping @MainActor (any DebuggerBackend) async throws -> Void) {}
+    func refreshAll(forceFull: Bool) async {}
+    func syncWorkspaceToSourceFile(path: String, line: Int?) async {}
+}
+
+/// Ordering and supersession rules of the store's async work.
+final class ConcurrencyTests: XCTestCase {
+    /// Runs the main run loop (and so main-actor tasks) until `condition` holds or `timeout` passes.
+    @MainActor
+    private func spin(timeout: TimeInterval = 2, until condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+        }
+    }
+
+    @MainActor
+    private func spin(for seconds: TimeInterval) {
+        spin(timeout: seconds) { false }
+    }
+
+    @MainActor
+    func testConsoleKeepsAppendOrder() {
+        let console = ConsoleStore()
+        let texts = (0..<300).map { "line \($0)\n" }
+        for text in texts { console.append(.debugger, text) }
+        spin { console.lines.count == texts.count }
+        XCTAssertEqual(console.lines.map(\.text), texts)
+    }
+
+    @MainActor
+    func testDisassemblyLatestRequestWins() {
+        // The first request is slow and would finish last; the second must still be what's shown.
+        let session = BackendSession(backend: ScriptedBackend(delays: [.milliseconds(300), .milliseconds(10)]))
+        let disassembly = DisassemblyStore(defaults: UserDefaults(suiteName: "gdb-ui-tests-\(UUID().uuidString)")!)
+        disassembly.session = session
+
+        disassembly.requestRefresh(around: Address(0x1000))
+        disassembly.requestRefresh(around: Address(0x2000))
+        spin(for: 0.6)
+
+        XCTAssertEqual(disassembly.items.map(\.id), ["src:\(Address(0x2000).shortHex):1"])
+        XCTAssertTrue(session.logged.isEmpty, "a cancelled load is not an error: \(session.logged)")
+    }
+
+    @MainActor
+    func testCancelledDisassemblyLoadLeavesItemsUntouched() {
+        let session = BackendSession(backend: ScriptedBackend(delays: [.milliseconds(200)]))
+        let disassembly = DisassemblyStore(defaults: UserDefaults(suiteName: "gdb-ui-tests-\(UUID().uuidString)")!)
+        disassembly.session = session
+
+        disassembly.requestRefresh(around: Address(0x1000))
+        disassembly.cancelLoads()
+        spin(for: 0.4)
+
+        XCTAssertTrue(disassembly.items.isEmpty)
+    }
+
+    @MainActor
+    func testHexLatestRequestWins() {
+        let session = BackendSession(backend: ScriptedBackend(delays: [.milliseconds(300), .milliseconds(10)]))
+        let memory = MemoryStore()
+        memory.session = session
+
+        memory.requestHexRefresh()
+        memory.setHexSpace(.physical)
+        spin(for: 0.6)
+
+        XCTAssertEqual(memory.hexChunk?.space, .physical)
+        XCTAssertTrue(session.logged.isEmpty, "a cancelled read is not an error: \(session.logged)")
+    }
+
+    @MainActor
+    func testSupersededConnectDoesNotClobberNewerSession() {
+        let registry = BackendRegistry()
+        registry.register(BackendDescriptor(id: "slow", displayName: "Slow", subtitle: "", capabilities: []) {
+            ScriptedBackend(id: "slow", connectDelay: .milliseconds(300), connectFails: true)
+        })
+        registry.register(BackendDescriptor(id: "fast", displayName: "Fast", subtitle: "", capabilities: []) {
+            ScriptedBackend(id: "fast")
+        })
+        let name = "gdb-ui-tests-\(UUID().uuidString)"
+        let store = DebugStore(registry: registry, defaults: UserDefaults(suiteName: name)!)
+
+        Task { await store.connect(config: TargetConnectionConfig(backendID: "slow")) }
+        spin(for: 0.05)
+        Task { await store.connect(config: TargetConnectionConfig(backendID: "fast")) }
+        spin(for: 0.6)
+
+        XCTAssertEqual(store.sessionInfo?.backendID, "fast")
+        XCTAssertTrue(store.status.isPaused, "\(store.status)")
+        XCTAssertNotNil(store.backend)
+    }
+
+    @MainActor
+    func testDisconnectDuringConnectWins() {
+        let registry = BackendRegistry()
+        registry.register(BackendDescriptor(id: "slow", displayName: "Slow", subtitle: "", capabilities: []) {
+            ScriptedBackend(id: "slow", connectDelay: .milliseconds(200))
+        })
+        let store = DebugStore(registry: registry, defaults: UserDefaults(suiteName: "gdb-ui-tests-\(UUID().uuidString)")!)
+
+        Task { await store.connect(config: TargetConnectionConfig(backendID: "slow")) }
+        spin(for: 0.05)
+        Task { await store.disconnect() }
+        spin(for: 0.5)
+
+        XCTAssertEqual(store.status, .disconnected)
+        XCTAssertNil(store.backend)
+        XCTAssertNil(store.sessionInfo)
+    }
+}

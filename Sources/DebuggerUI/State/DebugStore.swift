@@ -26,6 +26,8 @@ public final class DebugStore {
     private(set) var backend: (any DebuggerBackend)?
     private var eventPumpTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
+    /// Bumped by every connect and disconnect; a connect that has been superseded stops applying results.
+    private var connectGeneration = 0
 
     public private(set) var status: SessionStatus = .disconnected
     public private(set) var sessionInfo: SessionInfo?
@@ -101,13 +103,17 @@ public final class DebugStore {
     // MARK: - Session Lifecycle
 
     public func connect(config: TargetConnectionConfig) async {
-        await disconnect(killTarget: false)
+        connectGeneration += 1
+        let generation = connectGeneration
+        await tearDownSession(killTarget: false)
+        guard generation == connectGeneration else { return }
         connection.save(config)
         connection.clearTestResult()
         status = .connecting
 
         // Reset all stale state from any prior session
         await source.reset(for: config)
+        guard generation == connectGeneration else { return }
         activePC = nil
         navigationHistory = NavigationHistory()
         stackFrames = []
@@ -131,6 +137,11 @@ public final class DebugStore {
 
         do {
             let info = try await newBackend.connect(config: config)
+            guard generation == connectGeneration else {
+                // A newer connect or a disconnect took over while this one was in flight.
+                if newBackend !== backend { try? await newBackend.disconnect(killTarget: false) }
+                return
+            }
             sessionInfo = info
             architecture = info.architecture
             if let pc = info.initialPC {
@@ -143,6 +154,8 @@ public final class DebugStore {
             await refreshAll(forceFull: true)
         } catch {
             try? await newBackend.disconnect(killTarget: false)
+            guard generation == connectGeneration else { return }
+            eventPumpTask?.cancel()
             backend = nil
             status = .error(error.localizedDescription)
             log(.log, "Connection failed: \(error.localizedDescription)\n")
@@ -150,7 +163,15 @@ public final class DebugStore {
     }
 
     public func disconnect(killTarget: Bool = false) async {
+        connectGeneration += 1
+        await tearDownSession(killTarget: killTarget)
+    }
+
+    /// Stops all session work and disconnects the current backend.
+    private func tearDownSession(killTarget: Bool) async {
         refreshTask?.cancel()
+        disassembly.cancelLoads()
+        memory.cancelLoads()
         eventPumpTask?.cancel()
         loadCompleteTask?.cancel()
         activeLoadOps.removeAll()
@@ -264,14 +285,14 @@ public final class DebugStore {
         if perspective == .sourceFirst {
             perspective = .hybrid
         }
-        Task { await disassembly.refresh(around: address) }
+        disassembly.requestRefresh(around: address)
     }
 
     /// Shows `address` in the hex dump and brings the Hex tab forward.
     public func followInHex(_ address: Address, space: MemorySpace? = nil) {
         memory.showHex(at: address, space: space)
         activeBottomTab = .hex
-        Task { await memory.refreshHex() }
+        memory.requestHexRefresh()
     }
 
     public func navigateBack() {
@@ -327,10 +348,16 @@ public final class DebugStore {
     /// paints first; tier 2 (locals, watches, breakpoints, and memory views when visible) follows.
     /// A newer refresh cancels an older one.
     public func refreshAll(forceFull: Bool) async {
-        refreshTask?.cancel()
-        guard let backend else { return }
+        await startRefresh(forceFull: forceFull)?.value
+    }
 
-        refreshTask = Task { [weak self] in
+    /// Starts a refresh without waiting for it, cancelling the one in flight.
+    @discardableResult
+    private func startRefresh(forceFull: Bool) -> Task<Void, Never>? {
+        refreshTask?.cancel()
+        guard let backend else { return nil }
+
+        let task = Task { [weak self] in
             guard let self else { return }
             let loadToken = self.beginLoading("Syncing…")
             defer { self.endLoading(loadToken) }
@@ -446,12 +473,15 @@ public final class DebugStore {
                 self.hexStale = false
             }
         }
-        await refreshTask?.value
+        refreshTask = task
+        return task
     }
 
     /// On-demand loader triggered when switching from Source-only mode to Hybrid/Low-Level
     /// or opening a previously hidden bottom drawer tab (Hex, Stack, Memory Map).
     public func loadMissingForCurrentView() async {
+        // Let a refresh in flight finish first; it may already load what this view needs.
+        await refreshTask?.value
         guard let backend, status.isPaused else { return }
         let loadRegs = needsRegisters && registersStale
         let loadDisasm = needsDisassembly && disassemblyStale
@@ -505,12 +535,12 @@ public final class DebugStore {
         eventPumpTask = Task { [weak self] in
             for await event in backend.events {
                 guard let self else { break }
-                await self.handleEvent(event)
+                self.handleEvent(event)
             }
         }
     }
 
-    private func handleEvent(_ event: DebugEvent) async {
+    private func handleEvent(_ event: DebugEvent) {
         switch event {
         case .connected(let info):
             sessionInfo = info
@@ -534,11 +564,8 @@ public final class DebugStore {
                 navigationHistory.push(pc)
             }
             selectedFrameIndex = 0
-            // Launch refresh without blocking the event pump so exit/disconnect events are handled immediately.
-            let shouldForceFull = memory.regions.isEmpty
-            Task { [weak self] in
-                await self?.refreshAll(forceFull: shouldForceFull)
-            }
+            // Don't wait for the refresh, so exit/disconnect events are handled immediately.
+            startRefresh(forceFull: memory.regions.isEmpty)
         case .threadsChanged(let list):
             threads = list
         case .breakpointsChanged(let list):

@@ -28,6 +28,8 @@ public final class MemoryStore {
     public internal(set) var regions: [MemoryRegion] = []
 
     @ObservationIgnored weak var session: (any DebugSession)?
+    /// The hex read in flight; a newer read cancels it so the latest request always wins.
+    @ObservationIgnored private var hexTask: Task<Void, Never>?
 
     init() {}
 
@@ -43,12 +45,12 @@ public final class MemoryStore {
     /// Locks the hex base to an expression and refreshes.
     public func lockHex(expression: String) {
         hexLockExpression = expression
-        Task { await refreshHex() }
+        requestHexRefresh()
     }
 
     public func setHexSpace(_ space: MemorySpace) {
         hexMemorySpace = space
-        Task { await refreshHex() }
+        requestHexRefresh()
     }
 
     public func inspect(bytes: Data, label: String) {
@@ -65,22 +67,54 @@ public final class MemoryStore {
         }
     }
 
-    /// Reads 256 bytes at the hex base (re-resolving a locked expression first) and records changed bytes.
+    /// Starts a hex refresh without waiting for it, cancelling any read in flight.
+    public func requestHexRefresh() {
+        startHexRead()
+    }
+
+    /// Refreshes the hex dump, cancelling any read in flight, and waits for it.
     public func refreshHex() async {
+        let task = startHexRead()
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Cancels any hex read in flight (e.g. on disconnect).
+    func cancelLoads() {
+        hexTask?.cancel()
+        hexTask = nil
+    }
+
+    @discardableResult
+    private func startHexRead() -> Task<Void, Never> {
+        hexTask?.cancel()
+        let task = Task { await self.readHex() }
+        hexTask = task
+        return task
+    }
+
+    /// Reads 256 bytes at the hex base (re-resolving a locked expression first) and records changed bytes.
+    private func readHex() async {
         guard let session, let backend = session.backend else { return }
         let loadToken = session.beginLoading("Reading memory…")
         defer { session.endLoading(loadToken) }
         if !hexLockExpression.isEmpty,
            let eval = try? await backend.evaluateExpression(hexLockExpression, frameIndex: session.selectedFrameIndex),
            let resolved = Address(hexString: eval.value) {
+            guard !Task.isCancelled else { return }
             hexBaseAddress = resolved
         }
+        guard !Task.isCancelled else { return }
         do {
             let chunk = try await backend.readMemory(address: hexBaseAddress, count: 256, space: hexMemorySpace)
+            guard !Task.isCancelled else { return }
             changedHexOffsets = DiffEngine.changedMemoryOffsets(previous: hexChunk, current: chunk)
             hexChunk = chunk
         } catch {
-            session.log(.log, "Memory read (\(hexBaseAddress.shortHex)): \(error.localizedDescription)\n")
+            if !Task.isCancelled { session.log(.log, "Memory read (\(hexBaseAddress.shortHex)): \(error.localizedDescription)\n") }
         }
     }
 
@@ -111,6 +145,7 @@ public final class MemoryStore {
     }
 
     func reset() {
+        cancelLoads()
         regions = []
         hexChunk = nil
         changedHexOffsets = []

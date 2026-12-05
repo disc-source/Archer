@@ -22,6 +22,8 @@ public final class DisassemblyStore {
 
     @ObservationIgnored weak var session: (any DebugSession)?
     @ObservationIgnored private let defaults: UserDefaults
+    /// The load in flight; a newer load cancels it so the latest request always wins.
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -68,7 +70,7 @@ public final class DisassemblyStore {
 
     public func setMode(_ mode: DisassemblyMode) {
         self.mode = mode
-        Task { await refresh(around: focusAddress) }
+        requestRefresh(around: focusAddress)
     }
 
     public func toggleMixedMode() {
@@ -85,7 +87,7 @@ public final class DisassemblyStore {
 
     public func toggleRelated() {
         includeRelated.toggle()
-        Task { await refresh(around: focusAddress) }
+        requestRefresh(around: focusAddress)
     }
 
     public func highlight(token: String?) {
@@ -94,8 +96,46 @@ public final class DisassemblyStore {
 
     // MARK: - Loading
 
-    /// Disassembles a window around `address` (wider when including related code).
+    /// Starts a refresh around `address` without waiting for it, cancelling any load in flight.
+    public func requestRefresh(around address: Address?) {
+        startLoad { await self.load(around: address) }
+    }
+
+    /// Refreshes around `address`, cancelling any load in flight, and waits for it.
     public func refresh(around address: Address?) async {
+        await awaitLoad(startLoad { await self.load(around: address) })
+    }
+
+    /// Disassembles the code generated from a source file and selects the instruction for `line`.
+    func showSourceFile(path: String, line: Int?) async {
+        await awaitLoad(startLoad { await self.loadSourceFile(path: path, line: line) })
+    }
+
+    /// Cancels any load in flight (e.g. on disconnect).
+    func cancelLoads() {
+        loadTask?.cancel()
+        loadTask = nil
+    }
+
+    @discardableResult
+    private func startLoad(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        loadTask?.cancel()
+        let task = Task { await work() }
+        loadTask = task
+        return task
+    }
+
+    /// Waits for `task`, cancelling it if the caller is cancelled (e.g. a superseded `refreshAll`).
+    private func awaitLoad(_ task: Task<Void, Never>) async {
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Disassembles a window around `address` (wider when including related code).
+    private func load(around address: Address?) async {
         guard let session, let backend = session.backend, let addr = address else { return }
         let loadToken = session.beginLoading("Disassembling…")
         defer { session.endLoading(loadToken) }
@@ -104,20 +144,20 @@ public final class DisassemblyStore {
         let range = DisassemblyRange.aroundAddress(addr, bytesBefore: before, bytesAfter: after)
         do {
             let primaryItems = try await backend.disassemble(range: range, mode: mode)
+            guard !Task.isCancelled else { return }
             await apply(primaryItems: primaryItems)
         } catch {
-            session.log(.log, "Disassembly error: \(error.localizedDescription)\n")
+            if !Task.isCancelled { session.log(.log, "Disassembly error: \(error.localizedDescription)\n") }
         }
     }
 
-    /// Disassembles the code generated from a source file and selects the instruction for `line`.
-    func showSourceFile(path: String, line: Int?) async {
+    private func loadSourceFile(path: String, line: Int?) async {
         guard let backend = session?.backend else { return }
         let limit = includeRelated ? 256 : 128
         guard let loaded = try? await backend.disassemble(
             range: .sourceFile(path: path, line: max(1, line ?? 1), instructionLimit: limit),
             mode: mode
-        ), !loaded.isEmpty else { return }
+        ), !loaded.isEmpty, !Task.isCancelled else { return }
 
         await apply(primaryItems: loaded)
         if let anchor = DisassemblyItemQueries.anchorInstruction(forSourceLine: line, in: items) {
@@ -162,6 +202,7 @@ public final class DisassemblyStore {
     }
 
     func reset() {
+        cancelLoads()
         selectedAddress = nil
         highlightedToken = nil
         items = []
