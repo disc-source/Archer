@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Launches GDBUIApp connected to the built-in mock backend.
+# Usage: scripts/run_mock.sh [arm|x86|<fixture-id>] [app options]
+#   e.g. scripts/run_mock.sh x86 --syntax att
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
