@@ -18,8 +18,10 @@ open Package.swift
 # Or build & launch from Terminal:
 swift run GDBUIApp
 
-# Run headless unit tests (Core, MI3 Parser, Mock Backend):
-swift test
+# Run headless unit tests (no Xcode needed: uses the local XCTest runner in Tests/XCTest):
+scripts/test.sh              # all suites
+scripts/test.sh Registers    # only tests whose Class.method contains "Registers"
+swift run DebuggerUITests    # a single suite
 ```
 
 ## Connecting to QEMU (AArch64 / x86_64 OSDev)

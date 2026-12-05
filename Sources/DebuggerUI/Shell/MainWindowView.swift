@@ -26,7 +26,7 @@ public struct MainWindowView: View {
                 VStack(spacing: 0) {
                     workspaceContent
                     Divider()
-                    ValueInspectorFooter(store: store)
+                    ValueInspectorFooterContainer(store: store)
                 }
             } else {
                 StartupConnectionView(store: store)
@@ -296,8 +296,8 @@ public struct MainWindowView: View {
                     sourcePane
                         .frame(minWidth: 520)
                     VSplitView {
-                        LocalsAndWatchesPanel(store: store)
-                        CallStackAndCoresPanel(store: store)
+                        LocalsAndWatchesPanelContainer(store: store)
+                        CallStackAndCoresPanelContainer(store: store)
                     }
                     .frame(minWidth: 280, idealWidth: 340, maxWidth: 460)
                 }
@@ -313,8 +313,8 @@ public struct MainWindowView: View {
                     disassemblyPane
                         .frame(minWidth: 400)
                     VSplitView {
-                        RegistersPanel(store: store)
-                        LocalsAndWatchesPanel(store: store)
+                        RegistersPanelContainer(store: store)
+                        LocalsAndWatchesPanelContainer(store: store)
                     }
                     .frame(minWidth: 280, idealWidth: 340, maxWidth: 460)
                 }
@@ -327,15 +327,15 @@ public struct MainWindowView: View {
                 HSplitView {
                     disassemblyPane
                         .frame(minWidth: 520)
-                    RegistersPanel(store: store)
+                    RegistersPanelContainer(store: store)
                         .frame(minWidth: 320, idealWidth: 380)
                 }
                 HSplitView {
                     hexPane
                         .frame(minWidth: 480)
                     VSplitView {
-                        StackViewPanel(store: store)
-                        CallStackAndCoresPanel(store: store)
+                        StackViewPanelContainer(store: store)
+                        CallStackAndCoresPanelContainer(store: store)
                     }
                     .frame(minWidth: 320, idealWidth: 380)
                 }
@@ -863,13 +863,13 @@ public struct MainWindowView: View {
             case .hex:
                 hexPane
             case .stack:
-                StackViewPanel(store: store)
+                StackViewPanelContainer(store: store)
             case .console:
-                ConsolePanel(store: store)
+                ConsolePanelContainer(store: store)
             case .breakpoints:
-                BreakpointsPanel(store: store)
+                BreakpointsPanelContainer(store: store)
             case .memoryMap:
-                MemoryMapPanel(store: store)
+                MemoryMapPanelContainer(store: store)
             }
         }
     }

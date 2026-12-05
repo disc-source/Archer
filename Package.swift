@@ -47,11 +47,23 @@ let package = Package(
             ]
         ),
 
-        // Unit test suites
-        .testTarget(
+        // Lightweight local stand-in for Apple's XCTest (the Command Line Tools ship no XCTest).
+        // Provides XCTestCase, XCTAssert*, XCTUnwrap and the XCTMain() runner.
+        .target(
+            name: "XCTest",
+            path: "Tests/XCTest"
+        ),
+
+        // Unit test suites: executables run with `swift run <Target>` or `scripts/test.sh`.
+        .executableTarget(
             name: "DebuggerCoreTests",
-            dependencies: ["DebuggerCore"],
+            dependencies: ["DebuggerCore", "XCTest"],
             path: "Tests/DebuggerCoreTests"
+        ),
+        .executableTarget(
+            name: "DebuggerUITests",
+            dependencies: ["DebuggerUI", "DebuggerCore", "XCTest"],
+            path: "Tests/DebuggerUITests"
         )
     ]
 )
