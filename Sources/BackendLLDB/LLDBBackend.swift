@@ -62,6 +62,7 @@ public actor LLDBBackend: DebuggerBackend {
                 .hardwareBreakpoints, .hardwareWatchpoints, .mixedDisassembly,
                 .memoryWrite, .registerWrite, .setNextStatement, .rawConsole
             ],
+            logFormatter: DAPLogFormatter(),
             factory: { LLDBBackend() }
         )
     }

@@ -83,7 +83,7 @@ public final class DebugStore {
     public init(registry: BackendRegistry, defaults: UserDefaults = .standard) {
         self.registry = registry
         connection = ConnectionStore(registry: registry, defaults: defaults)
-        console = ConsoleStore()
+        console = ConsoleStore(wireFormatters: { registry.wireLogFormatters() })
         breakpoints = BreakpointsStore()
         registers = RegistersStore()
         variables = VariablesStore()

@@ -289,10 +289,10 @@ public actor MI3Transport {
         guard logTraffic else { return }
         let clean = line.trimmingCharacters(in: .newlines)
         guard !clean.isEmpty else { return }
-        recordContinuation.yield(.logStream("[MI3 \(direction)] \(clean)\n"))
+        recordContinuation.yield(.logStream("\(MI3LogFormatter.tag(direction)) \(clean)\n"))
         let preview = clean.count > 4_000 ? String(clean.prefix(4_000)) + " … [truncated]" : clean
         Task.detached(priority: .utility) {
-            let spans = LogPrettyFormatter.formatMI3(direction: direction, line: preview)
+            let spans = MI3LogFormatter.formatWire(direction: direction, line: preview)
             print(LogPrettyFormatter.renderANSI(spans))
             fflush(stdout)
         }
@@ -302,11 +302,11 @@ public actor MI3Transport {
         let clean = text.trimmingCharacters(in: .newlines)
         guard !clean.isEmpty else { return }
         if logTraffic {
-            let spans = LogPrettyFormatter.formatStderr(source: .gdb, text: clean)
+            let spans = MI3LogFormatter.formatStderr(clean)
             print(LogPrettyFormatter.renderANSI(spans))
             fflush(stdout)
         }
-        recordContinuation.yield(.logStream("[MI3 stderr] \(clean)\n"))
+        recordContinuation.yield(.logStream("\(MI3LogFormatter.stderrTag) \(clean)\n"))
     }
 
     private func handleTermination(status: Int32) {

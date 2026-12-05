@@ -82,6 +82,16 @@ let package = Package(
             name: "DebuggerUITests",
             dependencies: ["DebuggerUI", "DebuggerCore", "XCTest"],
             path: "Tests/DebuggerUITests"
+        ),
+        .executableTarget(
+            name: "BackendGDBMI3Tests",
+            dependencies: ["BackendGDBMI3", "DebuggerCore", "XCTest"],
+            path: "Tests/BackendGDBMI3Tests"
+        ),
+        .executableTarget(
+            name: "BackendLLDBTests",
+            dependencies: ["BackendLLDB", "DebuggerCore", "XCTest"],
+            path: "Tests/BackendLLDBTests"
         )
     ]
 )

@@ -101,6 +101,8 @@ public struct BackendDescriptor: Identifiable, Sendable {
     public let displayName: String
     public let subtitle: String
     public let capabilities: BackendCapabilities
+    /// Renders this backend's tagged wire / stderr lines in the console, if it logs any.
+    public let logFormatter: (any WireLogFormatter)?
     public let factory: @Sendable () -> any DebuggerBackend
 
     public init(
@@ -108,12 +110,14 @@ public struct BackendDescriptor: Identifiable, Sendable {
         displayName: String,
         subtitle: String,
         capabilities: BackendCapabilities,
+        logFormatter: (any WireLogFormatter)? = nil,
         factory: @escaping @Sendable () -> any DebuggerBackend
     ) {
         self.id = id
         self.displayName = displayName
         self.subtitle = subtitle
         self.capabilities = capabilities
+        self.logFormatter = logFormatter
         self.factory = factory
     }
 }
@@ -136,6 +140,11 @@ public final class BackendRegistry: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return descriptors
+    }
+
+    /// The console wire-log formatters of every registered backend.
+    public func wireLogFormatters() -> [any WireLogFormatter] {
+        allDescriptors().compactMap(\.logFormatter)
     }
 
     public func makeBackend(id: String) -> (any DebuggerBackend)? {

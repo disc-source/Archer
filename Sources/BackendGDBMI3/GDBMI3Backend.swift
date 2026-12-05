@@ -42,6 +42,7 @@ public actor GDBMI3Backend: DebuggerBackend {
                 .memoryWrite, .registerWrite, .setNextStatement, .rawConsole,
                 .monitorCommands, .physicalMemoryRead, .dynamicArchSwitch, .symbolRelocation
             ],
+            logFormatter: MI3LogFormatter(),
             factory: { GDBMI3Backend() }
         )
     }

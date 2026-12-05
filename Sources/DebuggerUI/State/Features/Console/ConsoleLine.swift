@@ -23,7 +23,12 @@ public struct ConsoleLine: Identifiable, Sendable {
         self.compactSpans = compactSpans
     }
 
-    public init(stream: ConsoleStream, text: String, timestamp: Date = Date()) {
+    public init(
+        stream: ConsoleStream,
+        text: String,
+        timestamp: Date = Date(),
+        wireFormatters: [any WireLogFormatter] = []
+    ) {
         self.timestamp = timestamp
         self.stream = stream
         self.text = text
@@ -31,13 +36,15 @@ public struct ConsoleLine: Identifiable, Sendable {
             stream: stream,
             text: text,
             timestamp: timestamp,
-            prettyPrint: true
+            prettyPrint: true,
+            wireFormatters: wireFormatters
         )
         self.compactSpans = LogPrettyFormatter.formatConsoleEntry(
             stream: stream,
             text: text,
             timestamp: timestamp,
-            prettyPrint: false
+            prettyPrint: false,
+            wireFormatters: wireFormatters
         )
     }
 }
@@ -48,10 +55,16 @@ actor ConsoleLogPipeline {
     private var pending: [ConsoleLine] = []
     private var flushTask: Task<Void, Never>?
     private let onFlush: @Sendable ([ConsoleLine]) async -> Void
+    /// Backends' formatters for their tagged wire lines, asked for afresh per line.
+    private let wireFormatters: @Sendable () -> [any WireLogFormatter]
     private let maxPayloadChars = 8_000
     private let maxBatchSize = 24
 
-    init(onFlush: @escaping @Sendable ([ConsoleLine]) async -> Void) {
+    init(
+        wireFormatters: @escaping @Sendable () -> [any WireLogFormatter] = { [] },
+        onFlush: @escaping @Sendable ([ConsoleLine]) async -> Void
+    ) {
+        self.wireFormatters = wireFormatters
         self.onFlush = onFlush
     }
 
@@ -64,18 +77,21 @@ actor ConsoleLogPipeline {
             boundedText = text
         }
 
+        let formatters = wireFormatters()
         let pretty = LogPrettyFormatter.formatConsoleEntry(
             stream: stream,
             text: boundedText,
             timestamp: timestamp,
-            prettyPrint: true
+            prettyPrint: true,
+            wireFormatters: formatters
         )
         guard !pretty.isEmpty else { return }
         let compact = LogPrettyFormatter.formatConsoleEntry(
             stream: stream,
             text: boundedText,
             timestamp: timestamp,
-            prettyPrint: false
+            prettyPrint: false,
+            wireFormatters: formatters
         )
 
         let line = ConsoleLine(

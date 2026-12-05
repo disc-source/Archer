@@ -21,10 +21,11 @@ public final class ConsoleStore {
         let timestamp: Date
     }
 
-    init() {
+    /// `wireFormatters` render backends' tagged wire / stderr lines (see `WireLogFormatter`).
+    init(wireFormatters: @escaping @Sendable () -> [any WireLogFormatter] = { [] }) {
         let (entries, input) = AsyncStream.makeStream(of: RawEntry.self)
         self.input = input
-        let pipeline = ConsoleLogPipeline { [weak self] batch in
+        let pipeline = ConsoleLogPipeline(wireFormatters: wireFormatters) { [weak self] batch in
             await self?.appendFormatted(batch)
         }
         Task.detached(priority: .utility) {

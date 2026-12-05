@@ -108,6 +108,13 @@ private final class BackendSession: DebugSession {
     func syncWorkspaceToSourceFile(path: String, line: Int?) async {}
 }
 
+/// Upper-cases lines tagged `[UP]`.
+private struct UpperWireFormatter: WireLogFormatter {
+    func format(_ line: String, timestamp: Date?, prettyPrint: Bool) -> [StyledLogSpan]? {
+        Self.body(of: line, tag: "[UP]").map { [StyledLogSpan($0.uppercased(), kind: .command)] }
+    }
+}
+
 /// Ordering and supersession rules of the store's async work.
 final class ConcurrencyTests: XCTestCase {
     /// Runs the main run loop (and so main-actor tasks) until `condition` holds or `timeout` passes.
@@ -131,6 +138,17 @@ final class ConcurrencyTests: XCTestCase {
         for text in texts { console.append(.debugger, text) }
         spin { console.lines.count == texts.count }
         XCTAssertEqual(console.lines.map(\.text), texts)
+    }
+
+    @MainActor
+    func testConsoleRoutesTaggedLinesToWireFormatters() {
+        let console = ConsoleStore(wireFormatters: { [UpperWireFormatter()] })
+        console.append(.log, "[UP] shout\n")
+        console.append(.log, "quiet\n")
+        spin { console.lines.count == 2 }
+        XCTAssertEqual(console.lines.first?.prettySpans, [StyledLogSpan("SHOUT", kind: .command)])
+        XCTAssertEqual(console.lines.first?.compactSpans, [StyledLogSpan("SHOUT", kind: .command)])
+        XCTAssertEqual(console.lines.last?.prettySpans.contains(StyledLogSpan("[LOG] ", kind: .badgeSystem)), true)
     }
 
     @MainActor

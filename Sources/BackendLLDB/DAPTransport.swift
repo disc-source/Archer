@@ -376,11 +376,11 @@ public actor DAPTransport {
         guard !clean.isEmpty else { return }
         eventContinuation.yield(DAPEvent(event: "output", body: [
             "category": .string("wire"),
-            "output": .string("[DAP \(direction)] \(clean)\n")
+            "output": .string("\(DAPLogFormatter.tag(direction)) \(clean)\n")
         ]))
         let preview = clean.count > 4_000 ? String(clean.prefix(4_000)) + " … [truncated]" : clean
         Task.detached(priority: .utility) {
-            let spans = LogPrettyFormatter.formatDAP(direction: direction, payload: preview)
+            let spans = DAPLogFormatter.formatWire(direction: direction, payload: preview)
             print(LogPrettyFormatter.renderANSI(spans))
             fflush(stdout)
         }
@@ -390,13 +390,13 @@ public actor DAPTransport {
         let clean = text.trimmingCharacters(in: .newlines)
         guard !clean.isEmpty else { return }
         if logTraffic {
-            let spans = LogPrettyFormatter.formatStderr(source: .lldb, text: clean)
+            let spans = DAPLogFormatter.formatStderr(clean)
             print(LogPrettyFormatter.renderANSI(spans))
             fflush(stdout)
         }
         eventContinuation.yield(DAPEvent(event: "output", body: [
             "category": .string("stderr"),
-            "output": .string("[DAP stderr] \(clean)\n")
+            "output": .string("\(DAPLogFormatter.stderrTag) \(clean)\n")
         ]))
     }
 

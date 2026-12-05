@@ -194,6 +194,40 @@ final class DebuggerCoreTests: XCTestCase {
         XCTAssertTrue(monitorSpans.contains(where: { $0.kind == .prompt && $0.text == "(qemu)" }))
     }
 
+    func testConsoleEntryOffersLinesToWireFormattersFirst() {
+        let wire: [any WireLogFormatter] = [TaggedFormatter(tag: "[A]"), TaggedFormatter(tag: "[B]")]
+        let a = LogPrettyFormatter.formatConsoleEntry(stream: .log, text: "[A] hi\n", wireFormatters: wire)
+        XCTAssertEqual(a, [StyledLogSpan("A:hi", kind: .command)])
+        let b = LogPrettyFormatter.formatConsoleEntry(stream: .log, text: "[B] yo", wireFormatters: wire)
+        XCTAssertEqual(b, [StyledLogSpan("B:yo", kind: .command)])
+
+        // Untagged lines, and every line without formatters, fall back to generic highlighting.
+        let plain = LogPrettyFormatter.formatConsoleEntry(stream: .log, text: "[C] hi", wireFormatters: wire)
+        XCTAssertEqual(plain.first, StyledLogSpan("[LOG] ", kind: .badgeSystem))
+        let unformatted = LogPrettyFormatter.formatConsoleEntry(stream: .log, text: "[A] hi")
+        XCTAssertEqual(unformatted.first, StyledLogSpan("[LOG] ", kind: .badgeSystem))
+        XCTAssertTrue(LogPrettyFormatter.formatConsoleEntry(stream: .log, text: "\n", wireFormatters: wire).isEmpty)
+    }
+
+    func testWireHeaderAndStderrHelpers() {
+        XCTAssertEqual(LogPrettyFormatter.wireHeader(badge: "[X]", direction: "<<<", timestamp: nil), [
+            StyledLogSpan("[X]", kind: .badgeDebugger), StyledLogSpan(" "),
+            StyledLogSpan("<<<", kind: .directionIn), StyledLogSpan(" "),
+        ])
+        XCTAssertEqual(LogPrettyFormatter.wireHeader(badge: "[X]", direction: "!!!", timestamp: nil)[2].kind, .directionErr)
+        XCTAssertEqual(LogPrettyFormatter.formatStderr(label: "[X stderr]", text: "bad\n", timestamp: nil), [
+            StyledLogSpan("[X stderr]", kind: .directionErr), StyledLogSpan(" "), StyledLogSpan("bad", kind: .statusError),
+        ])
+    }
+
+    func testRegistryCollectsBackendLogFormatters() {
+        let registry = BackendRegistry()
+        registry.register(BackendDescriptor(id: "plain", displayName: "", subtitle: "", capabilities: []) { fatalError() })
+        registry.register(BackendDescriptor(id: "wire", displayName: "", subtitle: "", capabilities: [],
+                                            logFormatter: TaggedFormatter(tag: "[W]")) { fatalError() })
+        XCTAssertEqual(registry.wireLogFormatters().compactMap { ($0 as? TaggedFormatter)?.tag }, ["[W]"])
+    }
+
     func testSourceHoverExpressionExtraction() {
         // Simple identifier
         let line1 = "    uint64_t pte = phys_base + idx;"
@@ -293,5 +327,15 @@ final class DebuggerCoreTests: XCTestCase {
         XCTAssertEqual(SourceHoverExpression.match(in: pyLine, atUTF16Offset: pyDataIdx, language: .python)?.expression, "self.data")
         let pyCommentIdx = (pyLine as NSString).range(of: "comment").location + 1
         XCTAssertNil(SourceHoverExpression.match(in: pyLine, atUTF16Offset: pyCommentIdx, language: .python))
+    }
+}
+
+/// Formats `<tag> body` as a single `TAG:body` command span.
+private struct TaggedFormatter: WireLogFormatter {
+    let tag: String
+    func format(_ line: String, timestamp: Date?, prettyPrint: Bool) -> [StyledLogSpan]? {
+        Self.body(of: line, tag: tag).map {
+            [StyledLogSpan(tag.trimmingCharacters(in: CharacterSet(charactersIn: "[]")) + ":" + $0, kind: .command)]
+        }
     }
 }
