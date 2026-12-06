@@ -144,18 +144,10 @@ public enum MemoryRangeKind: Hashable, Sendable {
         }
     }
 
-    /// Hard cap on the range length, or nil for none. Hex reads are a single backend request.
-    public var maxLength: UInt64? {
-        switch self {
-        case .hex: 64 * 1024
-        case .disassembly: nil
-        }
-    }
-
     /// Length shortcuts offered in the popover (each clamped to the region).
     public var presetLengths: [UInt64] {
         switch self {
-        case .hex: [256, 4 * 1024, 64 * 1024]
+        case .hex: [256, 4 * 1024, 64 * 1024, 1024 * 1024]
         case .disassembly: [4 * 1024, 16 * 1024, 64 * 1024, 1024 * 1024]
         }
     }
@@ -212,9 +204,6 @@ public struct MemoryRangeDraft: Hashable, Sendable {
             return "Range must lie within \(regionStart.shortHex) – \(regionEnd.shortHex)"
         }
         guard start < end else { return "End must be after start" }
-        if let max = kind.maxLength, end.rawValue - start.rawValue > max {
-            return "At most \(Self.sizeText(max)) at a time"
-        }
         return nil
     }
 
@@ -248,21 +237,17 @@ public struct MemoryRangeDraft: Hashable, Sendable {
         endText = Self.end(from: start, length: length, limit: regionEnd).shortHex
     }
 
-    /// Selects the whole region, or as much of it from the start as `kind.maxLength` allows.
     public mutating func selectWholeRegion() {
         startText = regionStart.shortHex
-        endText = Self.end(from: regionStart, length: kind.maxLength ?? regionLength, limit: regionEnd).shortHex
+        endText = regionEnd.shortHex
     }
-
-    /// Whether the whole region fits within `kind.maxLength`.
-    public var wholeRegionFits: Bool { kind.maxLength.map { regionLength <= $0 } ?? true }
 
     /// The action this range loads, or nil while invalid.
     public var action: MemoryMapPanelAction? {
         guard isValid, let start = parsedStart, let end = parsedEnd else { return nil }
         switch kind {
         case .hex:
-            return .showHex(address: start, count: Int(end.rawValue - start.rawValue))
+            return .showHex(address: start, count: Int(clamping: end.rawValue - start.rawValue))
         case .disassembly:
             return .disassembleSection(DisassemblySection(name: regionName, start: start, end: end))
         }

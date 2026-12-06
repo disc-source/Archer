@@ -81,13 +81,13 @@ final class MemoryMapPresentationTests: XCTestCase {
         d.startText = "0x1100"; d.endText = "0x1100"
         XCTAssertEqual(d.validationMessage, "End must be after start")
         d.startText = "0x1000"; d.endText = "0x11000"
-        XCTAssertTrue(d.isValid, "exactly 64 KiB is allowed")
+        XCTAssertTrue(d.isValid)
         XCTAssertEqual(d.lengthText, "64 KiB (65536 bytes)")
 
-        var wide = draft(.hex, start: 0x1000, end: 0x20000)
-        wide.endText = "0x11001"
-        XCTAssertEqual(wide.validationMessage, "At most 64 KiB at a time", "hex reads are capped")
-        XCTAssertNil(wide.action)
+        var wide = draft(.hex, start: 0x1000, end: 0x1_0000_1000)
+        wide.endText = "0x100001000"
+        XCTAssertTrue(wide.isValid, "hex ranges are not capped")
+        XCTAssertEqual(wide.action, .showHex(address: Address(0x1000), count: 0x1_0000_0000))
 
         var big = draft(.disassembly, start: 0x1000, end: 0x1_0000_1000)
         big.endText = "0x100001000"
@@ -106,18 +106,16 @@ final class MemoryMapPresentationTests: XCTestCase {
         XCTAssertEqual(d.parsedStart, Address(0x1000), "falls back to the region start")
         XCTAssertEqual(d.parsedEnd, Address(0x1100))
 
-        XCTAssertTrue(d.wholeRegionFits)
         d.selectWholeRegion()
-        XCTAssertEqual(d.parsedEnd, Address(0x11000), "64 KiB region fits the 64 KiB cap exactly")
+        XCTAssertEqual(d.parsedStart, Address(0x1000))
+        XCTAssertEqual(d.parsedEnd, Address(0x11000))
 
         var large = draft(.hex, start: 0x1000, end: 0x100000)
-        XCTAssertFalse(large.wholeRegionFits)
         large.selectWholeRegion()
-        XCTAssertEqual(large.parsedEnd, Address(0x11000), "capped at 64 KiB from the start")
+        XCTAssertEqual(large.parsedEnd, Address(0x100000), "the whole region, however large")
         XCTAssertTrue(large.isValid)
 
         var disasm = draft(.disassembly, start: 0x1000, end: 0x100000)
-        XCTAssertTrue(disasm.wholeRegionFits)
         disasm.selectWholeRegion()
         XCTAssertEqual(disasm.parsedEnd, Address(0x100000))
     }

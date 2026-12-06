@@ -40,10 +40,8 @@ struct MemoryRangePopover: View {
                     Button(MemoryRangeDraft.sizeText(length)) { draft.applyLength(length) }
                         .disabled(length > draft.regionLength)
                 }
-                Button(draft.wholeRegionFits ? "Whole Region" : "Max") { draft.selectWholeRegion() }
-                    .help(draft.wholeRegionFits
-                          ? "Select all of \(draft.regionName)"
-                          : "Select the largest range allowed from the region start")
+                Button("Whole Region") { draft.selectWholeRegion() }
+                    .help("Select all of \(draft.regionName)")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
