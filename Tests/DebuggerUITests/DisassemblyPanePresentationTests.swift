@@ -44,5 +44,19 @@ final class DisassemblyPanePresentationTests: XCTestCase {
         XCTAssertEqual(mnemonic?.isEnabled, false)
         XCTAssertFalse(model.showsSyntaxPicker)
         XCTAssertNil(model.pc)
+        XCTAssertNil(model.section)
+    }
+
+    func testSectionBadgeShowsNameAndRange() {
+        func make(_ section: DisassemblySection?) -> DisassemblyPaneModel {
+            DisassemblyPaneModel.make(pc: nil, items: [], frames: [], section: section, includeRelated: true,
+                                      architecture: .x86_64, syntax: .intel, mode: .assemblyOnly,
+                                      visibleColumns: DisassemblyColumn.defaultVisible)
+        }
+        let text = DisassemblySection(name: ".text", start: Address(0x1000), end: Address(0x2000))
+        XCTAssertEqual(make(text).section?.name, ".text")
+        XCTAssertEqual(make(text).section?.rangeText, text.rangeText)
+        XCTAssertEqual(make(DisassemblySection(name: "", start: Address(0x1000), end: Address(0x2000))).section?.name, "Section")
+        XCTAssertNil(make(nil).section)
     }
 }

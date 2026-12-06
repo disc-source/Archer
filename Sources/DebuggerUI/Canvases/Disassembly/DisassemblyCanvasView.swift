@@ -104,6 +104,7 @@ public final class DisassemblyContainerView: NSView {
 
     func update(model: DisassemblyCanvasModel, onAction: @escaping (DisassemblyCanvasAction) -> Void) {
         let pcChanged = canvas.activePC != model.activePC
+        let selectionMoved = canvas.model.selectedAddress != model.selectedAddress || cachedDocItems != model.items
 
         if cachedDocArch != model.architecture || cachedDocSyntax != model.syntax || cachedDocItems != model.items {
             canvas.documentationByAddress = DisassemblyDocumentation.map(
@@ -136,6 +137,14 @@ public final class DisassemblyContainerView: NSView {
             let targetY = CGFloat(row) * canvas.rowHeight
             let visible = scrollView.documentVisibleRect
             if targetY < visible.minY + 40 || targetY > visible.maxY - 60 {
+                canvas.scrollToVisible(NSRect(x: 0, y: max(0, targetY - 100), width: 10, height: 220))
+            }
+        } else if selectionMoved, let selected = model.selectedAddress,
+                  let row = DisassemblyCanvasModel.row(ofInstructionAt: selected, in: model.items) {
+            // A jump or a new listing (e.g. a whole section) whose selection is off screen.
+            let targetY = CGFloat(row) * canvas.rowHeight
+            let visible = scrollView.documentVisibleRect
+            if targetY < visible.minY || targetY + canvas.rowHeight > visible.maxY {
                 canvas.scrollToVisible(NSRect(x: 0, y: max(0, targetY - 100), width: 10, height: 220))
             }
         }

@@ -4,6 +4,8 @@ import DebuggerCore
 public struct DisassemblyPaneModel: Equatable, Sendable {
     /// Function badge text; nil hides the badge.
     public let functionName: String?
+    /// Section badge ("name", "start – end") when a whole section is listed; nil otherwise.
+    public let section: SectionBadge?
     public let includeRelated: Bool
     /// PC for the "jump to PC" button; nil hides it.
     public let pc: Address?
@@ -13,9 +15,16 @@ public struct DisassemblyPaneModel: Equatable, Sendable {
     /// Rows of the Columns popover.
     let columnItems: [DisassemblyColumnMenuItem]
 
-    init(functionName: String?, includeRelated: Bool, pc: Address?, showsSyntaxPicker: Bool,
+    /// Name and address range of the listed section.
+    public struct SectionBadge: Equatable, Sendable {
+        public let name: String
+        public let rangeText: String
+    }
+
+    init(functionName: String?, section: SectionBadge? = nil, includeRelated: Bool, pc: Address?, showsSyntaxPicker: Bool,
          syntax: DisassemblySyntax, mode: DisassemblyMode, columnItems: [DisassemblyColumnMenuItem]) {
         self.functionName = functionName
+        self.section = section
         self.includeRelated = includeRelated
         self.pc = pc
         self.showsSyntaxPicker = showsSyntaxPicker
@@ -28,6 +37,7 @@ public struct DisassemblyPaneModel: Equatable, Sendable {
         pc: Address?,
         items: [DisassemblyItem],
         frames: [StackFrame],
+        section: DisassemblySection? = nil,
         includeRelated: Bool,
         architecture: TargetArchitecture,
         syntax: DisassemblySyntax,
@@ -36,6 +46,7 @@ public struct DisassemblyPaneModel: Equatable, Sendable {
     ) -> DisassemblyPaneModel {
         DisassemblyPaneModel(
             functionName: activeFunctionName(pc: pc, items: items, frames: frames),
+            section: section.map { SectionBadge(name: $0.name.isEmpty ? "Section" : $0.name, rangeText: $0.rangeText) },
             includeRelated: includeRelated,
             pc: pc,
             showsSyntaxPicker: showsSyntaxPicker(for: architecture),
@@ -71,6 +82,8 @@ public struct DisassemblyPaneModel: Equatable, Sendable {
 /// User intents emitted by the disassembly pane header.
 public enum DisassemblyPaneAction: Hashable, Sendable {
     case toggleRelated
+    /// Leave the section listing for the usual window around the selection / PC.
+    case closeSection
     case jumpTo(Address)
     case setSyntax(DisassemblySyntax)
     case setMode(DisassemblyMode)

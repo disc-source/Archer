@@ -24,8 +24,8 @@ extension DebugStore {
         switch action {
         case .followInHex(let address):
             followInHex(address, space: .virtual)
-        case .followInDisassembly(let address):
-            followInDisassembly(address)
+        case .disassembleSection(let section):
+            showDisassembly(of: section)
         }
     }
 }

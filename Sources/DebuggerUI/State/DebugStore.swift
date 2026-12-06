@@ -290,7 +290,22 @@ public final class DebugStore {
         if recordHistory { navigationHistory.push(address) }
         disassembly.selectedAddress = address
         reveal(.disassembly)
+        // Inside a listed section: just select it, keeping the section.
+        if let section = disassembly.section, section.contains(address),
+           DisassemblyItemQueries.instruction(at: address, in: disassembly.items) != nil {
+            return
+        }
         disassembly.requestRefresh(around: address)
+    }
+
+    /// Lists the whole of `section` (e.g. a `.text` region) in the disassembly pane, from its start.
+    public func showDisassembly(of section: DisassemblySection) {
+        navigationHistory.push(section.start)
+        disassembly.selectedAddress = section.start
+        // Loaded here; the perspective switch below must not replace it with a window around the focus.
+        disassemblyStale = false
+        disassembly.requestSection(section)
+        reveal(.disassembly)
     }
 
     /// Shows `address` in the hex dump and brings the Hex tab forward.

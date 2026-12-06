@@ -47,9 +47,10 @@ private struct MemoryRegionRow: View {
 
             Button("Hex") { onAction(.followInHex(row.start)) }
                 .buttonStyle(.borderless)
-            if row.isExecutable {
-                Button("Disasm") { onAction(.followInDisassembly(row.start)) }
+            if let section = row.section {
+                Button("Disasm") { onAction(.disassembleSection(section)) }
                     .buttonStyle(.borderless)
+                    .help("Disassemble all of \(row.name) (\(section.rangeText))")
             }
         }
     }

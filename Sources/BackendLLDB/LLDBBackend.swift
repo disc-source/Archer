@@ -628,10 +628,8 @@ public actor LLDBBackend: DebuggerBackend {
                 instructionCount = 64
             }
         case .addressRange(let start, let end):
-            baseAddr = start
-            instructionOffset = 0
-            let span = end.rawValue > start.rawValue ? end.rawValue - start.rawValue : 128
-            instructionCount = max(16, min(128, Int(span / 4)))
+            let rawInsns = try await disassembleRange(start: start, end: end)
+            return Self.parseDisassembly(rawInsns, mode: mode)
         case .sourceFile(let path, let line, let limit):
             let basename = (path as NSString).lastPathComponent
             var resolvedAddr: Address? = nil
@@ -649,21 +647,54 @@ public actor LLDBBackend: DebuggerBackend {
             instructionCount = max(32, limit)
         }
 
+        let rawInsns = try await requestInstructions(base: baseAddr, instructionOffset: instructionOffset,
+                                                     count: max(16, instructionCount))
+        return Self.parseDisassembly(rawInsns, mode: mode)
+    }
+
+    /// One DAP `disassemble` request; its raw instruction entries.
+    private func requestInstructions(base: Address, instructionOffset: Int, count: Int) async throws -> [DAPValue] {
         let resp = try await transport.sendRequest("disassemble", arguments: [
-            "memoryReference": .string(baseAddr.shortHex),
+            "memoryReference": .string(base.shortHex),
             "offset": .int(0),
             "instructionOffset": .int(instructionOffset),
-            "instructionCount": .int(max(16, instructionCount)),
+            "instructionCount": .int(count),
             "resolveSymbols": .bool(true)
         ])
-
-        guard resp.success, let rawInsns = resp.body["instructions"]?.arrayValue else {
-            if !resp.success {
-                throw BackendError.commandFailed(command: "disassemble", message: resp.errorMessage)
-            }
-            return []
+        guard resp.success else {
+            throw BackendError.commandFailed(command: "disassemble", message: resp.errorMessage)
         }
+        return resp.body["instructions"]?.arrayValue ?? []
+    }
 
+    /// Every instruction in `start..<end`. DAP counts instructions, not bytes, so this reads in
+    /// chunks, each continuing after the last instruction of the previous one.
+    private func disassembleRange(start: Address, end: Address) async throws -> [DAPValue] {
+        let chunk = 2048
+        var result: [DAPValue] = []
+        var base = start
+        var offset = 0
+        var lastAddress: UInt64?
+        while true {
+            try Task.checkCancellation()
+            let entries = try await requestInstructions(base: base, instructionOffset: offset, count: chunk)
+            var progressed = false
+            for entry in entries {
+                guard let text = entry["address"]?.stringValue, let addr = Address(hexString: text) else { continue }
+                if addr.rawValue >= end.rawValue { return result }
+                if let lastAddress, addr.rawValue <= lastAddress { continue }
+                result.append(entry)
+                lastAddress = addr.rawValue
+                progressed = true
+            }
+            guard progressed, entries.count >= chunk, let lastAddress else { return result }
+            base = Address(lastAddress)
+            offset = 1
+        }
+    }
+
+    /// DAP instruction entries as listing items, with source headers in mixed mode.
+    private static func parseDisassembly(_ rawInsns: [DAPValue], mode: DisassemblyMode) -> [DisassemblyItem] {
         var items: [DisassemblyItem] = []
         var activeFile: String? = nil
         var activeLine: Int? = nil

@@ -41,8 +41,14 @@ private actor ScriptedBackend: DebuggerBackend {
         let call = disassembleCalls
         disassembleCalls += 1
         try? await Task.sleep(for: delay(forCall: call))
-        guard case .aroundAddress(let address, _, _) = range else { return [] }
-        return [DisassemblyItem(sourceFile: address.shortHex, line: 1)]
+        switch range {
+        case .aroundAddress(let address, _, _):
+            return [DisassemblyItem(sourceFile: address.shortHex, line: 1)]
+        case .addressRange(let start, let end):
+            return [DisassemblyItem(sourceFile: "\(start.shortHex)-\(end.shortHex)", line: 1)]
+        case .sourceFile:
+            return []
+        }
     }
 
     func readMemory(address: Address, count: Int, space: MemorySpace) async throws -> MemoryChunk {
@@ -164,6 +170,32 @@ final class ConcurrencyTests: XCTestCase {
 
         XCTAssertEqual(disassembly.items.map(\.id), ["src:\(Address(0x2000).shortHex):1"])
         XCTAssertTrue(session.logged.isEmpty, "a cancelled load is not an error: \(session.logged)")
+    }
+
+    @MainActor
+    func testSectionListsWholeRangeUntilALoadAroundAnAddress() {
+        let session = BackendSession(backend: ScriptedBackend())
+        let disassembly = DisassemblyStore(defaults: UserDefaults(suiteName: "gdb-ui-tests-\(UUID().uuidString)")!)
+        disassembly.session = session
+        let text = DisassemblySection(name: ".text", start: Address(0x1000), end: Address(0x5000))
+        let rangeID = "src:\(Address(0x1000).shortHex)-\(Address(0x5000).shortHex):1"
+
+        disassembly.requestSection(text)
+        XCTAssertEqual(disassembly.section, text)
+        spin { !disassembly.items.isEmpty }
+        XCTAssertEqual(disassembly.items.map(\.id), [rangeID])
+
+        // Display changes reload the section, not a window around the focus.
+        disassembly.setMode(.mixedSourceAndAssembly)
+        spin(for: 0.1)
+        XCTAssertEqual(disassembly.section, text)
+        XCTAssertEqual(disassembly.items.map(\.id), [rangeID])
+
+        // A load around an address (a stop, a jump elsewhere) leaves the section.
+        disassembly.requestRefresh(around: Address(0x9000))
+        spin { disassembly.section == nil && disassembly.items.first?.id != rangeID }
+        XCTAssertNil(disassembly.section)
+        XCTAssertEqual(disassembly.items.map(\.id), ["src:\(Address(0x9000).shortHex):1"])
     }
 
     @MainActor

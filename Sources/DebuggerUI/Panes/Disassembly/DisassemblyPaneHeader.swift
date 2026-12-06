@@ -14,6 +14,29 @@ struct DisassemblyPaneHeader: View {
                 .foregroundStyle(.secondary)
             Text("Disassembly")
                 .font(.system(size: 12, weight: .semibold))
+            if let section = model.section {
+                HStack(spacing: 6) {
+                    Text(section.name)
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    Text(section.rangeText)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Button {
+                        onAction(.closeSection)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Back to the listing around the selection")
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(Color.accentColor.opacity(0.16))
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+                .lineLimit(1)
+                .help("Disassembling all of \(section.name) (\(section.rangeText))")
+            }
             if let fn = model.functionName {
                 Text(fn)
                     .font(.system(size: 11, design: .monospaced))

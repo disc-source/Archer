@@ -16,6 +16,7 @@ public struct DisassemblyPaneContainer: View {
                 pc: store.activePC,
                 items: store.disassembly.items,
                 frames: store.stackFrames,
+                section: store.disassembly.section,
                 includeRelated: store.disassembly.includeRelated,
                 architecture: store.architecture,
                 syntax: store.disassembly.syntax,
@@ -33,6 +34,7 @@ extension DebugStore {
     public func handle(_ action: DisassemblyPaneAction) {
         switch action {
         case .toggleRelated: disassembly.toggleRelated()
+        case .closeSection: disassembly.requestRefresh(around: disassembly.focusAddress)
         case .jumpTo(let address): followInDisassembly(address)
         case .setSyntax(let syntax): disassembly.setSyntax(syntax)
         case .setMode(let mode): disassembly.setMode(mode)

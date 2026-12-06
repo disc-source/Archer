@@ -11,6 +11,14 @@ enum DisassemblyItemQueries {
         }
     }
 
+    /// The instruction at `address`, if listed.
+    static func instruction(at address: Address, in items: [DisassemblyItem]) -> DisassemblyInstruction? {
+        for item in items {
+            if case .instruction(let ins) = item.kind, ins.address == address { return ins }
+        }
+        return nil
+    }
+
     /// Source location of the instruction at `pc`, when the disassembly carries line info.
     static func sourceLocation(ofInstructionAt pc: Address, in items: [DisassemblyItem]) -> SourceLocation? {
         for ins in instructions(in: items) where ins.address == pc {

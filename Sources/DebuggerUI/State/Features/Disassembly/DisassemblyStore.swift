@@ -19,6 +19,8 @@ public final class DisassemblyStore {
     public private(set) var visibleColumns: Set<DisassemblyColumn>
     /// Also load disassembly around branch / call targets outside the primary range.
     public private(set) var includeRelated = true
+    /// The whole region being listed; nil when the listing is a window around an address.
+    public private(set) var section: DisassemblySection?
 
     @ObservationIgnored weak var session: (any DebugSession)?
     @ObservationIgnored private let defaults: UserDefaults
@@ -70,7 +72,7 @@ public final class DisassemblyStore {
 
     public func setMode(_ mode: DisassemblyMode) {
         self.mode = mode
-        requestRefresh(around: focusAddress)
+        requestReload()
     }
 
     public func toggleMixedMode() {
@@ -81,13 +83,13 @@ public final class DisassemblyStore {
         self.syntax = syntax
         session?.runBackendAction { backend in
             try await backend.setDisassemblySyntax(syntax)
-            await self.refresh(around: self.focusAddress)
+            await self.reload()
         }
     }
 
     public func toggleRelated() {
         includeRelated.toggle()
-        requestRefresh(around: focusAddress)
+        requestReload()
     }
 
     public func highlight(token: String?) {
@@ -104,6 +106,31 @@ public final class DisassemblyStore {
     /// Refreshes around `address`, cancelling any load in flight, and waits for it.
     public func refresh(around address: Address?) async {
         await awaitLoad(startLoad { await self.load(around: address) })
+    }
+
+    /// Lists every instruction of `section`, replacing the listing. Later loads around an
+    /// address (a stop, a jump elsewhere) leave the section.
+    public func requestSection(_ section: DisassemblySection) {
+        self.section = section
+        startLoad { await self.loadSection(section) }
+    }
+
+    /// Starts reloading the current listing: the section if one is shown, else around the focus.
+    public func requestReload() {
+        if let section {
+            requestSection(section)
+        } else {
+            requestRefresh(around: focusAddress)
+        }
+    }
+
+    /// Reloads the current listing and waits for it.
+    public func reload() async {
+        if let section {
+            await awaitLoad(startLoad { await self.loadSection(section) })
+        } else {
+            await refresh(around: focusAddress)
+        }
     }
 
     /// Disassembles the code generated from a source file and selects the instruction for `line`.
@@ -136,6 +163,7 @@ public final class DisassemblyStore {
 
     /// Disassembles a window around `address` (wider when including related code).
     private func load(around address: Address?) async {
+        section = nil
         guard let session, let backend = session.backend, let addr = address else { return }
         let loadToken = session.beginLoading("Disassembling…")
         defer { session.endLoading(loadToken) }
@@ -152,6 +180,7 @@ public final class DisassemblyStore {
     }
 
     private func loadSourceFile(path: String, line: Int?) async {
+        section = nil
         guard let backend = session?.backend else { return }
         let limit = includeRelated ? 256 : 128
         guard let loaded = try? await backend.disassemble(
@@ -162,6 +191,22 @@ public final class DisassemblyStore {
         await apply(primaryItems: loaded)
         if let anchor = DisassemblyItemQueries.anchorInstruction(forSourceLine: line, in: items) {
             selectedAddress = anchor.address
+        }
+    }
+
+    /// The whole section, without related-code merging: branch targets inside it are already
+    /// listed, and ones outside belong to other regions.
+    private func loadSection(_ section: DisassemblySection) async {
+        guard let session, let backend = session.backend else { return }
+        let loadToken = session.beginLoading("Disassembling \(section.name)…")
+        defer { session.endLoading(loadToken) }
+        do {
+            let loaded = try await backend.disassemble(range: .addressRange(start: section.start, end: section.end), mode: mode)
+            guard !Task.isCancelled else { return }
+            items = loaded
+            branchArrows = analyze(loaded)
+        } catch {
+            if !Task.isCancelled { session.log(.log, "Disassembly error (\(section.name)): \(error.localizedDescription)\n") }
         }
     }
 
@@ -204,6 +249,7 @@ public final class DisassemblyStore {
     func reset() {
         cancelLoads()
         selectedAddress = nil
+        section = nil
         highlightedToken = nil
         items = []
         branchArrows = []

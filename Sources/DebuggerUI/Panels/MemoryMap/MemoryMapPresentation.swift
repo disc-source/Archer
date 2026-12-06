@@ -12,8 +12,10 @@ public struct MemoryRegionRowModel: Identifiable, Hashable, Sendable {
     public let name: String
     /// "phys: 0x…", present only when the physical base is known.
     public let physicalText: String?
-    /// Navigation target for the Hex / Disasm actions.
+    /// Navigation target for the Hex action.
     public let start: Address
+    /// What the Disasm action lists: the whole region. Executable regions only.
+    public let section: DisassemblySection?
 
     public init(
         id: String,
@@ -22,7 +24,8 @@ public struct MemoryRegionRowModel: Identifiable, Hashable, Sendable {
         rangeText: String,
         name: String,
         physicalText: String? = nil,
-        start: Address
+        start: Address,
+        section: DisassemblySection? = nil
     ) {
         self.id = id
         self.permissionsBadge = permissionsBadge
@@ -31,6 +34,7 @@ public struct MemoryRegionRowModel: Identifiable, Hashable, Sendable {
         self.name = name
         self.physicalText = physicalText
         self.start = start
+        self.section = isExecutable ? section : nil
     }
 
     public init(region: MemoryRegion) {
@@ -41,7 +45,8 @@ public struct MemoryRegionRowModel: Identifiable, Hashable, Sendable {
             rangeText: "\(region.start.shortHex) – \(region.end.shortHex)",
             name: region.name,
             physicalText: region.physicalBase.map { "phys: \($0.shortHex)" },
-            start: region.start
+            start: region.start,
+            section: DisassemblySection(region: region)
         )
     }
 }
@@ -64,5 +69,6 @@ public struct MemoryMapPanelModel: Hashable, Sendable {
 /// User intents emitted by the memory map panel.
 public enum MemoryMapPanelAction: Hashable, Sendable {
     case followInHex(Address)
-    case followInDisassembly(Address)
+    /// List every instruction of the region in the disassembly pane.
+    case disassembleSection(DisassemblySection)
 }
