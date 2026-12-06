@@ -75,17 +75,3 @@ scripts/run_mock.sh x86 --syntax att
 | `Sources/BackendMock` | Deterministic mock backend with kernel fixtures |
 | `Sources/Archer` | App executable that wires the UI to the backends |
 | `Tests/` | Per-module test suites plus a lightweight local XCTest stand-in, since the Command Line Tools ship without XCTest |
-
-## Releasing
-
-Releases are created by hand, never on push. Start the **Release** workflow with the GitHub CLI:
-
-```bash
-gh workflow run release.yml -f version=0.1.0                   # creates tag v0.1.0 and release "Archer 0.1.0"
-gh workflow run release.yml -f version=0.2.0-beta.1 -f prerelease=true
-gh run watch                                                   # follow the run
-```
-
-It runs the tests, builds `Archer.app` with that version, and publishes a GitHub Release from the current `main` with `Archer-macos-arm64.zip` attached and notes generated from the commits. It refuses a version that has already been released.
-
-The **macOS CI** workflow (`gh workflow run ci.yml`) builds and tests without releasing; its zip is kept as a run artifact for 30 days.
