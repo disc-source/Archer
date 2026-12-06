@@ -21,7 +21,7 @@ jobs:
           xcodebuild -version
 
       - name: Run unit tests
-        run: swift test --enable-code-coverage
+        run: scripts/test.sh
 
       - name: Build release & package Archer.app
         run: |
