@@ -1,0 +1,80 @@
+name: Release
+
+# Manual only. Start it with:
+#   gh workflow run release.yml -f version=0.1.0
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, without the leading v (e.g. 0.1.0)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark the release as a pre-release"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Test, Package & Publish (macOS 15 Apple Silicon)
+    runs-on: macos-15
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: v${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check version and tag
+        run: |
+          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Version '${VERSION}' is not of the form X.Y.Z" >&2
+            exit 1
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "::error::Release ${TAG} already exists" >&2
+            exit 1
+          fi
+
+      - name: Run unit tests
+        run: scripts/test.sh
+
+      - name: Build release & package Archer.app
+        run: |
+          chmod +x scripts/package_app.sh
+          ./scripts/package_app.sh "${VERSION}"
+
+      - name: Create GitHub release
+        run: |
+          FLAGS=()
+          if [[ "${{ inputs.prerelease }}" == "true" ]]; then
+            FLAGS+=(--prerelease)
+          fi
+          cat > release-notes.md <<'EOF'
+          ### Install
+
+          Download `Archer-macos-arm64.zip`, unzip it and move `Archer.app` to Applications.
+          Requires macOS 14 or later on Apple Silicon.
+
+          The app is ad-hoc signed and not notarized, so macOS will block the first launch.
+          Right-click `Archer.app` and choose **Open**, or run:
+
+          ```
+          xattr -dr com.apple.quarantine /Applications/Archer.app
+          ```
+          EOF
+          gh release create "${TAG}" dist/Archer-macos-arm64.zip \
+            --target "${GITHUB_SHA}" \
+            --title "Archer ${VERSION}" \
+            --notes-file release-notes.md \
+            --generate-notes \
+            "${FLAGS[@]+"${FLAGS[@]}"}"
