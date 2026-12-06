@@ -7,7 +7,7 @@ BUNDLE_ID="dev.sahayaraj.archer"
 VERSION="${1:-0.1.0}"
 
 echo "Building ${EXECUTABLE_NAME} (release)..."
-swift build -c release
+swift build -c release --product "${EXECUTABLE_NAME}"
 
 BIN_DIR="$(swift build -c release --show-bin-path)"
 BIN_PATH="${BIN_DIR}/${EXECUTABLE_NAME}"

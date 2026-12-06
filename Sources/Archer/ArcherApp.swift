@@ -13,7 +13,10 @@ struct ArcherApp: App {
     private let autoConnectConfig: TargetConnectionConfig?
 
     init() {
-        if let iconURL = Bundle.module.url(forResource: "AppIcon", withExtension: "png"),
+        // A packaged .app gets its icon from Info.plist (AppIcon.icns) and doesn't ship SwiftPM's
+        // resource bundle, where touching `Bundle.module` would crash; only `swift run` needs this.
+        if Bundle.main.bundleURL.pathExtension != "app",
+           let iconURL = Bundle.module.url(forResource: "AppIcon", withExtension: "png"),
            let icon = NSImage(contentsOf: iconURL) {
             NSApplication.shared.applicationIconImage = icon
         }
