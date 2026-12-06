@@ -16,6 +16,7 @@ public struct BackendCapabilities: OptionSet, Sendable, Hashable {
     public static let dynamicArchSwitch    = Self(rawValue: 1 << 9)
     public static let symbolRelocation     = Self(rawValue: 1 << 10)
     public static let reverseExecution     = Self(rawValue: 1 << 11)
+    public static let symbolTable          = Self(rawValue: 1 << 12)
 }
 
 public enum DebugEvent: Sendable {
@@ -72,6 +73,8 @@ public protocol DebuggerBackend: Actor {
     func disassemble(range: DisassemblyRange, mode: DisassemblyMode) async throws -> [DisassemblyItem]
     func fetchVirtualSource(path: String) async -> String?
     func fetchSourceFiles() async throws -> [String]
+    /// Function and variable symbols of every loaded object file (`symbolTable`).
+    func fetchSymbols() async throws -> [SymbolInfo]
 
     // MARK: - Memory & Regions
     func readMemory(address: Address, count: Int, space: MemorySpace) async throws -> MemoryChunk
@@ -93,6 +96,9 @@ public protocol DebuggerBackend: Actor {
 public extension DebuggerBackend {
     func fetchVirtualSource(path: String) async -> String? { nil }
     func fetchSourceFiles() async throws -> [String] { [] }
+    func fetchSymbols() async throws -> [SymbolInfo] {
+        throw BackendError.unsupportedCapability("symbolTable")
+    }
     func setDisassemblySyntax(_ syntax: DisassemblySyntax) async throws {}
 }
 

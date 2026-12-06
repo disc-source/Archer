@@ -16,7 +16,8 @@ public actor GDBMI3Backend: DebuggerBackend {
         .monitorCommands,
         .physicalMemoryRead,
         .dynamicArchSwitch,
-        .symbolRelocation
+        .symbolRelocation,
+        .symbolTable
     ]
 
     public nonisolated let events: AsyncStream<DebugEvent>
@@ -44,7 +45,8 @@ public actor GDBMI3Backend: DebuggerBackend {
             capabilities: [
                 .hardwareBreakpoints, .hardwareWatchpoints, .mixedDisassembly,
                 .memoryWrite, .registerWrite, .setNextStatement, .rawConsole,
-                .monitorCommands, .physicalMemoryRead, .dynamicArchSwitch, .symbolRelocation
+                .monitorCommands, .physicalMemoryRead, .dynamicArchSwitch, .symbolRelocation,
+                .symbolTable
             ],
             iconName: "network",
             connectionFields: GDBConnectionSettings.fields,
@@ -1077,5 +1079,19 @@ public actor GDBMI3Backend: DebuggerBackend {
             }
         }
         return files.sorted()
+    }
+
+    /// Minimal symbols (`maint print msymbols`) for addresses and kinds, with source locations
+    /// from `-symbol-info-functions` / `-variables` (GDB 10+) where debug info has them.
+    public func fetchSymbols() async throws -> [SymbolInfo] {
+        let escaped = escapeMI("maint print msymbols")
+        let resp = try await runMI("-interpreter-exec console \"\(escaped)\"", captureConsole: true, timeoutSeconds: 60)
+        let symbols = GDBSymbolTable.parseMaintMsymbols(resp.capturedConsole)
+        guard !symbols.isEmpty else { return [] }
+        let functions = (try? await runMI("-symbol-info-functions", timeoutSeconds: 30))
+            .map { GDBSymbolTable.parseDebugLocations($0.results) } ?? [:]
+        let variables = (try? await runMI("-symbol-info-variables", timeoutSeconds: 30))
+            .map { GDBSymbolTable.parseDebugLocations($0.results) } ?? [:]
+        return GDBSymbolTable.mergeDebugLocations(functions: functions, variables: variables, into: symbols)
     }
 }

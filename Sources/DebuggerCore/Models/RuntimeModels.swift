@@ -233,6 +233,72 @@ public struct MemoryRegion: Identifiable, Hashable, Sendable {
     }
 }
 
+/// What a symbol-table entry names.
+public enum SymbolKind: String, Hashable, Sendable {
+    case function
+    case variable
+}
+
+/// One entry of the target's symbol table (ELF / Mach-O symbols, enriched with debug info).
+public struct SymbolInfo: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let kind: SymbolKind
+    public let address: Address
+    /// Bytes covered, when known (may be estimated from the next symbol's address).
+    public let size: UInt64?
+    public let isGlobal: Bool
+    /// Section such as `.text`, when known.
+    public let section: String?
+    /// Object file basename, when known.
+    public let module: String?
+    /// Source file and line from debug info.
+    public let file: String?
+    public let line: Int?
+
+    public init(
+        name: String,
+        kind: SymbolKind,
+        address: Address,
+        size: UInt64? = nil,
+        isGlobal: Bool = true,
+        section: String? = nil,
+        module: String? = nil,
+        file: String? = nil,
+        line: Int? = nil
+    ) {
+        self.id = "\(module ?? "")|\(address.rawValue)|\(name)"
+        self.name = name
+        self.kind = kind
+        self.address = address
+        self.size = size
+        self.isGlobal = isGlobal
+        self.section = section
+        self.module = module
+        self.file = file
+        self.line = line
+    }
+
+    /// Exclusive end, when the size is known and non-zero.
+    public var end: Address? {
+        guard let size, size > 0 else { return nil }
+        let (sum, overflow) = address.rawValue.addingReportingOverflow(size)
+        return overflow ? nil : Address(sum)
+    }
+
+    /// A copy with the given size.
+    public func withSize(_ size: UInt64?) -> SymbolInfo {
+        SymbolInfo(name: name, kind: kind, address: address, size: size, isGlobal: isGlobal,
+                   section: section, module: module, file: file, line: line)
+    }
+
+    /// A copy with the given debug location.
+    public func withLocation(file: String?, line: Int?) -> SymbolInfo {
+        SymbolInfo(name: name, kind: kind, address: address, size: size, isGlobal: isGlobal,
+                   section: section, module: module, file: file, line: line)
+    }
+}
+
 public struct VariableNode: Identifiable, Hashable, Sendable {
     public let id: String            // backend variable handle or scoped path
     public let name: String

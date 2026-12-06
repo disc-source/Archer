@@ -17,12 +17,21 @@ private actor ScriptedBackend: DebuggerBackend {
     private let connectFails: Bool
     private var disassembleCalls = 0
     private var readCalls = 0
+    private var symbolResult: Result<[SymbolInfo], BackendError> = .success([])
+    private(set) var symbolCalls = 0
 
     init(id: String = "scripted", delays: [Duration] = [], connectDelay: Duration = .zero, connectFails: Bool = false) {
         self.id = id
         self.delays = delays
         self.connectDelay = connectDelay
         self.connectFails = connectFails
+    }
+
+    func setSymbols(_ result: Result<[SymbolInfo], BackendError>) { symbolResult = result }
+
+    func fetchSymbols() async throws -> [SymbolInfo] {
+        symbolCalls += 1
+        return try symbolResult.get()
     }
 
     private func delay(forCall n: Int) -> Duration { n < delays.count ? delays[n] : .zero }
@@ -155,6 +164,40 @@ final class ConcurrencyTests: XCTestCase {
         XCTAssertEqual(console.lines.first?.prettySpans, [StyledLogSpan("SHOUT", kind: .command)])
         XCTAssertEqual(console.lines.first?.compactSpans, [StyledLogSpan("SHOUT", kind: .command)])
         XCTAssertEqual(console.lines.last?.prettySpans.contains(StyledLogSpan("[LOG] ", kind: .badgeSystem)), true)
+    }
+
+    @MainActor
+    func testSymbolsStoreLoadsSortedAndKeepsRowsOnFailure() {
+        let backend = ScriptedBackend()
+        let symbols = SymbolsStore()
+        let high = SymbolInfo(name: "high", kind: .function, address: Address(0x2000))
+        let low = SymbolInfo(name: "low", kind: .variable, address: Address(0x1000))
+        XCTAssertTrue(symbols.isStale)
+
+        Task {
+            await backend.setSymbols(.success([high, low]))
+            try? await symbols.reload(using: backend)
+        }
+        spin { !symbols.isStale }
+        XCTAssertEqual(symbols.symbols.map(\.name), ["low", "high"], "sorted by address")
+        XCTAssertNil(symbols.loadError)
+        XCTAssertFalse(symbols.isLoading)
+
+        // A failed reload keeps the table, records the error, and doesn't retry on every stop.
+        symbols.invalidate()
+        XCTAssertTrue(symbols.isStale)
+        Task {
+            await backend.setSymbols(.failure(.commandFailed(command: "symbols", message: "boom")))
+            try? await symbols.reload(using: backend)
+        }
+        spin { !symbols.isStale }
+        XCTAssertEqual(symbols.symbols.count, 2)
+        XCTAssertNotNil(symbols.loadError)
+
+        symbols.reset()
+        XCTAssertTrue(symbols.symbols.isEmpty)
+        XCTAssertTrue(symbols.isStale)
+        XCTAssertNil(symbols.loadError)
     }
 
     @MainActor

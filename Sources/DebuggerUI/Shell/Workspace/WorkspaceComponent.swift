@@ -14,6 +14,7 @@ public enum WorkspaceComponent: String, CaseIterable, Codable, Identifiable, Sen
     case qemuMonitor
     case breakpoints
     case memoryMap
+    case symbols
 
     public var id: String { rawValue }
 
@@ -31,6 +32,7 @@ public enum WorkspaceComponent: String, CaseIterable, Codable, Identifiable, Sen
         case .qemuMonitor: return "QEMU Monitor"
         case .breakpoints: return "Breakpoints"
         case .memoryMap: return "Memory Map"
+        case .symbols: return "Symbols"
         }
     }
 
@@ -42,6 +44,7 @@ public enum WorkspaceComponent: String, CaseIterable, Codable, Identifiable, Sen
         case .hex: return [.hex]
         case .stack: return [.stack, .registers]   // the stack view is anchored at SP
         case .memoryMap: return [.memoryMap]
+        case .symbols: return [.symbols]
         case .source, .localsAndWatches, .callStack, .console, .qemuMonitor, .breakpoints: return []
         }
     }
@@ -51,6 +54,7 @@ public enum WorkspaceComponent: String, CaseIterable, Codable, Identifiable, Sen
     public var requiredCapabilities: BackendCapabilities {
         switch self {
         case .qemuMonitor: return .monitorCommands
+        case .symbols: return .symbolTable
         default: return []
         }
     }
@@ -67,4 +71,5 @@ public enum WorkspaceData: Hashable, Sendable {
     case hex
     case stack
     case memoryMap
+    case symbols
 }

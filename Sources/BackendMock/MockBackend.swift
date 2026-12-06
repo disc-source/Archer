@@ -15,7 +15,8 @@ public actor MockBackend: DebuggerBackend {
         .rawConsole,
         .monitorCommands,
         .physicalMemoryRead,
-        .dynamicArchSwitch
+        .dynamicArchSwitch,
+        .symbolTable
     ]
 
     public nonisolated let events: AsyncStream<DebugEvent>
@@ -39,7 +40,7 @@ public actor MockBackend: DebuggerBackend {
             capabilities: [
                 .hardwareBreakpoints, .hardwareWatchpoints, .mixedDisassembly,
                 .memoryWrite, .registerWrite, .setNextStatement, .rawConsole,
-                .monitorCommands, .physicalMemoryRead, .dynamicArchSwitch
+                .monitorCommands, .physicalMemoryRead, .dynamicArchSwitch, .symbolTable
             ],
             iconName: "testtube.2",
             connectionFields: MockConnectionSettings.fields,
@@ -354,6 +355,10 @@ public actor MockBackend: DebuggerBackend {
         for (idx, b) in bytes.enumerated() {
             memory[address.rawValue &+ UInt64(idx)] = b
         }
+    }
+
+    public func fetchSymbols() async throws -> [SymbolInfo] {
+        fixture.symbols
     }
 
     public func fetchMemoryRegions() async throws -> [MemoryRegion] {

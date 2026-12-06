@@ -5,10 +5,11 @@ import DebuggerCore
 final class WorkspaceLayoutTests: XCTestCase {
     private let registry = PerspectiveRegistry.standard
     private let drawer = PerspectiveRegistry.bottomDrawerID
-    private let drawerTabs: [WorkspaceComponent] = [.hex, .stack, .console, .qemuMonitor, .breakpoints, .memoryMap]
-    private let monitor: BackendCapabilities = [.monitorCommands]
+    private let drawerTabs: [WorkspaceComponent] = [.hex, .stack, .console, .qemuMonitor, .breakpoints, .memoryMap, .symbols]
+    /// Every capability a drawer tab needs.
+    private let monitor: BackendCapabilities = [.monitorCommands, .symbolTable]
 
-    private func visible(_ selection: WorkspaceSelection, _ capabilities: BackendCapabilities = [.monitorCommands]) -> Set<WorkspaceComponent> {
+    private func visible(_ selection: WorkspaceSelection, _ capabilities: BackendCapabilities = [.monitorCommands, .symbolTable]) -> Set<WorkspaceComponent> {
         registry.visibleComponents(selection, capabilities: capabilities)
     }
 
@@ -31,6 +32,7 @@ final class WorkspaceLayoutTests: XCTestCase {
                 if lowLevel || tab == .stack { expected.insert(.stack) }
                 // The old rule also loaded the memory map behind Low-Level's hidden drawer.
                 if tab == .memoryMap && !lowLevel { expected.insert(.memoryMap) }
+                if tab == .symbols && !lowLevel { expected.insert(.symbols) }
                 XCTAssertEqual(needs(perspective, tab: tab), expected, "\(perspective) / \(tab)")
             }
         }
@@ -58,6 +60,8 @@ final class WorkspaceLayoutTests: XCTestCase {
     func testTabsNeedingMissingCapabilitiesAreHidden() {
         XCTAssertEqual(LayoutNode.availableTabs(drawerTabs, capabilities: []),
                        [.hex, .stack, .console, .breakpoints, .memoryMap])
+        XCTAssertEqual(LayoutNode.availableTabs(drawerTabs, capabilities: .symbolTable),
+                       [.hex, .stack, .console, .breakpoints, .memoryMap, .symbols])
         XCTAssertEqual(LayoutNode.availableTabs(drawerTabs, capabilities: monitor), drawerTabs)
         // A selected tab the backend can't show falls back to the first one, which then loads its data.
         let selection = WorkspaceSelection(perspectiveID: "source", activeTabs: [drawer: .qemuMonitor])
@@ -138,6 +142,6 @@ final class WorkspaceLayoutTests: XCTestCase {
         for component in WorkspaceComponent.allCases {
             XCTAssertFalse(component.title.isEmpty)
         }
-        XCTAssertEqual(drawerTabs.map(\.title), ["Hex Dump", "Stack", "Console", "QEMU Monitor", "Breakpoints", "Memory Map"])
+        XCTAssertEqual(drawerTabs.map(\.title), ["Hex Dump", "Stack", "Console", "QEMU Monitor", "Breakpoints", "Memory Map", "Symbols"])
     }
 }

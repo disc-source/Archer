@@ -118,10 +118,10 @@ public struct PerspectiveRegistry: Sendable {
 extension PerspectiveRegistry {
     public static let bottomDrawerID = "drawer"
 
-    /// Hex / Stack / Console / QEMU Monitor / Breakpoints / Memory Map, shared by the source perspectives.
+    /// Hex / Stack / Console / QEMU Monitor / Breakpoints / Memory Map / Symbols, shared by the source perspectives.
     public static let bottomDrawer = LayoutNode.tabs(
         id: bottomDrawerID,
-        [.hex, .stack, .console, .qemuMonitor, .breakpoints, .memoryMap],
+        [.hex, .stack, .console, .qemuMonitor, .breakpoints, .memoryMap, .symbols],
         size: SizeHints(minHeight: 180, idealHeight: 230)
     )
 

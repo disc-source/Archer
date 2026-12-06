@@ -15,7 +15,7 @@ As of 2026-12-05. Each feature from [`debugger_research.md`](debugger_research.m
 | 1. Target acquisition & sessions | 0 | 3 | 6 |
 | 2. Execution control & stepping | 6 | 1 | 7 |
 | 3. Breakpoints & watchpoints | 5 | 2 | 5 |
-| 4. State inspection views | 20 | 4 | 15 |
+| 4. State inspection views | 21 | 4 | 15 |
 | 5. Binary analysis & search | 0 | 0 | 7 |
 | 6. Live mutation & patching | 1 | 1 | 4 |
 | 7. Concurrency & multi-process | 1 | 0 | 6 |
@@ -116,6 +116,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
 | [ ] | Decompiler view | — | External (Ghidra headless, Rizin) | External |
 | [ ] | Control-flow graph | — | Frontend (from disassembly) | Frontend |
 | [x] | Integrated instruction reference | `InstructionDocumentationProvider` | Frontend | Frontend |
+| [x] | Symbol table browser | Symbols drawer (`symbolTable`): functions and variables, name / `0x` address search, jump to Disassembly, Hex, Source, breakpoint | Native: `maint print msymbols` + `-symbol-info-functions/-variables` | Native: `image dump symtab` (main executable) |
 
 ### B. Registers & Flags
 

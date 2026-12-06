@@ -12,7 +12,8 @@ public actor LLDBBackend: DebuggerBackend {
         .memoryWrite,
         .registerWrite,
         .setNextStatement,
-        .rawConsole
+        .rawConsole,
+        .symbolTable
     ]
 
     public nonisolated let events: AsyncStream<DebugEvent>
@@ -64,7 +65,7 @@ public actor LLDBBackend: DebuggerBackend {
             subtitle: "Debug local Apple Silicon / Intel macOS Mach-O executables via lldb-dap",
             capabilities: [
                 .hardwareBreakpoints, .hardwareWatchpoints, .mixedDisassembly,
-                .memoryWrite, .registerWrite, .setNextStatement, .rawConsole
+                .memoryWrite, .registerWrite, .setNextStatement, .rawConsole, .symbolTable
             ],
             iconName: "apple.terminal",
             connectionFields: LLDBConnectionSettings.fields,
@@ -791,6 +792,15 @@ public actor LLDBBackend: DebuggerBackend {
     public func fetchMemoryRegions() async throws -> [MemoryRegion] {
         guard let output = try? await executeConsoleCommand("memory region --all") else { return [] }
         return Self.parseLLDBMemoryRegions(output)
+    }
+
+    /// Symbols of the main executable only: dumping every module would list the whole
+    /// system library set on macOS.
+    public func fetchSymbols() async throws -> [SymbolInfo] {
+        let images = try await executeConsoleCommand("image list -f")
+        guard let path = LLDBSymbolTable.mainModulePath(fromImageList: images) else { return [] }
+        let output = try await executeConsoleCommand("image dump symtab \"\(path)\"")
+        return LLDBSymbolTable.parseSymtab(output)
     }
 
     // MARK: - Variables & Expressions

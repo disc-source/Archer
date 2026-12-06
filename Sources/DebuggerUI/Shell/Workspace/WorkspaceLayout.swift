@@ -70,6 +70,7 @@ public struct ComponentHost: View {
         case .qemuMonitor: QemuMonitorPanelContainer(store: store)
         case .breakpoints: BreakpointsPanelContainer(store: store)
         case .memoryMap: MemoryMapPanelContainer(store: store)
+        case .symbols: SymbolsPanelContainer(store: store)
         }
     }
 }

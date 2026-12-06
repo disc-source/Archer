@@ -195,3 +195,57 @@ public enum MockKernelFixtures {
         )
     }()
 }
+
+// MARK: - Symbol table
+
+extension MockFixture {
+    /// The fixture's symbol table: one function per distinct `functionName` in the listing
+    /// (sized to its last instruction), plus the extra symbols the registers and regions refer to.
+    public var symbols: [SymbolInfo] {
+        let module = id.hasPrefix("x86_64") ? "kernel64.elf" : "kernel.elf"
+        var order: [String] = []
+        var byName: [String: [DisassemblyInstruction]] = [:]
+        for insn in instructions {
+            guard let name = insn.functionName else { continue }
+            if byName[name] == nil { order.append(name) }
+            byName[name, default: []].append(insn)
+        }
+        let listed = order.compactMap { name -> SymbolInfo? in
+            guard let insns = byName[name], let first = insns.min(by: { $0.address < $1.address }),
+                  let last = insns.max(by: { $0.address < $1.address }) else { return nil }
+            let lastLength = UInt64(last.opcodes.split(separator: " ").count)
+            return SymbolInfo(
+                name: name, kind: .function, address: first.address,
+                size: last.address.rawValue - first.address.rawValue + max(lastLength, 1),
+                section: ".text", module: module, file: sourcePath, line: first.sourceLine
+            )
+        }
+        let extras = Self.extraSymbols(fixtureID: id).map {
+            SymbolInfo(name: $0.name, kind: $0.kind, address: Address($0.address), size: $0.size,
+                       isGlobal: $0.global, section: $0.section, module: module)
+        }
+        return (listed + extras).sorted { $0.address < $1.address }
+    }
+
+    private static func extraSymbols(fixtureID: String)
+        -> [(name: String, kind: SymbolKind, address: UInt64, size: UInt64, global: Bool, section: String)] {
+        if fixtureID.hasPrefix("x86_64") {
+            return [
+                ("_start", .function, 0xffffffff80100000, 0x40, true, ".text"),
+                ("kmain", .function, 0xffffffff80101000, 0x120, true, ".text"),
+                ("isr_page_fault", .function, 0xffffffff80103f00, 0x30, false, ".text"),
+                ("boot_stack", .variable, 0xffffffff801f0000, 0x10000, false, ".bss"),
+                ("kernel_l1", .variable, 0xffffffff80210000, 0x1000, true, ".bss"),
+            ]
+        }
+        return [
+            ("_start", .function, 0xffff800000100000, 0x80, true, ".text"),
+            ("vectors", .function, 0xffff800000100800, 0x800, true, ".text"),
+            ("kmain", .function, 0xffff800000101000, 0x100, true, ".text"),
+            ("uart_putc", .function, 0xffff800000101200, 0x2c, false, ".text"),
+            ("banner", .variable, 0xffff800000120000, 0x40, false, ".rodata"),
+            ("boot_stack", .variable, 0xffff8000001f0000, 0x10000, false, ".bss"),
+            ("l3_table", .variable, 0xffff800000208000, 0x1000, true, ".bss"),
+        ]
+    }
+}

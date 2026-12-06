@@ -21,6 +21,7 @@ public final class DebugStore {
     public let disassembly: DisassemblyStore
     public let memory: MemoryStore
     public let source: SourceStore
+    public let symbols: SymbolsStore
 
     // MARK: - Session
     private(set) var backend: (any DebuggerBackend)?
@@ -71,6 +72,7 @@ public final class DebugStore {
     private var needsHex: Bool { visibleNeeds.contains(.hex) }
     private var needsStack: Bool { visibleNeeds.contains(.stack) }
     private var needsMemoryMap: Bool { visibleNeeds.contains(.memoryMap) }
+    private var needsSymbols: Bool { visibleNeeds.contains(.symbols) }
 
     // MARK: - Activity indicator
     private var activeLoadOps: [(id: UUID, label: String)] = []
@@ -97,6 +99,7 @@ public final class DebugStore {
         disassembly = DisassemblyStore(defaults: defaults)
         memory = MemoryStore()
         source = SourceStore()
+        symbols = SymbolsStore()
 
         console.session = self
         breakpoints.session = self
@@ -131,6 +134,7 @@ public final class DebugStore {
         registers.reset()
         variables.reset()
         memory.reset()
+        symbols.reset()
         breakpoints.items = []
 
         guard let newBackend = registry.makeBackend(id: config.backendID) else {
@@ -314,6 +318,38 @@ public final class DebugStore {
         memory.showHex(at: address, space: space, count: count)
         reveal(.hex)
         memory.requestHexRefresh()
+    }
+
+    // MARK: - Symbols
+
+    /// Lists the whole symbol when its size is known, else disassembles around its start.
+    public func showDisassembly(ofSymbol name: String, start: Address, size: UInt64?) {
+        if let size, size > 0, case let (end, overflow) = start.rawValue.addingReportingOverflow(size), !overflow {
+            showDisassembly(of: DisassemblySection(name: name, start: start, end: Address(end)))
+        } else {
+            followInDisassembly(start)
+        }
+    }
+
+    /// Opens `path` in the source pane at `line` and brings the pane forward.
+    public func showSource(path: String, line: Int?) {
+        source.open(path: path, line: line)
+        reveal(.source)
+    }
+
+    /// Refetches the symbol table, now if the Symbols panel is visible, else when it next shows.
+    public func reloadSymbolTable() {
+        symbols.invalidate()
+        guard status.isPaused else { return }
+        Task { await loadMissingForCurrentView() }
+    }
+
+    private func loadSymbolTable(using backend: any DebuggerBackend) async {
+        do {
+            try await symbols.reload(using: backend)
+        } catch {
+            log(.log, "Symbols error: \(error.localizedDescription)\n")
+        }
     }
 
     // MARK: - Workspace
@@ -504,6 +540,10 @@ public final class DebugStore {
                 }
             }
 
+            if self.needsSymbols && self.symbols.isStale {
+                await self.loadSymbolTable(using: backend)
+            }
+
             if self.needsStack {
                 await self.memory.refreshStack()
                 self.stackStale = false
@@ -530,7 +570,8 @@ public final class DebugStore {
         let loadMemMap = needsMemoryMap && (memoryMapStale || memory.regions.isEmpty)
         let loadStack = needsStack && stackStale
         let loadHex = needsHex && hexStale
-        guard loadRegs || loadDisasm || loadMemMap || loadStack || loadHex else { return }
+        let loadSymbols = needsSymbols && symbols.isStale
+        guard loadRegs || loadDisasm || loadMemMap || loadStack || loadHex || loadSymbols else { return }
 
         let loadToken = beginLoading("Loading view…")
         defer { endLoading(loadToken) }
@@ -556,6 +597,10 @@ public final class DebugStore {
             } catch {
                 log(.log, "Memory map error: \(error.localizedDescription)\n")
             }
+        }
+
+        if loadSymbols {
+            await loadSymbolTable(using: backend)
         }
 
         if loadStack {
@@ -622,6 +667,7 @@ public final class DebugStore {
             log(.log, "Error: \(msg)\n")
         case .symbolsLoaded(let mod):
             log(.log, "Loaded symbols: \(mod.name)\n")
+            reloadSymbolTable()
         }
     }
 }
