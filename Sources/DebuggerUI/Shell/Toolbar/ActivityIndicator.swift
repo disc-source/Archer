@@ -52,6 +52,8 @@ struct ActivityIndicator: View {
         .frame(width: 132, height: 22, alignment: .leading)
         .background(Color.secondary.opacity(0.10))
         .clipShape(Capsule())
+        .padding(.leading, 6)
+        .padding(.trailing, 6)
         .animation(.easeOut(duration: 0.15), value: model.txActive)
         .animation(.easeOut(duration: 0.15), value: model.rxActive)
         .animation(.easeOut(duration: 0.15), value: isLoading)
