@@ -14,6 +14,7 @@ public struct HexPaneContainer: View {
         HexPane(
             model: .make(
                 baseAddress: store.memory.hexBaseAddress,
+                byteCount: store.memory.hexByteCount,
                 memorySpace: store.memory.hexMemorySpace,
                 capabilities: store.capabilities,
                 isPaused: store.status.isPaused,

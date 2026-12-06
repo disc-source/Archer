@@ -11,6 +11,9 @@ public final class MemoryStore {
     /// When set, the hex base is re-evaluated from this expression on every refresh (e.g. `$sp`).
     public internal(set) var hexLockExpression = ""
     public internal(set) var hexMemorySpace: MemorySpace = .virtual
+    /// Bytes read at the hex base on each refresh.
+    public internal(set) var hexByteCount = MemoryStore.defaultHexByteCount
+    public nonisolated static let defaultHexByteCount = 256
     public internal(set) var hexChunk: MemoryChunk?
     public internal(set) var changedHexOffsets: Set<Int> = []
     /// Whether the hex base was placed by the user or by the first automatic anchor.
@@ -34,9 +37,10 @@ public final class MemoryStore {
     init() {}
 
     /// Points the hex dump at `address` (and optionally a memory space), clearing any expression lock.
-    /// The caller refreshes.
-    func showHex(at address: Address, space: MemorySpace?) {
+    /// Reads `count` bytes from then on, or the default amount when nil. The caller refreshes.
+    func showHex(at address: Address, space: MemorySpace?, count: Int? = nil) {
         hexBaseAddress = address
+        hexByteCount = max(1, count ?? Self.defaultHexByteCount)
         hasAnchoredHex = true
         hexLockExpression = ""
         if let space { hexMemorySpace = space }
@@ -45,6 +49,7 @@ public final class MemoryStore {
     /// Locks the hex base to an expression and refreshes.
     public func lockHex(expression: String) {
         hexLockExpression = expression
+        hexByteCount = Self.defaultHexByteCount
         requestHexRefresh()
     }
 
@@ -96,7 +101,7 @@ public final class MemoryStore {
         return task
     }
 
-    /// Reads 256 bytes at the hex base (re-resolving a locked expression first) and records changed bytes.
+    /// Reads `hexByteCount` bytes at the hex base (re-resolving a locked expression first) and records changed bytes.
     private func readHex() async {
         guard let session, let backend = session.backend else { return }
         let loadToken = session.beginLoading("Reading memory…")
@@ -109,7 +114,7 @@ public final class MemoryStore {
         }
         guard !Task.isCancelled else { return }
         do {
-            let chunk = try await backend.readMemory(address: hexBaseAddress, count: 256, space: hexMemorySpace)
+            let chunk = try await backend.readMemory(address: hexBaseAddress, count: hexByteCount, space: hexMemorySpace)
             guard !Task.isCancelled else { return }
             changedHexOffsets = DiffEngine.changedMemoryOffsets(previous: hexChunk, current: chunk)
             hexChunk = chunk
@@ -150,6 +155,7 @@ public final class MemoryStore {
         hexChunk = nil
         changedHexOffsets = []
         hexLockExpression = ""
+        hexByteCount = Self.defaultHexByteCount
         inspectorBytes = Data()
         inspectorLabel = ""
         stackChunk = nil

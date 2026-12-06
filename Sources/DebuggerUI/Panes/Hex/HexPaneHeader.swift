@@ -57,7 +57,7 @@ struct HexPaneHeader: View {
             }
 
             Spacer()
-            Text(model.baseAddressText)
+            Text(model.byteCountText.isEmpty ? model.baseAddressText : "\(model.baseAddressText) · \(model.byteCountText)")
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(.secondary)
         }

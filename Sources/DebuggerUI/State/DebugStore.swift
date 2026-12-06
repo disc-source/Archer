@@ -308,9 +308,10 @@ public final class DebugStore {
         reveal(.disassembly)
     }
 
-    /// Shows `address` in the hex dump and brings the Hex tab forward.
-    public func followInHex(_ address: Address, space: MemorySpace? = nil) {
-        memory.showHex(at: address, space: space)
+    /// Shows `count` bytes (default: `MemoryStore.defaultHexByteCount`) at `address` in the hex dump
+    /// and brings the Hex tab forward.
+    public func followInHex(_ address: Address, space: MemorySpace? = nil, count: Int? = nil) {
+        memory.showHex(at: address, space: space, count: count)
         reveal(.hex)
         memory.requestHexRefresh()
     }

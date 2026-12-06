@@ -32,6 +32,9 @@ final class HexPanePresentationTests: XCTestCase {
         XCTAssertFalse(none.showsPatchButton)
         XCTAssertFalse(none.canPatch)
         XCTAssertEqual(none.baseAddressText, Address(0x1000).shortHex)
+        XCTAssertEqual(none.byteCountText, "256 B")
+        XCTAssertEqual(HexPaneModel.make(baseAddress: Address(0x1000), byteCount: 4096, memorySpace: .virtual,
+                                         capabilities: [], isPaused: false, inspectorLabel: "").byteCountText, "4 KiB")
 
         let all = HexPaneModel.make(baseAddress: Address(0x1000), memorySpace: .virtual,
                                     capabilities: [.physicalMemoryRead, .memoryWrite], isPaused: true, inspectorLabel: "0x1010")

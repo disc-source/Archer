@@ -58,15 +58,18 @@ public struct MemoryPatchDraft: Hashable, Sendable {
 /// Complete input for the hex pane header (the grid has its own model).
 public struct HexPaneModel: Hashable, Sendable {
     public let baseAddressText: String
+    /// How much is read at the base, e.g. "256 B" or "4 KiB".
+    public let byteCountText: String
     public let memorySpace: MemorySpace
     public let showsMemorySpacePicker: Bool
     public let showsPatchButton: Bool
     public let canPatch: Bool
     public let defaultPatchAddress: String
 
-    public init(baseAddressText: String, memorySpace: MemorySpace, showsMemorySpacePicker: Bool,
+    public init(baseAddressText: String, byteCountText: String = "", memorySpace: MemorySpace, showsMemorySpacePicker: Bool,
                 showsPatchButton: Bool, canPatch: Bool, defaultPatchAddress: String) {
         self.baseAddressText = baseAddressText
+        self.byteCountText = byteCountText
         self.memorySpace = memorySpace
         self.showsMemorySpacePicker = showsMemorySpacePicker
         self.showsPatchButton = showsPatchButton
@@ -76,6 +79,7 @@ public struct HexPaneModel: Hashable, Sendable {
 
     public static func make(
         baseAddress: Address,
+        byteCount: Int = MemoryStore.defaultHexByteCount,
         memorySpace: MemorySpace,
         capabilities: BackendCapabilities,
         isPaused: Bool,
@@ -83,6 +87,7 @@ public struct HexPaneModel: Hashable, Sendable {
     ) -> HexPaneModel {
         HexPaneModel(
             baseAddressText: baseAddress.shortHex,
+            byteCountText: MemoryRangeDraft.sizeText(UInt64(max(0, byteCount))),
             memorySpace: memorySpace,
             showsMemorySpacePicker: capabilities.contains(.physicalMemoryRead),
             showsPatchButton: capabilities.contains(.memoryWrite),

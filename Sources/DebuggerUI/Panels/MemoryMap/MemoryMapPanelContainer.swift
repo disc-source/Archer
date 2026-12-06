@@ -22,8 +22,8 @@ extension DebugStore {
     /// Routes intents emitted by `MemoryMapPanel`.
     public func handle(_ action: MemoryMapPanelAction) {
         switch action {
-        case .followInHex(let address):
-            followInHex(address, space: .virtual)
+        case .showHex(let address, let count):
+            followInHex(address, space: .virtual, count: count)
         case .disassembleSection(let section):
             showDisassembly(of: section)
         }

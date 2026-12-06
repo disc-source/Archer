@@ -264,6 +264,21 @@ final class FeatureStoresTests: XCTestCase {
     }
 
     @MainActor
+    func testShowHexByteCount() {
+        let memory = MemoryStore()
+        XCTAssertEqual(memory.hexByteCount, MemoryStore.defaultHexByteCount)
+        memory.showHex(at: Address(0x1000), space: .virtual, count: 4096)
+        XCTAssertEqual(memory.hexByteCount, 4096)
+        memory.showHex(at: Address(0x2000), space: nil)      // plain navigation goes back to the default
+        XCTAssertEqual(memory.hexByteCount, MemoryStore.defaultHexByteCount)
+        memory.showHex(at: Address(0x2000), space: nil, count: 0)
+        XCTAssertEqual(memory.hexByteCount, 1)
+        memory.showHex(at: Address(0x2000), space: nil, count: 512)
+        memory.reset()
+        XCTAssertEqual(memory.hexByteCount, MemoryStore.defaultHexByteCount)
+    }
+
+    @MainActor
     func testShowHexClearsLockAndInspect() {
         let memory = MemoryStore()
         memory.hexLockExpression = "$sp"

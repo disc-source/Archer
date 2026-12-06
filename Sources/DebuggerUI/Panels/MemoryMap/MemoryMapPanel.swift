@@ -45,13 +45,57 @@ private struct MemoryRegionRow: View {
 
             Spacer()
 
-            Button("Hex") { onAction(.followInHex(row.start)) }
+            Button("Hex") { present(.hex) }
                 .buttonStyle(.borderless)
-            if let section = row.section {
-                Button("Disasm") { onAction(.disassembleSection(section)) }
+                .help("Choose a range of \(row.name) to show in the hex dump")
+                .popover(isPresented: isPresented(.hex), arrowEdge: .bottom) { popover(.hex) }
+            if row.section != nil {
+                Button("Disasm") { present(.disassembly) }
                     .buttonStyle(.borderless)
-                    .help("Disassemble all of \(row.name) (\(section.rangeText))")
+                    .help("Choose a range of \(row.name) to disassemble")
+                    .popover(isPresented: isPresented(.disassembly), arrowEdge: .bottom) { popover(.disassembly) }
             }
+        }
+    }
+
+    /// Which popover is open. Kept apart from `draft` so the content never goes empty while closing.
+    @State private var presented: MemoryRangeKind?
+    @State private var draft: MemoryRangeDraft?
+    /// Confirmed range, run once the popover has gone (see `popover(_:)`).
+    @State private var pendingAction: MemoryMapPanelAction?
+
+    private func present(_ kind: MemoryRangeKind) {
+        pendingAction = nil
+        draft = MemoryRangeDraft(kind: kind, row: row)
+        presented = kind
+    }
+
+    private func isPresented(_ kind: MemoryRangeKind) -> Binding<Bool> {
+        Binding(
+            get: { presented == kind },
+            set: { if !$0 { presented = nil } }
+        )
+    }
+
+    private func popover(_ kind: MemoryRangeKind) -> some View {
+        MemoryRangePopover(
+            draft: Binding(
+                get: { draft ?? MemoryRangeDraft(kind: kind, row: row) },
+                set: { draft = $0 }
+            ),
+            onConfirm: { action in
+                pendingAction = action
+                presented = nil
+            },
+            onCancel: { presented = nil }
+        )
+        // The action reveals the Hex / Disassembly tab, which can replace this panel (the popover's
+        // anchor) in the same tab group. Doing that while the popover is still closing leaves it
+        // orphaned on screen, so the action runs only once the popover content is gone.
+        .onDisappear {
+            guard let action = pendingAction else { return }
+            pendingAction = nil
+            onAction(action)
         }
     }
 }
