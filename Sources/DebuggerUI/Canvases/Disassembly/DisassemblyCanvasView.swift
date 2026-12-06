@@ -45,6 +45,9 @@ public final class DisassemblyContainerView: NSView {
         self.canvas = DisassemblyNSView(columnLayout: columnLayout)
         super.init(frame: frameRect)
 
+        // macOS 14+ defaults clipsToBounds to false; keep AppKit drawing from spilling over SwiftUI siblings.
+        clipsToBounds = true
+        headerView.clipsToBounds = true
         headerView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 

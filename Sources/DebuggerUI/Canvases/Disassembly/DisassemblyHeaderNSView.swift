@@ -193,6 +193,8 @@ final class DisassemblyHeaderNSView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        // dirtyRect may extend beyond bounds when clipsToBounds is false (macOS 14+).
+        let dirtyRect = bounds.intersection(dirtyRect)
         NSColor(calibratedRed: 0.14, green: 0.15, blue: 0.19, alpha: 1.0).setFill()
         dirtyRect.fill()
 
