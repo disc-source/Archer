@@ -143,4 +143,44 @@ final class MemoryMapPresentationTests: XCTestCase {
         XCTAssertEqual(MemoryRangeDraft.sizeText(1536), "1.5 KiB")
         XCTAssertEqual(MemoryRangeDraft.sizeText(1024 * 1024), "1 MiB")
     }
+
+    // MARK: - Address search
+
+    private let searchRows = MemoryMapPanelModel.make(regions: [
+        MemoryRegion(start: Address(0x1000), end: Address(0x9000), permissions: [.read, .execute], name: "kernel"),
+        MemoryRegion(start: Address(0x1000), end: Address(0x2000), permissions: [.read, .execute], name: ".text"),
+        MemoryRegion(start: Address(0x9000), end: Address(0xa000), permissions: [.read, .write], name: ".data")
+    ]).rows
+
+    func testSearchEmptyAndInvalid() {
+        XCTAssertEqual(MemoryMapSearchResult.search("", in: searchRows), .empty)
+        XCTAssertEqual(MemoryMapSearchResult.search("   ", in: searchRows), .empty)
+        XCTAssertNil(MemoryMapSearchResult.empty.statusText)
+        let invalid = MemoryMapSearchResult.search("main+4", in: searchRows)
+        XCTAssertEqual(invalid, .invalid)
+        XCTAssertTrue(invalid.isFailure)
+        XCTAssertTrue(invalid.matchedRowIDs.isEmpty)
+    }
+
+    func testSearchRangeCheckIsHalfOpenAndReturnsEveryContainingRow() {
+        let overlap = MemoryMapSearchResult.search("0x1800", in: searchRows)
+        XCTAssertEqual(overlap, .matches(Address(0x1800), rowIDs: [searchRows[0].id, searchRows[1].id]))
+        XCTAssertEqual(overlap.firstMatchID, searchRows[0].id)
+        XCTAssertEqual(overlap.statusText, "2 regions")
+        XCTAssertFalse(overlap.isFailure)
+
+        let boundary = MemoryMapSearchResult.search("9000", in: searchRows)    // end exclusive, start inclusive
+        XCTAssertEqual(boundary.matchedRowIDs, [searchRows[2].id])
+        XCTAssertEqual(boundary.statusText, "1 region")
+
+        let miss = MemoryMapSearchResult.search("0xa000", in: searchRows)
+        XCTAssertEqual(miss, .noMatch(Address(0xa000)))
+        XCTAssertEqual(miss.statusText, "No region contains \(Address(0xa000).shortHex)")
+        XCTAssertNil(miss.firstMatchID)
+    }
+
+    func testSearchAcceptsDebuggerSpellings() {
+        XCTAssertEqual(MemoryMapSearchResult.search(" 0x0000`1800 ", in: searchRows).firstMatchID, searchRows[0].id)
+        XCTAssertEqual(MemoryMapSearchResult.search("0x0000_9800", in: searchRows).firstMatchID, searchRows[2].id)
+    }
 }

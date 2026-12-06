@@ -70,6 +70,57 @@ public struct MemoryMapPanelModel: Hashable, Sendable {
     }
 }
 
+/// Outcome of the address search field: which rows contain the typed address.
+public enum MemoryMapSearchResult: Hashable, Sendable {
+    /// Nothing typed.
+    case empty
+    /// Not a hex address.
+    case invalid
+    case noMatch(Address)
+    /// Ids of the rows whose range contains the address, in list order.
+    case matches(Address, rowIDs: [String])
+
+    /// Range check of `query` against every row (`start` inclusive, `end` exclusive).
+    public static func search(_ query: String, in rows: [MemoryRegionRowModel]) -> MemoryMapSearchResult {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .empty }
+        // Accept GDB / LLDB spellings such as "0xffff`8000_0010" as well as plain hex.
+        guard let address = Address(hexString: trimmed.filter { $0 != "_" && $0 != "`" && $0 != "'" }) else {
+            return .invalid
+        }
+        let ids = rows.filter { address >= $0.start && address < $0.end }.map(\.id)
+        return ids.isEmpty ? .noMatch(address) : .matches(address, rowIDs: ids)
+    }
+
+    public var matchedRowIDs: Set<String> {
+        if case .matches(_, let ids) = self { return Set(ids) }
+        return []
+    }
+
+    /// The first matching row, to scroll to.
+    public var firstMatchID: String? {
+        if case .matches(_, let ids) = self { return ids.first }
+        return nil
+    }
+
+    /// Status shown beside the field; nil when there is nothing to say.
+    public var statusText: String? {
+        switch self {
+        case .empty: nil
+        case .invalid: "Not a hex address"
+        case .noMatch(let address): "No region contains \(address.shortHex)"
+        case .matches(_, let ids): ids.count == 1 ? "1 region" : "\(ids.count) regions"
+        }
+    }
+
+    public var isFailure: Bool {
+        switch self {
+        case .invalid, .noMatch: true
+        case .empty, .matches: false
+        }
+    }
+}
+
 /// User intents emitted by the memory map panel.
 public enum MemoryMapPanelAction: Hashable, Sendable {
     /// Show `count` bytes from `address` in the hex dump.

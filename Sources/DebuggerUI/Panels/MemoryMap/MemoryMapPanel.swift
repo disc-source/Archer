@@ -11,10 +11,60 @@ public struct MemoryMapPanel: View {
         self.onAction = onAction
     }
 
+    @State private var query = ""
+
     public var body: some View {
-        List(model.rows) { row in
-            MemoryRegionRow(row: row, onAction: onAction)
+        let search = MemoryMapSearchResult.search(query, in: model.rows)
+        VStack(spacing: 0) {
+            MemoryMapSearchBar(query: $query, result: search)
+            Divider()
+            ScrollViewReader { proxy in
+                List(model.rows) { row in
+                    let isMatch = search.matchedRowIDs.contains(row.id)
+                    MemoryRegionRow(row: row, onAction: onAction)
+                        .id(row.id)
+                        .listRowBackground(isMatch ? Color.accentColor.opacity(0.28) : nil)
+                }
+                .onChange(of: search.firstMatchID) { _, id in
+                    guard let id else { return }
+                    withAnimation { proxy.scrollTo(id, anchor: .center) }
+                }
+            }
         }
+    }
+}
+
+/// Address field: highlights the regions containing the typed address.
+private struct MemoryMapSearchBar: View {
+    @Binding var query: String
+    let result: MemoryMapSearchResult
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("Find region containing address (e.g. 0xffff800000100000)", text: $query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12, design: .monospaced))
+            if let status = result.statusText {
+                Text(status)
+                    .font(.system(size: 11))
+                    .foregroundStyle(result.isFailure ? Color.orange : Color.secondary)
+                    .lineLimit(1)
+            }
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("Clear search")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
     }
 }
 
