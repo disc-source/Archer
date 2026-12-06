@@ -12,7 +12,14 @@ public struct HexGridContainer: View {
 
     public var body: some View {
         HexGridView(
-            model: .make(chunk: store.memory.hexChunk, changedOffsets: store.memory.changedHexOffsets, architecture: store.architecture),
+            model: .make(
+                chunk: store.memory.hexChunk,
+                changedOffsets: store.memory.changedHexOffsets,
+                architecture: store.architecture,
+                searchMatches: store.memory.hexSearchMatches,
+                searchLength: store.memory.hexSearchLength,
+                currentMatchOffset: store.memory.currentHexMatchOffset
+            ),
             onAction: { store.memory.handle($0) }
         )
     }

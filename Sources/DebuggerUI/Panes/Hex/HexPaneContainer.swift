@@ -18,7 +18,11 @@ public struct HexPaneContainer: View {
                 memorySpace: store.memory.hexMemorySpace,
                 capabilities: store.capabilities,
                 isPaused: store.status.isPaused,
-                inspectorLabel: store.memory.inspectorLabel
+                inspectorLabel: store.memory.inspectorLabel,
+                searchQuery: store.memory.hexSearch,
+                searchMatchCount: store.memory.hexSearchMatches.count,
+                searchIndex: store.memory.hexSearchIndex,
+                hasMemory: store.memory.hexChunk != nil
             ),
             onAction: { store.handle($0) },
             grid: { HexGridContainer(store: store) }
@@ -34,6 +38,9 @@ extension DebugStore {
         case .navigate(.expression(let expression)): memory.lockHex(expression: expression)
         case .setMemorySpace(let space): memory.setHexSpace(space)
         case .writeMemory(let address, let bytes): memory.write(address: address, bytes: bytes)
+        case .search(let query): memory.setHexSearch(query)
+        case .nextMatch: memory.nextHexMatch()
+        case .previousMatch: memory.previousHexMatch()
         }
     }
 }

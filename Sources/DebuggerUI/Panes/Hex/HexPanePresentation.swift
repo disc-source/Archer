@@ -65,9 +65,19 @@ public struct HexPaneModel: Hashable, Sendable {
     public let showsPatchButton: Bool
     public let canPatch: Bool
     public let defaultPatchAddress: String
+    /// Search field contents.
+    public let searchQuery: HexSearchQuery
+    /// "3 of 12", "No matches"…; nil when nothing is typed.
+    public let searchStatusText: String?
+    /// Whether the status reports a problem (invalid input, no matches).
+    public let searchFailed: Bool
+    /// Enables the previous / next match buttons.
+    public let canStepMatches: Bool
 
     public init(baseAddressText: String, byteCountText: String = "", memorySpace: MemorySpace, showsMemorySpacePicker: Bool,
-                showsPatchButton: Bool, canPatch: Bool, defaultPatchAddress: String) {
+                showsPatchButton: Bool, canPatch: Bool, defaultPatchAddress: String,
+                searchQuery: HexSearchQuery = HexSearchQuery(), searchStatusText: String? = nil,
+                searchFailed: Bool = false, canStepMatches: Bool = false) {
         self.baseAddressText = baseAddressText
         self.byteCountText = byteCountText
         self.memorySpace = memorySpace
@@ -75,6 +85,10 @@ public struct HexPaneModel: Hashable, Sendable {
         self.showsPatchButton = showsPatchButton
         self.canPatch = canPatch
         self.defaultPatchAddress = defaultPatchAddress
+        self.searchQuery = searchQuery
+        self.searchStatusText = searchStatusText
+        self.searchFailed = searchFailed
+        self.canStepMatches = canStepMatches
     }
 
     public static func make(
@@ -83,7 +97,11 @@ public struct HexPaneModel: Hashable, Sendable {
         memorySpace: MemorySpace,
         capabilities: BackendCapabilities,
         isPaused: Bool,
-        inspectorLabel: String
+        inspectorLabel: String,
+        searchQuery: HexSearchQuery = HexSearchQuery(),
+        searchMatchCount: Int = 0,
+        searchIndex: Int? = nil,
+        hasMemory: Bool = true
     ) -> HexPaneModel {
         HexPaneModel(
             baseAddressText: baseAddress.shortHex,
@@ -92,7 +110,12 @@ public struct HexPaneModel: Hashable, Sendable {
             showsMemorySpacePicker: capabilities.contains(.physicalMemoryRead),
             showsPatchButton: capabilities.contains(.memoryWrite),
             canPatch: isPaused,
-            defaultPatchAddress: MemoryPatchDraft.defaultAddress(inspectorLabel: inspectorLabel, base: baseAddress)
+            defaultPatchAddress: MemoryPatchDraft.defaultAddress(inspectorLabel: inspectorLabel, base: baseAddress),
+            searchQuery: searchQuery,
+            searchStatusText: HexSearch.statusText(query: searchQuery, matchCount: searchMatchCount,
+                                                   currentIndex: searchIndex, hasMemory: hasMemory),
+            searchFailed: !searchQuery.isEmpty && searchMatchCount == 0,
+            canStepMatches: searchMatchCount > 1
         )
     }
 }
@@ -102,4 +125,8 @@ public enum HexPaneAction: Hashable, Sendable {
     case navigate(HexNavigationTarget)
     case setMemorySpace(MemorySpace)
     case writeMemory(address: Address, bytes: Data)
+    /// Search the loaded bytes.
+    case search(HexSearchQuery)
+    case nextMatch
+    case previousMatch
 }

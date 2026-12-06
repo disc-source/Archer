@@ -36,6 +36,18 @@ public struct HexGridView: NSViewRepresentable {
         let height = max(scrollView.contentSize.height, CGFloat(rowCount) * HexGridLayout.rowHeight + 16)
         canvas.frame = NSRect(x: 0, y: 0, width: width, height: height)
         canvas.needsDisplay = true
+
+        // Bring a newly chosen search match on screen.
+        if model.currentMatchOffset != canvas.revealedMatchOffset {
+            canvas.revealedMatchOffset = model.currentMatchOffset
+            if let row = model.currentMatchRow {
+                let rowHeight = HexGridLayout.rowHeight
+                let lastRow = (model.currentMatchOffset! + max(1, model.searchLength) - 1) / HexGridLayout.bytesPerRow
+                let rect = NSRect(x: 0, y: CGFloat(row) * rowHeight - rowHeight * 2,
+                                  width: 1, height: CGFloat(lastRow - row + 5) * rowHeight)
+                canvas.scrollToVisible(rect)
+            }
+        }
     }
 }
 
@@ -44,6 +56,8 @@ final class HexNSView: NSView {
     var onAction: ((HexGridAction) -> Void)?
     /// First byte of the clicked 8-byte selection.
     var selectedOffset: Int?
+    /// Search match last scrolled into view, so it is scrolled to only once.
+    var revealedMatchOffset: Int?
 
     private var rowHeight: CGFloat { HexGridLayout.rowHeight }
     private var layout: HexGridLayout { HexGridLayout(addressWidth: model.addressWidth) }
@@ -52,6 +66,14 @@ final class HexNSView: NSView {
     private let boldMonoFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
 
     override var isFlipped: Bool { true }
+
+    private func searchFill(_ highlight: HexGridModel.SearchHighlight) -> NSColor {
+        switch highlight {
+        case .current: NSColor.systemYellow.withAlphaComponent(0.55)
+        case .match: NSColor.systemYellow.withAlphaComponent(0.22)
+        case .none: .clear
+        }
+    }
 
     override func mouseDown(with event: NSEvent) {
         guard let chunk = model.chunk else { return }
@@ -110,13 +132,21 @@ final class HexNSView: NSView {
                 let bx = layout.byteX(col: col)
                 let isChanged = model.changedOffsets.contains(offset)
                 let isSelected = HexGridSelection.contains(offset, selectedOffset: selectedOffset)
+                let search = model.searchHighlight(at: offset)
 
                 if isSelected {
                     NSColor.systemBlue.withAlphaComponent(0.30).setFill()
                     NSRect(x: bx - 2, y: y - 1, width: 22, height: rowHeight - 2).fill()
+                } else if search != .none {
+                    searchFill(search).setFill()
+                    NSRect(x: bx - 2, y: y - 1, width: 22, height: rowHeight - 2).fill()
                 } else if isChanged {
                     NSColor.systemOrange.withAlphaComponent(0.28).setFill()
                     NSRect(x: bx - 2, y: y - 1, width: 22, height: rowHeight - 2).fill()
+                }
+                if search != .none {
+                    searchFill(search).setFill()
+                    NSRect(x: layout.asciiX(col: col) - 0.5, y: y - 1, width: 8.2, height: rowHeight - 2).fill()
                 }
 
                 if chunk.unreadableOffsets.contains(offset) {

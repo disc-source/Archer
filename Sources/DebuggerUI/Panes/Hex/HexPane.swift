@@ -19,6 +19,8 @@ public struct HexPane<Grid: View>: View {
         VStack(spacing: 0) {
             HexPaneHeader(model: model, onAction: onAction)
             Divider()
+            HexSearchBar(model: model, onAction: onAction)
+            Divider()
             grid()
         }
     }

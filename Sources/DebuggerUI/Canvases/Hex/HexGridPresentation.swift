@@ -9,17 +9,49 @@ public struct HexGridModel: Equatable, Sendable {
     public let changedOffsets: Set<Int>
     /// Hex digits in the row address column.
     public let addressWidth: Int
+    /// Start offsets of search matches, ascending; each `searchLength` bytes long.
+    public let searchMatches: [Int]
+    public let searchLength: Int
+    /// Start offset of the match being shown; the canvas scrolls to it when it changes.
+    public let currentMatchOffset: Int?
 
     public static let empty = HexGridModel(chunk: nil, changedOffsets: [], addressWidth: 16)
 
-    public init(chunk: MemoryChunk?, changedOffsets: Set<Int> = [], addressWidth: Int = 16) {
+    public init(chunk: MemoryChunk?, changedOffsets: Set<Int> = [], addressWidth: Int = 16,
+                searchMatches: [Int] = [], searchLength: Int = 0, currentMatchOffset: Int? = nil) {
         self.chunk = chunk
         self.changedOffsets = changedOffsets
         self.addressWidth = addressWidth
+        self.searchMatches = searchMatches
+        self.searchLength = searchLength
+        self.currentMatchOffset = currentMatchOffset
     }
 
-    public static func make(chunk: MemoryChunk?, changedOffsets: Set<Int>, architecture: TargetArchitecture) -> HexGridModel {
-        HexGridModel(chunk: chunk, changedOffsets: changedOffsets, addressWidth: architecture.hexAddressWidth)
+    public static func make(chunk: MemoryChunk?, changedOffsets: Set<Int>, architecture: TargetArchitecture,
+                            searchMatches: [Int] = [], searchLength: Int = 0, currentMatchOffset: Int? = nil) -> HexGridModel {
+        HexGridModel(chunk: chunk, changedOffsets: changedOffsets, addressWidth: architecture.hexAddressWidth,
+                     searchMatches: searchMatches, searchLength: searchLength, currentMatchOffset: currentMatchOffset)
+    }
+
+    /// How a byte takes part in the search.
+    public enum SearchHighlight: Equatable, Sendable {
+        case none
+        case match
+        /// Inside the match being shown.
+        case current
+    }
+
+    public func searchHighlight(at offset: Int) -> SearchHighlight {
+        guard HexSearch.matchIndex(covering: offset, matches: searchMatches, length: searchLength) != nil else {
+            return .none
+        }
+        if let current = currentMatchOffset, offset >= current, offset < current + searchLength { return .current }
+        return .match
+    }
+
+    /// Row holding the current match, to scroll to.
+    public var currentMatchRow: Int? {
+        currentMatchOffset.map { $0 / HexGridLayout.bytesPerRow }
     }
 }
 

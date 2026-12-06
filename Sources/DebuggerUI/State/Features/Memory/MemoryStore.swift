@@ -14,8 +14,17 @@ public final class MemoryStore {
     /// Bytes read at the hex base on each refresh.
     public internal(set) var hexByteCount = MemoryStore.defaultHexByteCount
     public nonisolated static let defaultHexByteCount = 256
-    public internal(set) var hexChunk: MemoryChunk?
+    public internal(set) var hexChunk: MemoryChunk? {
+        didSet { updateHexSearchMatches(keepingCurrent: true) }
+    }
     public internal(set) var changedHexOffsets: Set<Int> = []
+    // Hex search (over the loaded chunk)
+    public private(set) var hexSearch = HexSearchQuery()
+    /// Start offsets (from `hexChunk.address`) of the matches, ascending.
+    public private(set) var hexSearchMatches: [Int] = []
+    /// Index in `hexSearchMatches` of the match being shown.
+    public private(set) var hexSearchIndex: Int?
+
     /// Whether the hex base was placed by the user or by the first automatic anchor.
     private var hasAnchoredHex = false
 
@@ -56,6 +65,52 @@ public final class MemoryStore {
     public func setHexSpace(_ space: MemorySpace) {
         hexMemorySpace = space
         requestHexRefresh()
+    }
+
+    // MARK: - Hex search
+
+    /// Searches the loaded hex chunk for `query`, showing the first match.
+    public func setHexSearch(_ query: HexSearchQuery) {
+        guard query != hexSearch else { return }
+        hexSearch = query
+        updateHexSearchMatches(keepingCurrent: false)
+    }
+
+    public func nextHexMatch() { stepHexMatch(by: 1) }
+
+    public func previousHexMatch() { stepHexMatch(by: -1) }
+
+    /// Length of the searched pattern in bytes (0 when there is none).
+    public var hexSearchLength: Int { hexSearch.pattern?.count ?? 0 }
+
+    /// Start offset of the match being shown.
+    public var currentHexMatchOffset: Int? {
+        hexSearchIndex.flatMap { hexSearchMatches.indices.contains($0) ? hexSearchMatches[$0] : nil }
+    }
+
+    private func stepHexMatch(by delta: Int) {
+        guard !hexSearchMatches.isEmpty else { return }
+        let count = hexSearchMatches.count
+        hexSearchIndex = ((hexSearchIndex ?? (delta > 0 ? -1 : 0)) + delta + count) % count
+    }
+
+    /// Re-runs the search. After a refresh (`keepingCurrent`) the shown match stays put where it still exists.
+    private func updateHexSearchMatches(keepingCurrent: Bool) {
+        let previousOffset = keepingCurrent ? currentHexMatchOffset : nil
+        guard let chunk = hexChunk, let pattern = hexSearch.pattern else {
+            hexSearchMatches = []
+            hexSearchIndex = nil
+            return
+        }
+        let matches = HexSearch.matches(of: pattern, in: chunk, ignoringCase: hexSearch.ignoresCase)
+        hexSearchMatches = matches
+        if matches.isEmpty {
+            hexSearchIndex = nil
+        } else if let previousOffset, let kept = matches.firstIndex(of: previousOffset) {
+            hexSearchIndex = kept
+        } else {
+            hexSearchIndex = 0
+        }
     }
 
     public func inspect(bytes: Data, label: String) {
@@ -156,6 +211,9 @@ public final class MemoryStore {
         changedHexOffsets = []
         hexLockExpression = ""
         hexByteCount = Self.defaultHexByteCount
+        hexSearch = HexSearchQuery()
+        hexSearchMatches = []
+        hexSearchIndex = nil
         inspectorBytes = Data()
         inspectorLabel = ""
         stackChunk = nil
