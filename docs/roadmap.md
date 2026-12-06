@@ -1,4 +1,4 @@
-# `gdb-ui` — Native macOS Architecture, Feature & UI Ergonomics Roadmap
+# `Archer` — Native macOS Architecture, Feature & UI Ergonomics Roadmap
 
 **Vision:** A native, 120Hz **macOS** debugger app built in **Swift (SwiftUI + AppKit)** that delivers a calm, **source-first** debugging experience while dropping effortlessly into an **OllyDbg/x64dbg-grade disassembly, register, and memory workspace**.
 
@@ -6,7 +6,7 @@
 
 ## 1. Protocol Decision & Critical macOS Reality Check
 
-### Should `gdb-ui` use GDB/MI3 or talk GDB RSP directly?
+### Should `Archer` use GDB/MI3 or talk GDB RSP directly?
 
 | Approach | Verdict | Why |
 | :--- | :---: | :--- |
@@ -36,7 +36,7 @@
 
 ```mermaid
 flowchart TB
-    subgraph MacApp ["gdb-ui.app (Native macOS — Swift)"]
+    subgraph MacApp ["Archer.app (Native macOS — Swift)"]
         subgraph Views ["UI Layer (120Hz Native)"]
             SUI["SwiftUI Shell\n(Toolbar, Perspectives, Lists, Cmd+K, Popovers)"]
             AK["AppKit High-Perf Views\n(Source Editor, Disasm + Jump Arrows, Hex Grid, CFG)"]

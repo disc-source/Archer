@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launches a macOS executable under LLDB (lldb-dap) in GDBUIApp.
+# Launches a macOS executable under LLDB (lldb-dap) in Archer.
 # Usage: scripts/run_lldb.sh <program> [app options]
 #   e.g. scripts/run_lldb.sh .build/debug/hello --executable-args "a b" --no-stop-on-entry
 set -euo pipefail

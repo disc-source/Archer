@@ -204,7 +204,7 @@ final class ConcurrencyTests: XCTestCase {
     func testDisassemblyLatestRequestWins() {
         // The first request is slow and would finish last; the second must still be what's shown.
         let session = BackendSession(backend: ScriptedBackend(delays: [.milliseconds(300), .milliseconds(10)]))
-        let disassembly = DisassemblyStore(defaults: UserDefaults(suiteName: "gdb-ui-tests-\(UUID().uuidString)")!)
+        let disassembly = DisassemblyStore(defaults: UserDefaults(suiteName: "archer-tests-\(UUID().uuidString)")!)
         disassembly.session = session
 
         disassembly.requestRefresh(around: Address(0x1000))
@@ -218,7 +218,7 @@ final class ConcurrencyTests: XCTestCase {
     @MainActor
     func testSectionListsWholeRangeUntilALoadAroundAnAddress() {
         let session = BackendSession(backend: ScriptedBackend())
-        let disassembly = DisassemblyStore(defaults: UserDefaults(suiteName: "gdb-ui-tests-\(UUID().uuidString)")!)
+        let disassembly = DisassemblyStore(defaults: UserDefaults(suiteName: "archer-tests-\(UUID().uuidString)")!)
         disassembly.session = session
         let text = DisassemblySection(name: ".text", start: Address(0x1000), end: Address(0x5000))
         let rangeID = "src:\(Address(0x1000).shortHex)-\(Address(0x5000).shortHex):1"
@@ -244,7 +244,7 @@ final class ConcurrencyTests: XCTestCase {
     @MainActor
     func testCancelledDisassemblyLoadLeavesItemsUntouched() {
         let session = BackendSession(backend: ScriptedBackend(delays: [.milliseconds(200)]))
-        let disassembly = DisassemblyStore(defaults: UserDefaults(suiteName: "gdb-ui-tests-\(UUID().uuidString)")!)
+        let disassembly = DisassemblyStore(defaults: UserDefaults(suiteName: "archer-tests-\(UUID().uuidString)")!)
         disassembly.session = session
 
         disassembly.requestRefresh(around: Address(0x1000))
@@ -277,7 +277,7 @@ final class ConcurrencyTests: XCTestCase {
         registry.register(BackendDescriptor(id: "fast", displayName: "Fast", subtitle: "", capabilities: []) {
             ScriptedBackend(id: "fast")
         })
-        let name = "gdb-ui-tests-\(UUID().uuidString)"
+        let name = "archer-tests-\(UUID().uuidString)"
         let store = DebugStore(registry: registry, defaults: UserDefaults(suiteName: name)!)
 
         Task { await store.connect(config: TargetConnectionConfig(backendID: "slow")) }
@@ -296,7 +296,7 @@ final class ConcurrencyTests: XCTestCase {
         registry.register(BackendDescriptor(id: "slow", displayName: "Slow", subtitle: "", capabilities: []) {
             ScriptedBackend(id: "slow", connectDelay: .milliseconds(200))
         })
-        let store = DebugStore(registry: registry, defaults: UserDefaults(suiteName: "gdb-ui-tests-\(UUID().uuidString)")!)
+        let store = DebugStore(registry: registry, defaults: UserDefaults(suiteName: "archer-tests-\(UUID().uuidString)")!)
 
         Task { await store.connect(config: TargetConnectionConfig(backendID: "slow")) }
         spin(for: 0.05)

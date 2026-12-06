@@ -7,7 +7,7 @@ import BackendGDBMI3
 import BackendLLDB
 
 @main
-struct GDBUIApp: App {
+struct ArcherApp: App {
     @State private var store: DebugStore
     @State private var didAutoConnect: Bool = false
     private let autoConnectConfig: TargetConnectionConfig?
@@ -51,11 +51,11 @@ struct GDBUIApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("gdb-ui") {
+        WindowGroup("Archer") {
             MainWindowView(store: store)
                 .preferredColorScheme(.dark)
                 .task {
-                    // Ensure native foreground activation when launched via `swift run GDBUIApp`
+                    // Ensure native foreground activation when launched via `swift run Archer`
                     NSApplication.shared.setActivationPolicy(.regular)
                     NSApplication.shared.activate(ignoringOtherApps: true)
 
@@ -66,6 +66,7 @@ struct GDBUIApp: App {
                 }
         }
         .commands {
+            AboutCommands()
             DebuggerCommands(store: store)
         }
     }

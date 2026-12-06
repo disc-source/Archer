@@ -76,7 +76,7 @@ private struct StartupHeader: View {
                     .foregroundStyle(Color.accentColor)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text("gdb-ui")
+                Text("Archer")
                     .font(.largeTitle.bold())
                 Text("Select a debugger backend, configure your connection, and test before launching.")
                     .font(.subheadline)

@@ -172,7 +172,7 @@ public struct ConnectionCommandLine: Sendable {
     // MARK: - Usage
 
     /// The `--help` text: general options, the shared target settings, then each backend's own.
-    public func usage(executable: String = "GDBUIApp") -> String {
+    public func usage(executable: String = "Archer") -> String {
         var sections: [(title: String, rows: [(String, String)])] = []
         sections.append(("General", [
             ("-b, --backend <id>", "Debugger backend: " + descriptors.map(\.id).joined(separator: ", ")),

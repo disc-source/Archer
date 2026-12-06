@@ -923,8 +923,8 @@ public actor LLDBBackend: DebuggerBackend {
     // MARK: - Private DAP Sync & Helpers
 
     private static let initializeArguments: [String: DAPValue] = [
-        "clientID": .string("gdb-ui"),
-        "clientName": .string("gdb-ui"),
+        "clientID": .string("archer"),
+        "clientName": .string("Archer"),
         "adapterID": .string("lldb-dap"),
         "pathFormat": .string("path"),
         "linesStartAt1": .bool(true),

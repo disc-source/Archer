@@ -34,7 +34,7 @@ A perspective is data: a `PerspectiveDescriptor` whose `LayoutNode` tree places 
 - `.component(c, size:)` shows one component; `.split(.horizontal | .vertical, [...])` is an `HSplitView` / `VSplitView`; `.tabs(id:, [...])` is a tab group with a tab bar. Groups that share an `id` across perspectives (the bottom drawer) share their selected tab.
 - `SizeHints` carries the frame limits (`minWidth`, `idealHeight`, …).
 - A component may appear once per layout; `register` rejects duplicates and empty splits or groups (`LayoutNode.issues`).
-- Register in `GDBUIApp.makePerspectives()`. Order sets the toolbar, the View menu and ⌘1…⌘9. Registering an existing `id` replaces it in place.
+- Register in `ArcherApp.makePerspectives()`. Order sets the toolbar, the View menu and ⌘1…⌘9. Registering an existing `id` replaces it in place.
 - The store loads data only for visible components (`WorkspaceComponent.dataNeeds`), so a new perspective needs no store changes.
 - To bring a component forward from code, call `store.reveal(.hex)`: it selects its tab, or switches to the first perspective that has it.
 

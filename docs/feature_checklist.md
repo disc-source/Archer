@@ -1,6 +1,6 @@
-# Feature Checklist: gdb-ui vs. Debugger Research
+# Feature Checklist: Archer vs. Debugger Research
 
-As of 2026-12-05. Each feature from [`debugger_research.md`](debugger_research.md) is listed here. For each one, the checklist shows whether gdb-ui implements it today and how practical it would be to build on **GDB** or **LLDB**.
+As of 2026-12-05. Each feature from [`debugger_research.md`](debugger_research.md) is listed here. For each one, the checklist shows whether Archer implements it today and how practical it would be to build on **GDB** or **LLDB**.
 
 **Live backends:** none.
 
@@ -41,7 +41,7 @@ The app is strongest in the core inspection views from tier 1 of the research. I
 | --- | --- |
 | **Native** | A direct command, MI record or SB API call exists |
 | **Script** | Needs the debugger's Python API, or a loop of native commands driven by the frontend |
-| **Frontend** | The debugger supplies raw data (memory, disassembly, registers); the logic lives in gdb-ui |
+| **Frontend** | The debugger supplies raw data (memory, disassembly, registers); the logic lives in Archer |
 | **External** | Needs another tool (rr, Ghidra, Capstone, Keystone, Unicorn, QEMU monitor) |
 | **No** | Not practical with that debugger |
 
@@ -51,7 +51,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
 
 ## 1. Target Acquisition & Session Management
 
-| Status | Feature | gdb-ui today | GDB | LLDB |
+| Status | Feature | Archer today | GDB | LLDB |
 | :---: | --- | --- | --- | --- |
 | [ ] | Launch local executable (args, env, cwd) | — | Native: `-file-exec-and-symbols`, `-exec-arguments`, `-environment-cd`, `-exec-run` | Native: `SBTarget.Launch(SBLaunchInfo)` |
 | [ ] | Direct DLL / shared-library loading | — | No (Windows/OllyDbg idea) | No |
@@ -65,7 +65,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
 
 ## 2. Execution Control & Stepping
 
-| Status | Feature | gdb-ui today | GDB | LLDB |
+| Status | Feature | Archer today | GDB | LLDB |
 | :---: | --- | --- | --- | --- |
 | [x] | Continue / pause / stop | Toolbar; Stop kills the target | Native: `-exec-continue`, `-exec-interrupt`, `kill` | Native: `Continue`, `Stop`, `Kill` |
 | [~] | Restart | Continue after the target exits reconnects | Native: `-exec-run` again | Native: relaunch |
@@ -84,7 +84,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
 
 ## 3. Breakpoints, Watchpoints & Traps
 
-| Status | Feature | gdb-ui today | GDB | LLDB |
+| Status | Feature | Archer today | GDB | LLDB |
 | :---: | --- | --- | --- | --- |
 | [x] | Software breakpoint | Gutter click (source and disassembly), Breakpoints panel | Native: `-break-insert` | Native: `BreakpointCreateByLocation` / `ByAddress` |
 | [x] | Hardware execution breakpoint | Default when the backend reports `hardwareBreakpoints` | Native: `-break-insert -h` / `hbreak` | Native on supported targets: `breakpoint set -H` |
@@ -103,7 +103,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
 
 ### A. Code & Disassembly
 
-| Status | Feature | gdb-ui today | GDB | LLDB |
+| Status | Feature | Archer today | GDB | LLDB |
 | :---: | --- | --- | --- | --- |
 | [x] | Source view: syntax highlighting, PC marker, breakpoint gutter | AppKit canvas, tabs, file browser, search roots | Native: `-file-list-exec-source-files`, frame location | Native: `SBLineEntry`, compile units |
 | [x] | Inline variable values | Ghost annotations from the locals snapshot | Frontend | Frontend |
@@ -120,7 +120,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
 
 ### B. Registers & Flags
 
-| Status | Feature | gdb-ui today | GDB | LLDB |
+| Status | Feature | Archer today | GDB | LLDB |
 | :---: | --- | --- | --- | --- |
 | [x] | Grouped register bank | General, Flags, System/Control, FP/SIMD, Segments | Native: `-data-list-register-names/values`, `target.xml` groups | Native: `SBFrame.GetRegisters` (register sets) |
 | [~] | SIMD lanes as float / int vectors | FP/SIMD group shown as raw hex | Native: unions such as `v4_float` | Native: `register read -f` vector formats |
@@ -130,7 +130,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
 
 ### C. Memory, Hex & Stack
 
-| Status | Feature | gdb-ui today | GDB | LLDB |
+| Status | Feature | Archer today | GDB | LLDB |
 | :---: | --- | --- | --- | --- |
 | [x] | Hex + ASCII dump | Virtualized hex grid, 256-byte window | Native: `-data-read-memory-bytes` | Native: `SBProcess.ReadMemory` |
 | [~] | Multi-format view (ints, floats, UTF-16) | Value inspector shows one 64-bit little-endian value | Frontend | Frontend |
@@ -146,7 +146,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
 
 ### D. Variables, Watches & Visualizers
 
-| Status | Feature | gdb-ui today | GDB | LLDB |
+| Status | Feature | Archer today | GDB | LLDB |
 | :---: | --- | --- | --- | --- |
 | [x] | Locals with change highlighting | Locals panel, expandable tree | Native: `-stack-list-variables`, `-var-create` | Native: `SBFrame.GetVariables` |
 | [ ] | Autos (variables near the current line) | — | Frontend | Frontend |
@@ -158,7 +158,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
 
 ### E. Call Stack & OS Internals
 
-| Status | Feature | gdb-ui today | GDB | LLDB |
+| Status | Feature | Archer today | GDB | LLDB |
 | :---: | --- | --- | --- | --- |
 | [x] | Call stack with frame selection | Call Stack & Cores panel; selecting a frame refreshes locals and registers | Native: `-stack-list-frames`, `-stack-select-frame` | Native: `SBThread.GetFrameAtIndex` |
 | [ ] | Inlined frames / tail calls marked | — | Native (inline frames in MI) | Native (`IsInlined`) |
@@ -168,7 +168,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
 
 ## 5. Binary Analysis, Reverse Engineering & Search
 
-| Status | Feature | gdb-ui today | GDB | LLDB |
+| Status | Feature | Archer today | GDB | LLDB |
 | :---: | --- | --- | --- | --- |
 | [ ] | Static + dynamic code analysis | — | Frontend / External (Capstone) | Frontend / External |
 | [ ] | Cross-references | — | Frontend / External | Frontend / External |
@@ -180,7 +180,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
 
 ## 6. Live Mutation, Patching & Hot Reload
 
-| Status | Feature | gdb-ui today | GDB | LLDB |
+| Status | Feature | Archer today | GDB | LLDB |
 | :---: | --- | --- | --- | --- |
 | [x] | Register and memory editing | Register writes, flag toggles, hex Patch Memory popover | Native: `-data-write-register-values`, `-data-write-memory-bytes` | Native: `register write`, `SBProcess.WriteMemory` |
 | [ ] | Inline assembler | — | External (Keystone) + memory write | External (Keystone) + memory write |
@@ -191,7 +191,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
 
 ## 7. Concurrency, Multi-Thread & Multi-Process
 
-| Status | Feature | gdb-ui today | GDB | LLDB |
+| Status | Feature | Archer today | GDB | LLDB |
 | :---: | --- | --- | --- | --- |
 | [x] | Thread / vCPU list and switching | Call Stack & Cores panel | Native: `-thread-info`, `-thread-select` | Native: `SBProcess.GetThreadAtIndex`, `SetSelectedThread` |
 | [ ] | Freeze / thaw threads | — | Partial: non-stop mode, `-exec-continue --thread` | Native: `SBThread.Suspend` / `Resume` |
@@ -203,7 +203,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
 
 ## 8. Tracing, Recording & Time Travel
 
-| Status | Feature | gdb-ui today | GDB | LLDB |
+| Status | Feature | Archer today | GDB | LLDB |
 | :---: | --- | --- | --- | --- |
 | [ ] | Run trace / instruction trace | — | Native: `record` + `record instruction-history` | Native on Linux: Intel PT plugin (`thread trace start`) |
 | [ ] | Coverage highlighting | — | Frontend over trace data | Frontend over trace data |
@@ -213,7 +213,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
 
 ## 9. Profiling, Diagnostics & Production
 
-| Status | Feature | gdb-ui today | GDB | LLDB |
+| Status | Feature | Archer today | GDB | LLDB |
 | :---: | --- | --- | --- | --- |
 | [ ] | Inline PerfTips (step timing) | — | Frontend | Frontend |
 | [ ] | CPU / memory diagnostics timeline | — | External | External (Instruments on macOS) |
@@ -221,7 +221,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
 
 ## 10. Extensibility, Automation & UX
 
-| Status | Feature | gdb-ui today | GDB | LLDB |
+| Status | Feature | Archer today | GDB | LLDB |
 | :---: | --- | --- | --- | --- |
 | [x] | Command console | Debugger console + QEMU monitor; output batched off the main thread, 2000-line cap | Native: `-interpreter-exec console` | Native: `SBCommandInterpreter.HandleCommand` |
 | [ ] | Tab completion and history in the console | — | Native: `-complete` | Native: `HandleCompletion` |
@@ -239,7 +239,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
 
 **GDB (MI + RSP + Python).**
 
-- The broadest fit for gdb-ui's QEMU/kernel focus. QEMU's gdbstub, `monitor` pass-through, `set architecture` and `add-symbol-file -o` all map directly onto existing capabilities.
+- The broadest fit for Archer's QEMU/kernel focus. QEMU's gdbstub, `monitor` pass-through, `set architecture` and `add-symbol-file -o` all map directly onto existing capabilities.
 - MI gives structured results for execution, breakpoints, varobjs, registers, disassembly and memory.
 - It is the only one of the two with built-in recording, `rr` integration, catchpoints for syscalls and fork, and multi-inferior sessions.
 - **Weak spots:**
@@ -262,7 +262,7 @@ GDB means GDB/MI plus the Remote Serial Protocol (RSP) and the Python API. LLDB 
   - no syscall catchpoints
   - limited reverse execution
 - **Integration options:**
-  - The SB API is C++ with Python bindings, so gdb-ui would need a C++ bridge or a Python helper process.
+  - The SB API is C++ with Python bindings, so Archer would need a C++ bridge or a Python helper process.
   - `lldb-dap` speaks DAP over JSON, which avoids that, but DAP lacks raw register and memory-map detail.
 
 **Both:**

@@ -1,6 +1,6 @@
-# `gdb-ui` Component Architecture & Connections
+# `Archer` Component Architecture & Connections
 
-This document describes the implemented architecture of `gdb-ui`, its Swift Package Manager module boundaries, internal components, and runtime control/data flows.
+This document describes the implemented architecture of `Archer`, its Swift Package Manager module boundaries, internal components, and runtime control/data flows.
 
 ---
 
@@ -8,8 +8,8 @@ This document describes the implemented architecture of `gdb-ui`, its Swift Pack
 
 ```mermaid
 flowchart TB
-    subgraph AppTarget["GDBUIApp (macOS Executable Target)"]
-        AppEntry["GDBUIApp (@main App)\nRegisters backends · Global Menu Shortcuts"]
+    subgraph AppTarget["Archer (macOS Executable Target)"]
+        AppEntry["Archer (@main App)\nRegisters backends · Global Menu Shortcuts"]
     end
 
     subgraph UITarget["DebuggerUI (SwiftUI Shell + AppKit Canvases)"]
@@ -167,7 +167,7 @@ sequenceDiagram
 
 | SwiftPM Target | Dependencies | Role & Key Components |
 | :--- | :--- | :--- |
-| **GDBUIApp** | `DebuggerCore`, `DebuggerUI`, `BackendMock`, `BackendGDBMI3` | Composition root ([`GDBUIApp.swift`](../Sources/GDBUIApp/GDBUIApp.swift)). Wires `BackendRegistry`, creates `DebugStore`, mounts `MainWindowView` and `DebuggerCommands` (menus/shortcuts). Packaged into `.app` via [`package_app.sh`](../scripts/package_app.sh). |
+| **Archer** | `DebuggerCore`, `DebuggerUI`, `BackendMock`, `BackendGDBMI3` | Composition root ([`ArcherApp.swift`](../Sources/Archer/ArcherApp.swift)). Wires `BackendRegistry`, creates `DebugStore`, mounts `MainWindowView` and `DebuggerCommands` (menus/shortcuts). Packaged into `.app` via [`package_app.sh`](../scripts/package_app.sh). |
 | **DebuggerCore** | *None (Foundation only)* | Shared contract & pure logic: [`DebuggerBackend.swift`](../Sources/DebuggerCore/Protocol/DebuggerBackend.swift) (`DebuggerBackend`, `BackendCapabilities`, `DebugEvent`, `BackendRegistry`), engines ([`BranchAnalyzer.swift`](../Sources/DebuggerCore/Engine/BranchAnalyzer.swift), [`DiffEngine.swift`](../Sources/DebuggerCore/Engine/DiffEngine.swift), [`SourceFileCache.swift`](../Sources/DebuggerCore/Engine/SourceFileCache.swift)), and models ([`Address.swift`](../Sources/DebuggerCore/Models/Address.swift), [`DisassemblyModels.swift`](../Sources/DebuggerCore/Models/DisassemblyModels.swift), [`RegisterModels.swift`](../Sources/DebuggerCore/Models/RegisterModels.swift), [`RuntimeModels.swift`](../Sources/DebuggerCore/Models/RuntimeModels.swift), [`TargetConfig.swift`](../Sources/DebuggerCore/Models/TargetConfig.swift)). |
 | **DebuggerUI** | `DebuggerCore` | Frontend with zero backend-specific imports: session core ([`DebugStore.swift`](../Sources/DebuggerUI/State/DebugStore.swift)) with per-domain feature stores ([`State/Features/`](../Sources/DebuggerUI/State/Features)), window shell & connection UI ([`MainWindowView.swift`](../Sources/DebuggerUI/Shell/MainWindowView.swift), [`Connection/`](../Sources/DebuggerUI/Shell/Connection), plus [`Toolbar/`](../Sources/DebuggerUI/Shell/Toolbar), [`Menus/`](../Sources/DebuggerUI/Shell/Menus), [`Workspace/`](../Sources/DebuggerUI/Shell/Workspace) and [`CommandPalette/`](../Sources/DebuggerUI/Shell/CommandPalette)), pane chrome around the canvases ([`Panes/`](../Sources/DebuggerUI/Panes): Source, Disassembly, Hex headers), inspector panels ([`Panels/`](../Sources/DebuggerUI/Panels): one folder per panel with a pure view, presentation model and store container), and virtualized AppKit canvases ([`SourceCanvasView.swift`](../Sources/DebuggerUI/Canvases/Source/SourceCanvasView.swift), [`DisassemblyCanvasView.swift`](../Sources/DebuggerUI/Canvases/Disassembly/DisassemblyCanvasView.swift), [`HexGridView.swift`](../Sources/DebuggerUI/Canvases/Hex/HexGridView.swift)). |
 | **BackendGDBMI3** | `DebuggerCore` | Real GDB/MI3 driver ([`GDBMI3Backend.swift`](../Sources/BackendGDBMI3/GDBMI3Backend.swift)) over a FIFO serialized subprocess/SSH transport ([`MI3Transport.swift`](../Sources/BackendGDBMI3/MI3Transport.swift)) and recursive-descent MI3 parser ([`MI3Parser.swift`](../Sources/BackendGDBMI3/MI3Parser.swift), [`MI3Record.swift`](../Sources/BackendGDBMI3/MI3Record.swift)). |
@@ -178,6 +178,6 @@ sequenceDiagram
 
 ## 4. Key Architectural Properties
 
-- **Strict Dependency Inversion:** `DebuggerUI`, `BackendGDBMI3`, and `BackendMock` depend exclusively on `DebuggerCore` (defined in [`Package.swift`](../Package.swift)). Only `GDBUIApp` imports all modules to wire them together at launch.
+- **Strict Dependency Inversion:** `DebuggerUI`, `BackendGDBMI3`, and `BackendMock` depend exclusively on `DebuggerCore` (defined in [`Package.swift`](../Package.swift)). Only `Archer` imports all modules to wire them together at launch.
 - **Actor Isolation & Thread Safety:** Backends (`GDBMI3Backend`, `MockBackend`), `MI3Transport`, and `SourceFileCache` are Swift `actor`s; UI state is isolated on `@MainActor` in `DebugStore` and its feature stores; asynchronous events flow upward via `AsyncStream<DebugEvent>`.
 - **Hybrid SwiftUI + AppKit Rendering:** SwiftUI drives layout, toolbars, modals, and inspector panels, while custom AppKit `NSView` canvases inside `NSScrollView` handle virtualized scrolling and CoreGraphics/CoreText drawing (source gutter, Bezier jump arrows, hex grid).

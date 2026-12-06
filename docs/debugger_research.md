@@ -229,7 +229,7 @@ Modern debuggers increasingly blur the line between debugging and observability:
 
 ## Architectural Takeaway (Building a Debugger UI over GDB)
 
-If you are designing a **GDB-based graphical debugger UI** (such as `gdb-ui`), features naturally fall into three implementation tiers:
+If you are designing a **GDB-based graphical debugger UI** (such as `Archer`), features naturally fall into three implementation tiers:
 
 1. **Direct GDB/MI + RSP Tier (Out-of-the-Box)**: Execution control, source/disassembly views, registers + diff highlighting, software/hardware breakpoints, watchpoints, catchpoints, call stack, threads, variables/watches, memory hex view, and console REPL.
 2. **GDB Python API + Frontend Intelligence Tier (High-Impact Differentiators)**: OllyDbg/x64dbg-style **jump arrows & token highlighting**, **pointer telescoping** (pwndbg-style), **virtual memory map (`vmmap`) & security mitigations (`checksec`)**, **heap chunk visualizer**, **Control Flow Graph** (via Capstone/objdump + graph layout), **custom graphical data visualizers** (images/plots/tables like RAD Debugger), **Parallel Stacks** (merging `thread apply all bt`), and **binary patch tracking**.

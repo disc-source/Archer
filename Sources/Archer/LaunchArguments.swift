@@ -16,7 +16,7 @@ enum LaunchArguments {
     /// Prints usage and exits for `--help`; prints the error and exits with status 2 for a bad option.
     static func resolve(_ argv: [String], registry: BackendRegistry, base: TargetConnectionConfig) -> Launch {
         let commandLine = ConnectionCommandLine(descriptors: registry.allDescriptors())
-        let executable = argv.first.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "GDBUIApp"
+        let executable = argv.first.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Archer"
         do {
             let options = try commandLine.parse(Array(argv.dropFirst()), defaultBackendID: base.backendID)
             if options.showHelp {

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_NAME="gdb-ui"
-EXECUTABLE_NAME="GDBUIApp"
-BUNDLE_ID="dev.sahayaraj.gdb-ui"
+APP_NAME="Archer"
+EXECUTABLE_NAME="Archer"
+BUNDLE_ID="dev.sahayaraj.archer"
 VERSION="${1:-0.1.0}"
 
 echo "Building ${EXECUTABLE_NAME} (release)..."

@@ -23,7 +23,7 @@ jobs:
       - name: Run unit tests
         run: swift test --enable-code-coverage
 
-      - name: Build release & package gdb-ui.app
+      - name: Build release & package Archer.app
         run: |
           chmod +x scripts/package_app.sh
           ./scripts/package_app.sh "0.1.0-${GITHUB_SHA::7}"
@@ -31,6 +31,6 @@ jobs:
       - name: Upload macOS app artifact
         uses: actions/upload-artifact@v4
         with:
-          name: gdb-ui-macos-arm64
-          path: dist/gdb-ui-macos-arm64.zip
+          name: Archer-macos-arm64
+          path: dist/Archer-macos-arm64.zip
           retention-days: 30

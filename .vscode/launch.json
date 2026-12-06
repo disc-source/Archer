@@ -5,20 +5,20 @@
             "request": "launch",
             "args": [],
             "cwd": "${workspaceFolder:gdb-ui}",
-            "name": "Debug GDBUIApp",
-            "target": "GDBUIApp",
+            "name": "Debug Archer",
+            "target": "Archer",
             "configuration": "debug",
-            "preLaunchTask": "swift: Build Debug GDBUIApp"
+            "preLaunchTask": "swift: Build Debug Archer"
         },
         {
             "type": "swift",
             "request": "launch",
             "args": [],
             "cwd": "${workspaceFolder:gdb-ui}",
-            "name": "Release GDBUIApp",
-            "target": "GDBUIApp",
+            "name": "Release Archer",
+            "target": "Archer",
             "configuration": "release",
-            "preLaunchTask": "swift: Build Release GDBUIApp"
+            "preLaunchTask": "swift: Build Release Archer"
         }
     ]
 }

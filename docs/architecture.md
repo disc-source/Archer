@@ -1,4 +1,4 @@
-# `gdb-ui` — Technical Architecture & Protocol Specification
+# `Archer` — Technical Architecture & Protocol Specification
 
 **Target Platform:** macOS 14+ (Sonoma), Apple Silicon & Intel  
 **UI Stack:** SwiftUI Shell (`@Observable`) + AppKit (`NSView` / CoreText / CoreGraphics) Dense Canvases  
@@ -12,9 +12,9 @@
 Separating the app into strict Swift Packages guarantees **zero GDB-specific leakage into the UI**, fast incremental builds, and headless `swift test` coverage for the MI3 parser, diff engine, and backend contract.
 
 ```text
-gdb-ui/
+Archer/
 ├── App/                              # Minimal Xcode App target (Info.plist, entitlements, assets)
-│   └── GDBUIApp.swift                # Wires SwiftUI scenes + registers available backends
+│   └── ArcherApp.swift                # Wires SwiftUI scenes + registers available backends
 ├── Packages/
 │   ├── DebuggerCore/                 # Pure Swift (NO AppKit/SwiftUI, NO GDB strings)
 │   │   ├── Protocol/
@@ -74,7 +74,7 @@ gdb-ui/
 
 ```mermaid
 flowchart TB
-    App["GDBUIApp (Xcode Target)"]
+    App["Archer (Xcode Target)"]
     UI["DebuggerUI\n(SwiftUI Shell + AppKit Canvases)"]
     Core["DebuggerCore\n(DebuggerBackend Protocol, Models, DiffEngine)"]
     MI3["BackendGDBMI3\n(MI3 Parser, Transport, QEMU/Cross GDB)"]
@@ -392,7 +392,7 @@ This lets us build and polish **every single UI view, jump arrow, diff glow, per
    * Define `DebuggerBackend` protocol, core models, `DiffEngine`, and `BranchAnalyzer`.
    * Implement `MI3Lexer`, `MI3Parser`, and `MI3Transport` with thorough unit tests on real GDB/QEMU MI3 transcripts.
    * Implement `BackendMock` with AArch64 & x86_64 kernel fixtures.
-2. **Milestone B — macOS App Shell + Source-First MVP (`DebuggerUI`, `GDBUIApp`)**
+2. **Milestone B — macOS App Shell + Source-First MVP (`DebuggerUI`, `Archer`)**
    * Build `DebugStore`, `MainWindowView`, `UnifiedToolbar`, `CommandPalette (Cmd+K)`, `SourceCanvasView`, `LocalsPanel`, `CallStackPanel`, `BreakpointsPanel`, and `ConsoleView`.
 3. **Milestone C — Disassembly & Low-Level Ergonomics (Hybrid & Reversing Perspectives)**
    * Build `DisassemblyCanvasView` (with jump arrows + token highlight + Source↔Disasm sync), `RegistersPanel` (GPR + clickable Flags + x86/ARM64 System regs), `HexGridView` (with Virt/Phys toggle & Lock-to-Reg), `StackCanvasView`, and `ValueInspectorFooter`.

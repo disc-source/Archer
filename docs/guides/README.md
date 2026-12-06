@@ -5,7 +5,7 @@
 
 ## General
 
-- **Layers.** `DebuggerCore` knows nothing about UI or a backend. `DebuggerUI` depends on Core only. Backends depend on Core only. `GDBUIApp` is the only place that wires them together.
+- **Layers.** `DebuggerCore` knows nothing about UI or a backend. `DebuggerUI` depends on Core only. Backends depend on Core only. `Archer` is the only place that wires them together.
 - **Data over code.** Describe behavior as data the shared code renders, like `ConnectionField`, menus and capabilities. Don't add a backend-specific branch in shared code.
 - **Pure first.** Put rules in pure, `Sendable` types with a `static make(...)` and test them there. Views and stores stay thin.
 - **Tests.** Every rule gets a test in its module's `*Tests` target. Run `scripts/test.sh` before every commit; it must pass with no new warnings.

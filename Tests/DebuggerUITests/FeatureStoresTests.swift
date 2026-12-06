@@ -30,7 +30,7 @@ private final class FakeSession: DebugSession {
 /// Feature stores and their pure helpers, driven without a backend.
 final class FeatureStoresTests: XCTestCase {
     private func freshDefaults() -> UserDefaults {
-        let name = "gdb-ui-tests-\(UUID().uuidString)"
+        let name = "archer-tests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
         return defaults

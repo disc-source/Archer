@@ -6,7 +6,7 @@ import DebuggerCore
 @Observable
 @MainActor
 public final class DisassemblyStore {
-    static let savedColumnsKey = "dev.sahayaraj.gdb-ui.visibleDisassemblyColumns"
+    static let savedColumnsKey = "dev.sahayaraj.archer.visibleDisassemblyColumns"
 
     public internal(set) var items: [DisassemblyItem] = []
     public internal(set) var branchArrows: [BranchArrow] = []

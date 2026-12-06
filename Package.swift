@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "gdb-ui",
+    name: "Archer",
     platforms: [
         .macOS(.v14)
     ],
@@ -12,7 +12,7 @@ let package = Package(
         .library(name: "BackendGDBMI3", targets: ["BackendGDBMI3"]),
         .library(name: "BackendLLDB", targets: ["BackendLLDB"]),
         .library(name: "DebuggerUI", targets: ["DebuggerUI"]),
-        .executable(name: "GDBUIApp", targets: ["GDBUIApp"])
+        .executable(name: "Archer", targets: ["Archer"])
     ],
     targets: [
         // Pure Swift protocol, immutable models, diff engine, branch analyzer (no UI, no GDB specifics)
@@ -51,7 +51,7 @@ let package = Package(
 
         // Native macOS executable wiring DebuggerUI with pluggable backends
         .executableTarget(
-            name: "GDBUIApp",
+            name: "Archer",
             dependencies: [
                 "DebuggerCore",
                 "DebuggerUI",
@@ -59,7 +59,7 @@ let package = Package(
                 "BackendGDBMI3",
                 "BackendLLDB"
             ],
-            path: "Sources/GDBUIApp",
+            path: "Sources/Archer",
             resources: [
                 .process("Resources")
             ]

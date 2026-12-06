@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launches GDBUIApp with only the real backends (GDB, LLDB): any --mock argument is dropped,
+# Launches Archer with only the real backends (GDB, LLDB): any --mock argument is dropped,
 # every other argument is passed through.
 # Usage: scripts/run_no_mock.sh [app options]
 #   e.g. scripts/run_no_mock.sh --backend gdb-mi3 --port 1234

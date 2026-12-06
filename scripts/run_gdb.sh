@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launches GDBUIApp connected to a GDB remote stub (QEMU -s / gdbserver) over TCP.
+# Launches Archer connected to a GDB remote stub (QEMU -s / gdbserver) over TCP.
 # Usage: scripts/run_gdb.sh [[host:]port] [app options]
 #   e.g. scripts/run_gdb.sh 1234 --symbol-file-path build/kernel.elf --arch x86_64
 #        scripts/run_gdb.sh 192.168.1.20:3333

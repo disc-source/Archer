@@ -45,9 +45,9 @@ BackendDescriptor(
 
 ## Checklist
 
-1. Add the target in `Package.swift`, plus a dependency from `GDBUIApp`.
+1. Add the target in `Package.swift`, plus a dependency from `Archer`.
 2. Add a `BackendXTests` target; `scripts/test.sh` picks it up automatically. Test settings decoding, the parser and the log formatter.
-3. Register the descriptor in `GDBUIApp.swift`: `registry.register(XBackend.descriptor)`.
+3. Register the descriptor in `ArcherApp.swift`: `registry.register(XBackend.descriptor)`.
 4. Optionally add `scripts/run_x.sh`, which wraps `run.sh --backend x-proto …`.
 5. Add the backend's column to `docs/feature_checklist.md`.
 

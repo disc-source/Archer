@@ -6,7 +6,7 @@ import DebuggerCore
 @Observable
 @MainActor
 public final class ConnectionStore {
-    static let savedConfigKey = "dev.sahayaraj.gdb-ui.lastConnectionConfig"
+    static let savedConfigKey = "dev.sahayaraj.archer.lastConnectionConfig"
 
     public let registry: BackendRegistry
     /// The last config saved by a test or connect; seeds the connection form.
