@@ -6,8 +6,10 @@ A native **macOS 14+** graphical debugger frontend built with **SwiftUI + AppKit
 
 Built around a **pluggable `DebuggerBackend` architecture**:
 - **`BackendGDBMI3`** — Remote & cross-target GDB over **GDB/MI3** (tuned for **QEMU / OSDev / Kernel** `aarch64` & `x86_64` ELF stubs, `gdbserver`, OpenOCD, and SSH GDB).
+- **`BackendLLDB`** — Native macOS debugging of Mach-O `arm64` & `x86_64` executables through LLDB (via `lldb-dap`).
 - **`BackendMock`** — Built-in AArch64 & x86_64 kernel trace fixtures for instant UI ergonomics testing without launching QEMU. Only loaded when the app is started with `--mock` (e.g. `swift run Archer --mock`).
-- **Future Backends** — Clean Swift package boundary for adding `BackendLLDB` (local Apple Silicon macOS apps), `BackendDAP`, or `BackendRR` without touching the UI.
+
+New backends (e.g. other DAP adapters or `rr`) plug in behind the same protocol without touching the UI.
 
 ## Quick Start (macOS 14+ / Xcode 15.3+)
 
@@ -37,7 +39,37 @@ swift run DebuggerUITests    # a single suite
    - `Cmd+3` — **Low-Level / Reverse Engineering** (4-pane Disasm, Registers, Hex, Stack)
    - `Cmd+K` — **Command Palette** (jump to address/symbol, toggle modes, run QEMU `monitor` commands)
 
-## Documentation
-- [Roadmap & UI Ergonomics](docs/roadmap.md)
-- [Technical Architecture & Protocol Spec](docs/architecture.md)
-- [Debugger Features Research](docs/debugger_research.md)
+## Launch Scripts
+
+All scripts build the app first (set `NO_BUILD=1` to skip, `CONFIG=release` for a release build) and pass extra arguments through to the app. Run `scripts/run.sh --help` to list every launch option.
+
+| Script | What it does |
+| --- | --- |
+| `scripts/run.sh` | Build and launch Archer |
+| `scripts/run_gdb.sh [[host:]port]` | Connect to a GDB remote stub (QEMU `-s`, `gdbserver`, OpenOCD) over TCP |
+| `scripts/run_lldb.sh <program>` | Debug a local macOS executable under LLDB (`lldb-dap`) |
+| `scripts/run_mock.sh [arm\|x86\|<fixture-id>]` | Launch against the built-in mock backend |
+| `scripts/run_logged.sh` | Launch with backend wire-traffic logging (`--log-traffic`) |
+| `scripts/run_no_mock.sh` | Launch with only the real backends (drops `--mock`) |
+| `scripts/test.sh [filter]` | Run the unit test suites |
+| `scripts/package_app.sh [version]` | Build a release `dist/Archer.app` bundle |
+
+Examples:
+
+```bash
+scripts/run_gdb.sh 1234 --symbol-file-path build/kernel.elf --arch x86_64
+scripts/run_lldb.sh .build/debug/hello --executable-args "a b" --no-stop-on-entry
+scripts/run_mock.sh x86 --syntax att
+```
+
+## Project Layout
+
+| Module | Role |
+| --- | --- |
+| `Sources/DebuggerCore` | Backend protocol, immutable models, diff engine, branch analyzer: no UI and no GDB specifics |
+| `Sources/DebuggerUI` | SwiftUI shell plus AppKit (CoreText/CoreGraphics) high-density panes |
+| `Sources/BackendGDBMI3` | GDB/MI3 driver for QEMU, OSDev, embedded and remote/cross GDB targets |
+| `Sources/BackendLLDB` | LLDB driver over the Debug Adapter Protocol (`lldb-dap`) |
+| `Sources/BackendMock` | Deterministic mock backend with kernel fixtures |
+| `Sources/Archer` | App executable that wires the UI to the backends |
+| `Tests/` | Per-module test suites plus a lightweight local XCTest stand-in, since the Command Line Tools ship without XCTest |
