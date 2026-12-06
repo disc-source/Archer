@@ -4,6 +4,8 @@
 
 A native **macOS 14+** graphical debugger frontend built with **SwiftUI + AppKit**, designed with a **source-first** workflow that drops effortlessly into an **OllyDbg/x64dbg-style disassembly, register, and memory workspace**.
 
+![Archer debugging a Rust program under LLDB in the Hybrid perspective: source, mixed disassembly with flow arrows, registers, locals and a hex dump](screenshot.png)
+
 Built around a **pluggable `DebuggerBackend` architecture**:
 - **`BackendGDBMI3`** — Remote & cross-target GDB over **GDB/MI3** (tuned for **QEMU / OSDev / Kernel** `aarch64` & `x86_64` ELF stubs, `gdbserver`, OpenOCD, and SSH GDB).
 - **`BackendLLDB`** — Native macOS debugging of Mach-O `arm64` & `x86_64` executables through LLDB (via `lldb-dap`).
