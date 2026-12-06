@@ -6,7 +6,7 @@ A native **macOS 14+** graphical debugger frontend built with **SwiftUI + AppKit
 
 Built around a **pluggable `DebuggerBackend` architecture**:
 - **`BackendGDBMI3`** — Remote & cross-target GDB over **GDB/MI3** (tuned for **QEMU / OSDev / Kernel** `aarch64` & `x86_64` ELF stubs, `gdbserver`, OpenOCD, and SSH GDB).
-- **`BackendMock`** — Built-in AArch64 & x86_64 kernel trace fixtures for instant UI ergonomics testing without launching QEMU.
+- **`BackendMock`** — Built-in AArch64 & x86_64 kernel trace fixtures for instant UI ergonomics testing without launching QEMU. Only loaded when the app is started with `--mock` (e.g. `swift run GDBUIApp --mock`).
 - **Future Backends** — Clean Swift package boundary for adding `BackendLLDB` (local Apple Silicon macOS apps), `BackendDAP`, or `BackendRR` without touching the UI.
 
 ## Quick Start (macOS 14+ / Xcode 15.3+)

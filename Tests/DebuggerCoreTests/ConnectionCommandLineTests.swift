@@ -135,6 +135,15 @@ final class ConnectionCommandLineTests: XCTestCase {
         XCTAssertTrue(commandLine.usage().contains("--log-traffic"))
     }
 
+    func testMockIsALaunchOnlySwitch() throws {
+        XCTAssertFalse(try parse().enableMock)
+        let options = try parse("--mock", "--fixture", "x86")
+        XCTAssertTrue(options.enableMock)
+        XCTAssertEqual(options.settings.map(\.field.key), ["fixtureID"])
+        XCTAssertNil(options.apply(to: TargetConnectionConfig()).settings["enableMock"])
+        XCTAssertTrue(commandLine.usage().contains("--mock"))
+    }
+
     func testRegisteringAnExistingBackendReplacesItInPlace() {
         let registry = BackendRegistry()
         registry.register(descriptor("mock", []))

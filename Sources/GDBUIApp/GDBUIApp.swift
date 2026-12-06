@@ -18,23 +18,29 @@ struct GDBUIApp: App {
             NSApplication.shared.applicationIconImage = icon
         }
 
+        // The registry must be complete before the store restores the saved backend, so read
+        // `--mock` straight from the arguments rather than waiting for the full parse.
+        let includeMock = CommandLine.arguments.contains(ConnectionCommandLine.mockFlag)
         let registry = BackendRegistry()
-        Self.registerBackends(in: registry, logTraffic: false)
+        Self.registerBackends(in: registry, logTraffic: false, includeMock: includeMock)
 
         let debugStore = DebugStore(registry: registry, perspectives: Self.makePerspectives())
         let launch = LaunchArguments.resolve(CommandLine.arguments, registry: registry, base: debugStore.connection.config)
         debugStore.connection.use(launch.config)
         if launch.logTraffic {
-            Self.registerBackends(in: registry, logTraffic: true)
+            Self.registerBackends(in: registry, logTraffic: true, includeMock: includeMock)
         }
         self.autoConnectConfig = launch.autoConnect ? launch.config : nil
 
         _store = State(initialValue: debugStore)
     }
 
-    /// Registers every backend; `logTraffic` turns on their wire logs (`--log-traffic`).
-    private static func registerBackends(in registry: BackendRegistry, logTraffic: Bool) {
-        registry.register(MockBackend.descriptor)
+    /// Registers the backends; `logTraffic` turns on their wire logs (`--log-traffic`) and
+    /// `includeMock` adds the mock backend (`--mock`).
+    private static func registerBackends(in registry: BackendRegistry, logTraffic: Bool, includeMock: Bool) {
+        if includeMock {
+            registry.register(MockBackend.descriptor)
+        }
         registry.register(GDBMI3Backend.descriptor(logTraffic: logTraffic))
         registry.register(LLDBBackend.descriptor(logTraffic: logTraffic))
     }

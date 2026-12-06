@@ -6,7 +6,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-ARGS=(--backend mock)
+ARGS=(--mock --backend mock)
 
 if [[ $# -gt 0 && "${1}" != -* ]]; then
   case "${1}" in

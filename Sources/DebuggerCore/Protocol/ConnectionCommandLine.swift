@@ -16,6 +16,10 @@ public struct ConnectionCommandLine: Sendable {
     /// Launch-only switch (never saved): log the wire traffic between backends and gdb / lldb-dap.
     public static let logTrafficFlag = "--log-traffic"
 
+    /// Launch-only switch (never saved): register the mock backend. The app reads it before
+    /// building the backend registry; `parse` accepts it so it isn't an unknown option.
+    public static let mockFlag = "--mock"
+
     /// Target settings every backend accepts; a backend's own field of the same key (e.g. GDB's
     /// architecture list) takes its place.
     public static let sharedFields: [ConnectionField] = [
@@ -59,6 +63,8 @@ public struct ConnectionCommandLine: Sendable {
             let token = tokens[i]
             if token.raw == Self.logTrafficFlag {
                 options.logTraffic = true
+            } else if token.raw == Self.mockFlag {
+                options.enableMock = true
             } else if token.name == "-b" || token.name == "--backend" {
                 options.backendID = try backendID(named: try value(for: token))
             } else if token.name.hasPrefix("--") {
@@ -171,6 +177,7 @@ public struct ConnectionCommandLine: Sendable {
         sections.append(("General", [
             ("-b, --backend <id>", "Debugger backend: " + descriptors.map(\.id).joined(separator: ", ")),
             (Self.logTrafficFlag, "Log the wire traffic with gdb / lldb-dap to the console and stdout"),
+            (Self.mockFlag, "Add the mock backend (built-in kernel fixtures, no QEMU needed)"),
             ("-h, --help", "Show this help and exit"),
         ]))
         sections.append(("Target (every backend)", Self.sharedFields.map(Self.usageRow)))
@@ -247,14 +254,18 @@ public struct LaunchOptions: Equatable, Sendable {
     public var showHelp = false
     /// Log backend wire traffic (`--log-traffic`); off by default, applies to this launch only.
     public var logTraffic = false
+    /// Register the mock backend (`--mock`); off by default, applies to this launch only.
+    public var enableMock = false
     /// The backend to connect with at launch, if `--backend` was given.
     public var backendID: String?
     /// Settings in command-line order.
     public var settings: [LaunchSetting] = []
 
-    public init(showHelp: Bool = false, logTraffic: Bool = false, backendID: String? = nil, settings: [LaunchSetting] = []) {
+    public init(showHelp: Bool = false, logTraffic: Bool = false, enableMock: Bool = false,
+                backendID: String? = nil, settings: [LaunchSetting] = []) {
         self.showHelp = showHelp
         self.logTraffic = logTraffic
+        self.enableMock = enableMock
         self.backendID = backendID
         self.settings = settings
     }
