@@ -394,10 +394,11 @@ public actor GDBMI3Backend: DebuggerBackend {
             let mode = gdb.useExtendedRemote ? "extended-remote" : "remote"
             _ = try await runMI("-target-select \(mode) \(gdb.host):\(gdb.port)")
         case .sshRemote:
+            // host:port is resolved on the SSH machine. As over TCP, an unreachable stub fails the
+            // connect rather than leaving gdb attached to nothing; an empty host skips the stub.
             if !gdb.host.isEmpty && gdb.port > 0 {
-                // The session carries on without the remote target, debugging gdb's own host.
                 let mode = gdb.useExtendedRemote ? "extended-remote" : "remote"
-                await runTolerated("-target-select \(mode) \(gdb.host):\(gdb.port)", level: .error)
+                _ = try await runMI("-target-select \(mode) \(gdb.host):\(gdb.port)")
             }
         }
 
