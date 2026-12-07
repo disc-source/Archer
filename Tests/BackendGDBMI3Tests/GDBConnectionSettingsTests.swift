@@ -35,6 +35,7 @@ final class GDBConnectionSettingsTests: XCTestCase {
             "transport", "gdbBinaryPath", "sshTarget", "host", "port", "symbolFilePath", "workingDirectory",
             "architecture", "disassemblySyntax", "useExtendedRemote",
         ])
+        XCTAssertEqual(GDBConnectionSettings.Field.port.refresh, .remoteDetails)
         XCTAssertEqual(GDBConnectionSettings.Field.symbolFilePath.derives,
                        [.parentDirectory(into: TargetConnectionConfig.CommonKey.workingDirectory)])
         XCTAssertTrue(GDBConnectionSettings.Field.port.sharesRow)
@@ -43,5 +44,37 @@ final class GDBConnectionSettingsTests: XCTestCase {
         guard case .path(let spec) = GDBConnectionSettings.Field.gdbBinaryPath.kind else { return XCTFail("not a path") }
         XCTAssertNotNil(spec.detect)
         XCTAssertEqual(GDBMI3Backend.descriptor.connectionFields, GDBConnectionSettings.fields)
+    }
+
+    func testParseInfoProcFromGdbserver() {
+        let text = """
+        process 4242
+        cmdline = '/home/me/hello'
+        cwd = '/home/me'
+        exe = '/home/me/hello'
+
+        """
+        let parsed = GDBMI3Backend.parseInfoProc(text)
+        XCTAssertEqual(parsed.exe, "/home/me/hello")
+        XCTAssertEqual(parsed.cwd, "/home/me")
+    }
+
+    func testParseInfoProcHandlesTargetPrefixAndEmptyOutput() {
+        let parsed = GDBMI3Backend.parseInfoProc("exe = 'target:/usr/bin/x'\n")
+        XCTAssertEqual(parsed.exe, "/usr/bin/x")
+        XCTAssertNil(parsed.cwd)
+        // QEMU's gdbstub: no process information.
+        let qemu = GDBMI3Backend.parseInfoProc("No current process: you must name one.\n")
+        XCTAssertNil(qemu.exe)
+        XCTAssertNil(qemu.cwd)
+    }
+
+    func testParseInfoFiles() {
+        let text = """
+        Symbols from "target:/home/me/hello".
+        Remote target using gdb-specific protocol:
+        """
+        XCTAssertEqual(GDBMI3Backend.parseInfoFiles(text), "/home/me/hello")
+        XCTAssertNil(GDBMI3Backend.parseInfoFiles("Remote target using gdb-specific protocol:\n"))
     }
 }

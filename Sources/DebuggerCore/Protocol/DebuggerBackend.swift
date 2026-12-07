@@ -42,6 +42,9 @@ public protocol DebuggerBackend: Actor {
 
     // MARK: - Session & Target Lifecycle
     func testConnection(config: TargetConnectionConfig) async -> ConnectionTestResult
+    /// Reads settings (e.g. executable, working directory) from the target with a short-lived
+    /// probe that must leave the target as it found it. Never affects a live session.
+    func fetchConnectionDetails(config: TargetConnectionConfig) async -> ConnectionDetailsResult
     func connect(config: TargetConnectionConfig) async throws -> SessionInfo
     func disconnect(killTarget: Bool) async throws
     func loadSymbols(path: String, textOffset: Address?) async throws
@@ -96,6 +99,9 @@ public protocol DebuggerBackend: Actor {
 }
 
 public extension DebuggerBackend {
+    func fetchConnectionDetails(config: TargetConnectionConfig) async -> ConnectionDetailsResult {
+        .unsupported(displayName)
+    }
     func fetchVirtualSource(path: String) async -> String? { nil }
     func fetchSourceFiles() async throws -> [String] { [] }
     func fetchSymbols() async throws -> [SymbolInfo] {

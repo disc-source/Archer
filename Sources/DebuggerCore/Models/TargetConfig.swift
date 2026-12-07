@@ -157,6 +157,25 @@ public struct ConnectionTestResult: Sendable, Equatable {
     }
 }
 
+/// Settings read from a live target for the connection form, and a report of what was found.
+public struct ConnectionDetailsResult: Sendable, Equatable {
+    /// Values to write into the draft config, by field key.
+    public let updates: [String: ConnectionValue]
+    public let report: ConnectionTestResult
+
+    public init(updates: [String: ConnectionValue], report: ConnectionTestResult) {
+        self.updates = updates
+        self.report = report
+    }
+
+    public static func unsupported(_ backendName: String) -> ConnectionDetailsResult {
+        ConnectionDetailsResult(
+            updates: [:],
+            report: ConnectionTestResult(success: false, summary: "\(backendName) cannot fetch target details", checks: [])
+        )
+    }
+}
+
 public struct SessionInfo: Sendable, Equatable {
     public let backendID: String
     public let targetTitle: String

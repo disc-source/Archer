@@ -104,38 +104,15 @@ public actor GDBMI3Backend: DebuggerBackend {
             }
         }
 
-        let probe = MI3Transport(logTraffic: logTraffic)
-        let executable: String
-        let args: [String]
-        if gdb.transport == .sshRemote {
-            executable = "/usr/bin/ssh"
-            args = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", gdb.sshTarget, gdb.gdbBinaryPath, "--interpreter=mi3", "--quiet", "--nx"]
-        } else {
-            executable = gdb.gdbBinaryPath
-            args = ["--interpreter=mi3", "--quiet", "--nx"]
-        }
-
+        let probe: MI3Transport
         do {
-            try await probe.start(
-                executable: executable,
-                arguments: args,
-                workingDirectory: target.workingDirectory.isEmpty ? nil : target.workingDirectory
-            )
+            probe = try await startProbe(gdb: gdb, target: target)
         } catch {
             checks.append(ConnectionTestCheck(label: "GDB/MI3 Handshake", passed: false, detail: error.localizedDescription))
             return ConnectionTestResult(success: false, summary: "Failed to launch GDB", checks: checks)
         }
 
-        defer {
-            Task { await probe.stop() }
-        }
-
         do {
-            _ = try? await probe.send("-gdb-set pagination off")
-            _ = try? await probe.send("-gdb-set confirm off")
-            _ = try? await probe.send("-gdb-set debuginfod enabled off")
-            _ = try? await probe.send("-gdb-set remotetimeout 4")
-
             let verResp = try await probe.send("-gdb-version", captureConsole: true)
             let firstVerLine = verResp.capturedConsole
                 .components(separatedBy: .newlines)
@@ -146,12 +123,13 @@ public actor GDBMI3Backend: DebuggerBackend {
                 let archResp = try await probe.send("-gdb-set architecture \(target.architecture.rawValue)")
                 if archResp.isError {
                     checks.append(ConnectionTestCheck(label: "Architecture (\(target.architecture.displayName))", passed: false, detail: archResp.errorMessage))
+                    await closeProbe(probe)
                     return ConnectionTestResult(success: false, summary: "GDB does not support \(target.architecture.displayName)", checks: checks)
                 }
                 checks.append(ConnectionTestCheck(label: "Architecture", passed: true, detail: target.architecture.displayName))
             }
 
-            if gdb.transport == .remoteTCP || (gdb.transport == .sshRemote && !gdb.host.isEmpty && gdb.port > 0) {
+            if Self.probesRemote(gdb) {
                 let mode = gdb.useExtendedRemote ? "extended-remote" : "remote"
                 let targetResp = try await probe.send("-target-select \(mode) \(gdb.host):\(gdb.port)")
                 if targetResp.isError {
@@ -160,6 +138,7 @@ public actor GDBMI3Backend: DebuggerBackend {
                         passed: false,
                         detail: targetResp.errorMessage
                     ))
+                    await closeProbe(probe)
                     return ConnectionTestResult(success: false, summary: "Remote target unreachable", checks: checks)
                 }
 
@@ -169,18 +148,175 @@ public actor GDBMI3Backend: DebuggerBackend {
                     pcDetail += " (PC: \(addr))"
                 }
                 checks.append(ConnectionTestCheck(label: "Remote Target", passed: true, detail: pcDetail))
-                // Disconnect without detaching so QEMU / gdbserver stays paused at its current PC
-                let discResp = try? await probe.send("-target-disconnect")
-                if discResp == nil || discResp?.isError == true {
-                    _ = try? await probe.send("-target-detach")
-                }
             }
 
+            await closeProbe(probe)
             return ConnectionTestResult(success: true, summary: "Connection test succeeded", checks: checks)
         } catch {
+            await closeProbe(probe)
             checks.append(ConnectionTestCheck(label: "GDB/MI3 Probe", passed: false, detail: error.localizedDescription))
             return ConnectionTestResult(success: false, summary: "Connection test failed", checks: checks)
         }
+    }
+
+    /// Asks the stub for the target's executable and working directory (`info proc`), then
+    /// leaves with `-target-disconnect` so the target keeps its state: QEMU stays paused (a
+    /// detach would resume it). A `gdbserver --once` target still exits when the probe leaves.
+    public func fetchConnectionDetails(config target: TargetConnectionConfig) async -> ConnectionDetailsResult {
+        let gdb = GDBConnectionSettings(target)
+        var checks: [ConnectionTestCheck] = []
+        func failed(_ summary: String) -> ConnectionDetailsResult {
+            ConnectionDetailsResult(updates: [:], report: ConnectionTestResult(success: false, summary: summary, checks: checks))
+        }
+
+        guard Self.probesRemote(gdb), !gdb.host.trimmingCharacters(in: .whitespaces).isEmpty, gdb.port > 0 else {
+            checks.append(ConnectionTestCheck(label: "Remote Target", passed: false, detail: "Enter the stub's host and port."))
+            return failed("No remote target to query")
+        }
+
+        let probe: MI3Transport
+        do {
+            probe = try await startProbe(gdb: gdb, target: target)
+        } catch {
+            checks.append(ConnectionTestCheck(label: "GDB", passed: false, detail: error.localizedDescription))
+            return failed("Failed to launch GDB")
+        }
+
+        let address = "\(gdb.host):\(gdb.port)"
+        let mode = gdb.useExtendedRemote ? "extended-remote" : "remote"
+        var exe: String?
+        var cwd: String?
+        do {
+            let targetResp = try await probe.send("-target-select \(mode) \(address)")
+            if targetResp.isError {
+                await closeProbe(probe)
+                checks.append(ConnectionTestCheck(label: "Remote Target (\(address))", passed: false, detail: targetResp.errorMessage))
+                return failed("Remote target unreachable")
+            }
+            checks.append(ConnectionTestCheck(label: "Remote Target", passed: true, detail: "Connected via \(mode) to \(address); left with disconnect"))
+
+            if let resp = try? await probe.send("-interpreter-exec console \"info proc\"", captureConsole: true), !resp.isError {
+                (exe, cwd) = Self.parseInfoProc(resp.capturedConsole)
+            }
+            if exe == nil, let resp = try? await probe.send("-interpreter-exec console \"info files\"", captureConsole: true), !resp.isError {
+                exe = Self.parseInfoFiles(resp.capturedConsole)
+            }
+        } catch {
+            await closeProbe(probe)
+            checks.append(ConnectionTestCheck(label: "GDB/MI3 Probe", passed: false, detail: error.localizedDescription))
+            return failed("Fetching target details failed")
+        }
+        await closeProbe(probe)
+
+        if exe == nil && cwd == nil {
+            checks.append(ConnectionTestCheck(
+                label: "Target Details",
+                passed: true,
+                detail: "The stub reported no process information (normal for QEMU and bare-metal stubs)."
+            ))
+            return ConnectionDetailsResult(
+                updates: [:],
+                report: ConnectionTestResult(success: true, summary: "No target details available", checks: checks)
+            )
+        }
+
+        var updates: [String: ConnectionValue] = [:]
+        let fm = FileManager.default
+        func consider(_ path: String?, label: String, key: String, directory: Bool) {
+            guard let path else {
+                checks.append(ConnectionTestCheck(label: label, passed: false, detail: "Not reported by the stub"))
+                return
+            }
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue == directory {
+                updates[key] = .string(path)
+                checks.append(ConnectionTestCheck(label: label, passed: true, detail: path))
+            } else {
+                checks.append(ConnectionTestCheck(label: label, passed: false, detail: "\(path) (not found on this Mac, not applied)"))
+            }
+        }
+        consider(exe, label: "Executable → Symbol File", key: GDBConnectionSettings.Field.symbolFilePath.key, directory: false)
+        consider(cwd, label: "Working Directory", key: TargetConnectionConfig.CommonKey.workingDirectory, directory: true)
+
+        let summary = updates.isEmpty ? "Target details found, none usable on this Mac" : "Filled \(updates.count) setting(s) from the target"
+        return ConnectionDetailsResult(updates: updates, report: ConnectionTestResult(success: true, summary: summary, checks: checks))
+    }
+
+    // MARK: - Probe
+
+    /// Whether a probe should connect to host:port (always for TCP; for SSH only when set).
+    private static func probesRemote(_ gdb: GDBConnectionSettings) -> Bool {
+        gdb.transport == .remoteTCP || (gdb.transport == .sshRemote && !gdb.host.isEmpty && gdb.port > 0)
+    }
+
+    /// Starts a throwaway gdb (local or over SSH) for a test or details fetch.
+    private func startProbe(gdb: GDBConnectionSettings, target: TargetConnectionConfig) async throws -> MI3Transport {
+        let probe = MI3Transport(logTraffic: logTraffic)
+        let executable: String
+        let args: [String]
+        if gdb.transport == .sshRemote {
+            executable = "/usr/bin/ssh"
+            args = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", gdb.sshTarget, gdb.gdbBinaryPath, "--interpreter=mi3", "--quiet", "--nx"]
+        } else {
+            executable = gdb.gdbBinaryPath
+            args = ["--interpreter=mi3", "--quiet", "--nx"]
+        }
+        try await probe.start(
+            executable: executable,
+            arguments: args,
+            workingDirectory: target.workingDirectory.isEmpty ? nil : target.workingDirectory
+        )
+        _ = try? await probe.send("-gdb-set pagination off")
+        _ = try? await probe.send("-gdb-set confirm off")
+        _ = try? await probe.send("-gdb-set debuginfod enabled off")
+        _ = try? await probe.send("-gdb-set remotetimeout 4")
+        return probe
+    }
+
+    /// Leaves the target with `-target-disconnect` (no `D` packet, so QEMU stays paused and a
+    /// gdbserver inferior is kept) and stops gdb. Never detaches: detaching resumes QEMU.
+    private func closeProbe(_ probe: MI3Transport) async {
+        _ = try? await probe.send("-target-disconnect")
+        await probe.stop()
+    }
+
+    /// `exe = '/path'` and `cwd = '/path'` from `info proc`; a `target:` prefix is dropped.
+    static func parseInfoProc(_ text: String) -> (exe: String?, cwd: String?) {
+        var exe: String?
+        var cwd: String?
+        for line in text.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let value = quotedValue(trimmed, prefix: "exe = ") { exe = value }
+            if let value = quotedValue(trimmed, prefix: "cwd = ") { cwd = value }
+        }
+        return (exe, cwd)
+    }
+
+    /// The object file from `info files` (`Symbols from "/path".`); a `target:` prefix is dropped.
+    static func parseInfoFiles(_ text: String) -> String? {
+        for line in text.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("Symbols from \""),
+                  let close = trimmed.lastIndex(of: "\""),
+                  close > trimmed.index(trimmed.startIndex, offsetBy: 13) else { continue }
+            let start = trimmed.index(trimmed.startIndex, offsetBy: 14)
+            return stripTargetPrefix(String(trimmed[start..<close]))
+        }
+        return nil
+    }
+
+    private static func quotedValue(_ line: String, prefix: String) -> String? {
+        guard line.hasPrefix(prefix) else { return nil }
+        var value = String(line.dropFirst(prefix.count))
+        if value.count >= 2, let first = value.first, first == value.last, first == "'" || first == "\"" {
+            value = String(value.dropFirst().dropLast())
+        }
+        value = stripTargetPrefix(value)
+        return value.isEmpty ? nil : value
+    }
+
+    private static func stripTargetPrefix(_ path: String) -> String {
+        path.hasPrefix("target:") ? String(path.dropFirst("target:".count)) : path
     }
 
     public func connect(config target: TargetConnectionConfig) async throws -> SessionInfo {

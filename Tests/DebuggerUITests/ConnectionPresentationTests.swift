@@ -122,4 +122,22 @@ final class ConnectionPresentationTests: XCTestCase {
         // A field without rules leaves the config untouched.
         XCTAssertEqual(ConnectionConfigEditor.applyingDerivations(of: host, in: base, overwrite: true), base)
     }
+
+    func testApplyingFetchedUpdates() {
+        let config = ConnectionConfigEditor.applying(
+            ["symbolFilePath": .string("/k.elf"), TargetConnectionConfig.CommonKey.workingDirectory: .string("/w")],
+            to: TargetConnectionConfig(backendID: "gdb")
+        )
+        XCTAssertEqual(config["symbolFilePath"]?.string, "/k.elf")
+        XCTAssertEqual(config.workingDirectory, "/w")
+        XCTAssertEqual(config.backendID, "gdb")
+    }
+
+    func testDetailsFetchIsBlockedWhileConnectedOrFetching() {
+        XCTAssertTrue(ConnectionDetailsModel(status: .disconnected, isFetching: false, result: nil).canFetch)
+        XCTAssertFalse(ConnectionDetailsModel(status: .running, isFetching: false, result: nil).canFetch)
+        XCTAssertFalse(ConnectionDetailsModel(status: .disconnected, isFetching: true, result: nil).canFetch)
+        let model = ConnectionFormModel.make(descriptors: [], config: TargetConnectionConfig(), testResult: nil)
+        XCTAssertEqual(model.details, ConnectionDetailsModel())
+    }
 }

@@ -58,7 +58,8 @@ public struct GDBConnectionSettings: Equatable, Sendable {
             key: "host", label: "Remote Host", kind: .text, defaultValue: .string("127.0.0.1")
         )
         public static let port = ConnectionField(
-            key: "port", label: "Port", kind: .number, defaultValue: .int(1234), sharesRow: true
+            key: "port", label: "Port", kind: .number, defaultValue: .int(1234), sharesRow: true,
+            refresh: .remoteDetails
         )
         public static let symbolFilePath = ConnectionField(
             key: "symbolFilePath", label: "ELF Symbol File (optional)",

@@ -20,8 +20,10 @@ private actor ScriptedBackend: DebuggerBackend {
     private var symbolResult: Result<[SymbolInfo], BackendError> = .success([])
     private(set) var symbolCalls = 0
 
-    init(id: String = "scripted", delays: [Duration] = [], connectDelay: Duration = .zero, connectFails: Bool = false) {
+    init(id: String = "scripted", delays: [Duration] = [], connectDelay: Duration = .zero, connectFails: Bool = false,
+         details: ConnectionDetailsResult? = nil) {
         self.id = id
+        self.details = details
         self.delays = delays
         self.connectDelay = connectDelay
         self.connectFails = connectFails
@@ -35,6 +37,12 @@ private actor ScriptedBackend: DebuggerBackend {
     }
 
     private func delay(forCall n: Int) -> Duration { n < delays.count ? delays[n] : .zero }
+
+    private var details: ConnectionDetailsResult?
+
+    func fetchConnectionDetails(config: TargetConnectionConfig) async -> ConnectionDetailsResult {
+        details ?? .unsupported(displayName)
+    }
 
     func testConnection(config: TargetConnectionConfig) async -> ConnectionTestResult {
         ConnectionTestResult(success: true, summary: "", checks: [])
@@ -288,6 +296,36 @@ final class ConcurrencyTests: XCTestCase {
         XCTAssertEqual(store.sessionInfo?.backendID, "fast")
         XCTAssertTrue(store.status.isPaused, "\(store.status)")
         XCTAssertNotNil(store.backend)
+    }
+
+    @MainActor
+    func testFetchDetailsReportsAndReturnsUpdates() {
+        let report = ConnectionTestResult(success: true, summary: "Filled", checks: [])
+        let registry = BackendRegistry()
+        registry.register(BackendDescriptor(id: "detail", displayName: "Detail", subtitle: "", capabilities: []) {
+            ScriptedBackend(id: "detail",
+                            details: ConnectionDetailsResult(updates: ["symbolFilePath": .string("/k.elf")], report: report))
+        })
+        registry.register(BackendDescriptor(id: "plain", displayName: "Plain", subtitle: "", capabilities: []) {
+            ScriptedBackend(id: "plain")
+        })
+        let store = ConnectionStore(registry: registry, defaults: UserDefaults(suiteName: "archer-tests-\(UUID().uuidString)")!)
+
+        var updates: [String: ConnectionValue]?
+        Task { updates = await store.fetchDetails(TargetConnectionConfig(backendID: "detail")) }
+        spin { updates != nil }
+        XCTAssertEqual(updates, ["symbolFilePath": .string("/k.elf")])
+        XCTAssertEqual(store.lastDetailsResult, report)
+        XCTAssertFalse(store.isFetchingDetails)
+        // A draft edit clears the test result but keeps the details report.
+        store.clearTestResult()
+        XCTAssertEqual(store.lastDetailsResult, report)
+
+        updates = nil
+        Task { updates = await store.fetchDetails(TargetConnectionConfig(backendID: "plain")) }
+        spin { updates != nil }
+        XCTAssertEqual(updates, [:])
+        XCTAssertEqual(store.lastDetailsResult?.success, false)
     }
 
     @MainActor

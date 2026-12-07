@@ -13,6 +13,9 @@ public final class ConnectionStore {
     public private(set) var config: TargetConnectionConfig
     public private(set) var isTesting = false
     public private(set) var lastTestResult: ConnectionTestResult?
+    public private(set) var isFetchingDetails = false
+    /// Report of the last details fetch; kept when the draft changes (the fetch itself changes it).
+    public private(set) var lastDetailsResult: ConnectionTestResult?
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -69,6 +72,27 @@ public final class ConnectionStore {
             return
         }
         lastTestResult = await probeBackend.testConnection(config: config)
+    }
+
+    /// Reads settings from the target with a throwaway backend; never affects the live session.
+    /// Returns the values to write into the draft.
+    public func fetchDetails(_ config: TargetConnectionConfig) async -> [String: ConnectionValue] {
+        guard !isFetchingDetails else { return [:] }
+        isFetchingDetails = true
+        lastDetailsResult = nil
+        defer { isFetchingDetails = false }
+
+        guard let probeBackend = registry.makeBackend(id: config.backendID) else {
+            lastDetailsResult = ConnectionTestResult(success: false, summary: "Unknown backend '\(config.backendID)'", checks: [])
+            return [:]
+        }
+        let result = await probeBackend.fetchConnectionDetails(config: config)
+        lastDetailsResult = result.report
+        return result.updates
+    }
+
+    public func clearDetailsResult() {
+        lastDetailsResult = nil
     }
 
     public func clearTestResult() {

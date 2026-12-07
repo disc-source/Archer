@@ -48,6 +48,33 @@ public enum ConnectionConfigEditor {
         guard !field.derives.isEmpty else { return config }
         return ConnectionDerivation.apply(field.derives, path: config.string(field), to: config, overwrite: overwrite)
     }
+
+    /// Writes details fetched from the target into the draft.
+    public static func applying(_ updates: [String: ConnectionValue], to config: TargetConnectionConfig) -> TargetConnectionConfig {
+        var config = config
+        for (key, value) in updates {
+            config[key] = value
+        }
+        return config
+    }
+}
+
+/// State of the "fetch details from the target" refresh button and its report.
+public struct ConnectionDetailsModel: Equatable, Sendable {
+    public let isFetching: Bool
+    /// False while a session is live: stubs serve one client, so a probe would only hang.
+    public let canFetch: Bool
+    public let result: ConnectionTestResult?
+
+    public init(isFetching: Bool = false, canFetch: Bool = true, result: ConnectionTestResult? = nil) {
+        self.isFetching = isFetching
+        self.canFetch = canFetch
+        self.result = result
+    }
+
+    public init(status: SessionStatus, isFetching: Bool, result: ConnectionTestResult?) {
+        self.init(isFetching: isFetching, canFetch: !status.isConnected && !isFetching, result: result)
+    }
 }
 
 /// Settings fields laid out on one form row.
@@ -67,21 +94,35 @@ public struct ConnectionFormModel: Equatable, Sendable {
     /// The selected backend's visible settings; empty when it has none (or is unknown).
     public let rows: [ConnectionFieldRow]
     public let testResult: ConnectionTestResult?
+    public let details: ConnectionDetailsModel
 
-    public init(backends: [BackendCardModel], backendID: String, rows: [ConnectionFieldRow], testResult: ConnectionTestResult?) {
+    public init(
+        backends: [BackendCardModel],
+        backendID: String,
+        rows: [ConnectionFieldRow],
+        testResult: ConnectionTestResult?,
+        details: ConnectionDetailsModel = ConnectionDetailsModel()
+    ) {
         self.backends = backends
         self.backendID = backendID
         self.rows = rows
         self.testResult = testResult
+        self.details = details
     }
 
-    public static func make(descriptors: [BackendDescriptor], config: TargetConnectionConfig, testResult: ConnectionTestResult?) -> ConnectionFormModel {
+    public static func make(
+        descriptors: [BackendDescriptor],
+        config: TargetConnectionConfig,
+        testResult: ConnectionTestResult?,
+        details: ConnectionDetailsModel = ConnectionDetailsModel()
+    ) -> ConnectionFormModel {
         let fields = descriptors.first { $0.id == config.backendID }?.connectionFields ?? []
         return ConnectionFormModel(
             backends: BackendCardModel.make(descriptors: descriptors, selectedID: config.backendID),
             backendID: config.backendID,
             rows: rows(for: fields, config: config),
-            testResult: testResult
+            testResult: testResult,
+            details: details
         )
     }
 
@@ -132,6 +173,8 @@ public struct ConnectionControlsModel: Hashable, Sendable {
 /// User intents emitted by the startup page, the connection sheet, and the form.
 public enum ConnectionAction: Equatable, Sendable {
     case test(TargetConnectionConfig)
+    /// Ask the backend for settings read from the live target (the refresh button by host:port).
+    case fetchDetails(TargetConnectionConfig)
     case connect(TargetConnectionConfig)
     case disconnect
     case dismiss

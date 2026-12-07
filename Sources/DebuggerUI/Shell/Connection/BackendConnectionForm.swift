@@ -65,7 +65,10 @@ public struct BackendConnectionForm: View {
                 .onChange(of: config) { onAction(.clearTestResult) }
             }
 
-            // 3. Test Connection Diagnostic Card
+            // 3. Diagnostics: target details fetched by a refresh button, then Test Connection
+            if let details = model.details.result {
+                ConnectionTestResultCard(result: details)
+            }
             if let result = model.testResult {
                 ConnectionTestResultCard(result: result)
             }
@@ -100,6 +103,21 @@ public struct BackendConnectionForm: View {
             }
             .buttonStyle(.borderless)
             .help("Refresh the working directory and dSYM from this file")
+        case .remoteDetails:
+            if model.details.isFetching {
+                ProgressView().controlSize(.small)
+            } else {
+                Button {
+                    onAction(.fetchDetails(config))
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.borderless)
+                .disabled(!model.details.canFetch)
+                .help(model.details.canFetch
+                      ? "Ask the target for its executable and working directory. QEMU stays paused; a gdbserver started with --once exits when this probe disconnects."
+                      : "Disconnect the session first: the stub serves one debugger at a time")
+            }
         }
     }
 

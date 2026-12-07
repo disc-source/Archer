@@ -152,6 +152,8 @@ public enum ConnectionDerivation: Hashable, Sendable {
 public enum ConnectionRefresh: Hashable, Sendable {
     /// Re-run the field's `derives` rules, replacing values already set.
     case derivations
+    /// Ask the backend (`fetchConnectionDetails`) for details read from the live target.
+    case remoteDetails
 }
 
 /// Shows a field only while the setting `key` has one of `values`.
