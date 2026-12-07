@@ -1,4 +1,5 @@
 import Foundation
+import os
 import DebuggerCore
 
 /// Production LLDB backend (via `lldb-dap`) for native macOS Mach-O arm64 & x86_64 executables.
@@ -266,8 +267,11 @@ public actor LLDBBackend: DebuggerBackend {
         await waitForInitialized(timeoutSeconds: 4.0)
 
         // 3. DAP configurationDone
-        let cfgResp = try? await transport.sendRequest("configurationDone")
+        let cfgResp = await tolerate("configurationDone", level: .default) {
+            try await transport.sendRequest("configurationDone")
+        }
         if let cfgResp, !cfgResp.success {
+            ArcherLog.lldb.notice("configurationDone failed: \(cfgResp.errorMessage, privacy: .public)")
             eventContinuation.yield(.consoleOutput(.log, "configurationDone warning: \(cfgResp.errorMessage)\n"))
         }
 
@@ -282,11 +286,13 @@ public actor LLDBBackend: DebuggerBackend {
             _ = await waitForFirstStop(timeoutSeconds: 2.5)
         }
 
-        let threads = (try? await fetchThreads()) ?? []
+        let threads = await tolerate("Fetching the initial threads") { try await fetchThreads() } ?? []
         if let firstTid = threads.first.flatMap({ Int($0.id) }) {
             currentThreadID = firstTid
         }
-        let frames = (try? await fetchStackFrames(threadID: String(currentThreadID), range: 0..<1)) ?? []
+        let frames = await tolerate("Fetching the initial frame") {
+            try await fetchStackFrames(threadID: String(currentThreadID), range: 0..<1)
+        } ?? []
         let initialPC = frames.first?.address
 
         let title = (programPath as NSString).lastPathComponent + " (LLDB \(currentArch.displayName))"
@@ -297,15 +303,23 @@ public actor LLDBBackend: DebuggerBackend {
             initialPC: initialPC,
             isRemote: false
         )
+        ArcherLog.lldb.notice("Connected to \(title, privacy: .public)")
         eventContinuation.yield(.connected(info))
         return info
     }
 
     public func disconnect(killTarget: Bool) async throws {
+        ArcherLog.lldb.notice("Disconnecting (killTarget: \(killTarget))")
         if isConnected && !hasExited {
-            _ = try? await transport.sendRequest("disconnect", arguments: [
-                "terminateDebuggee": .bool(killTarget)
-            ], timeoutSeconds: 1.5)
+            // A failure here leaves the target running, or killed, against the user's choice.
+            let resp = await tolerate("disconnect", level: .error) {
+                try await transport.sendRequest("disconnect", arguments: [
+                    "terminateDebuggee": .bool(killTarget)
+                ], timeoutSeconds: 1.5)
+            }
+            if let resp, !resp.success {
+                ArcherLog.lldb.error("disconnect failed: \(resp.errorMessage, privacy: .public)")
+            }
         }
         eventPumpTask?.cancel()
         eventPumpTask = nil
@@ -474,7 +488,10 @@ public actor LLDBBackend: DebuggerBackend {
         } else if removed.instructionAddress != nil {
             try await syncInstructionBreakpoints()
         } else if removed.kind == .watchWrite || removed.kind == .watchRead || removed.kind == .watchAccess {
-            _ = try? await executeConsoleCommand("watchpoint delete \(id)")
+            // On failure the watchpoint stays armed in lldb.
+            await tolerate("watchpoint delete \(id)", level: .error) {
+                try await executeConsoleCommand("watchpoint delete \(id)")
+            }
         }
     }
 
@@ -604,9 +621,11 @@ public actor LLDBBackend: DebuggerBackend {
             let childRef = entry["variablesReference"]?.intValue ?? 0
             if childRef > 0 {
                 let bankName = (entry["name"]?.stringValue ?? "").lowercased()
-                let bankResp = try? await transport.sendRequest("variables", arguments: [
-                    "variablesReference": .int(childRef)
-                ])
+                let bankResp = await tolerate("Fetching register bank '\(bankName)'", level: .default) {
+                    try await transport.sendRequest("variables", arguments: [
+                        "variablesReference": .int(childRef)
+                    ])
+                }
                 guard let bankVars = bankResp?.body["variables"]?.arrayValue else { continue }
                 for reg in bankVars {
                     guard let rawName = reg["name"]?.stringValue, !rawName.isEmpty else { continue }
@@ -663,11 +682,15 @@ public actor LLDBBackend: DebuggerBackend {
             let basename = (path as NSString).lastPathComponent
             var resolvedAddr: Address? = nil
             if line > 1,
-               let out = try? await executeConsoleCommand("image lookup -f \"\(basename)\" -l \(line)") {
+               let out = await tolerate("image lookup -f \(basename) -l \(line)", {
+                   try await executeConsoleCommand("image lookup -f \"\(basename)\" -l \(line)")
+               }) {
                 resolvedAddr = Self.extractFirstHexAddress(from: out)
             }
             if resolvedAddr == nil,
-               let out = try? await executeConsoleCommand("source info -f \"\(basename)\"") {
+               let out = await tolerate("source info -f \(basename)", {
+                   try await executeConsoleCommand("source info -f \"\(basename)\"")
+               }) {
                 resolvedAddr = Self.extractFirstHexAddress(from: out)
             }
             guard let found = resolvedAddr else { return [] }
@@ -818,7 +841,9 @@ public actor LLDBBackend: DebuggerBackend {
     }
 
     public func fetchMemoryRegions() async throws -> [MemoryRegion] {
-        guard let output = try? await executeConsoleCommand("memory region --all") else { return [] }
+        guard let output = await tolerate("memory region --all", {
+            try await executeConsoleCommand("memory region --all")
+        }) else { return [] }
         return Self.parseLLDBMemoryRegions(output)
     }
 
@@ -850,9 +875,11 @@ public actor LLDBBackend: DebuggerBackend {
                   let ref = scope["variablesReference"]?.intValue, ref > 0
             else { continue }
 
-            if let varsResp = try? await transport.sendRequest("variables", arguments: [
-                "variablesReference": .int(ref)
-            ]), varsResp.success, let vars = varsResp.body["variables"]?.arrayValue {
+            if let varsResp = await tolerate("Fetching the '\(scopeName)' scope", level: .default, {
+                try await transport.sendRequest("variables", arguments: [
+                    "variablesReference": .int(ref)
+                ])
+            }), varsResp.success, let vars = varsResp.body["variables"]?.arrayValue {
                 for v in vars {
                     if let node = parseDAPVariable(v) {
                         nodes.append(node)
@@ -864,7 +891,10 @@ public actor LLDBBackend: DebuggerBackend {
     }
 
     public func createWatch(expression: String, frameIndex: Int) async throws -> VariableNode {
-        let dapFrameID = try? await resolveDAPFrameID(threadID: nil, frameIndex: frameIndex)
+        // Without a frame lldb evaluates in its default context, not the selected frame.
+        let dapFrameID = await tolerate("Resolving frame \(frameIndex)", level: .default) {
+            try await resolveDAPFrameID(threadID: nil, frameIndex: frameIndex)
+        } ?? nil
         var args: [String: DAPValue] = [
             "expression": .string(expression),
             "context": .string("watch")
@@ -907,7 +937,10 @@ public actor LLDBBackend: DebuggerBackend {
     }
 
     public func evaluateExpression(_ expr: String, frameIndex: Int) async throws -> EvalResult {
-        let dapFrameID = try? await resolveDAPFrameID(threadID: nil, frameIndex: frameIndex)
+        // Without a frame lldb evaluates in its default context, not the selected frame.
+        let dapFrameID = await tolerate("Resolving frame \(frameIndex)", level: .default) {
+            try await resolveDAPFrameID(threadID: nil, frameIndex: frameIndex)
+        } ?? nil
         var args: [String: DAPValue] = [
             "expression": .string(expr),
             "context": .string("hover")
@@ -984,6 +1017,23 @@ public actor LLDBBackend: DebuggerBackend {
         "supportsMemoryReferences": .bool(true),
         "supportsInvalidatedEvent": .bool(true)
     ]
+
+    /// Runs `body`, whose failure the caller tolerates: the error is logged at `level` on
+    /// `ArcherLog.lldb` (`.default` is notice, the warning level) and nil returned. Use it in
+    /// place of a silent `try?`.
+    @discardableResult
+    private func tolerate<T>(
+        _ operation: @autoclosure () -> String,
+        level: OSLogType = .debug,
+        _ body: () async throws -> T
+    ) async -> T? {
+        do {
+            return try await body()
+        } catch {
+            ArcherLog.lldb.tolerated(error, operation(), level: level)
+            return nil
+        }
+    }
 
     private func resolveDAPFrameID(threadID: String?, frameIndex: Int) async throws -> Int? {
         if let cached = frameIDByIndex[frameIndex] {
@@ -1204,11 +1254,13 @@ public actor LLDBBackend: DebuggerBackend {
         case "exited":
             hasExited = true
             let code = event.body["exitCode"]?.intValue ?? 0
+            ArcherLog.lldb.notice("Target exited with status \(code)")
             eventContinuation.yield(.consoleOutput(.log, "[Process exited with status \(code)]\n"))
             eventContinuation.yield(.stopped(StopInfo(reason: .exited)))
 
         case "terminated":
             let reason = event.body["reason"]?.stringValue ?? "Target terminated"
+            ArcherLog.lldb.notice("Session ended: \(reason, privacy: .public)")
             if let waiter = initializedWaiter {
                 initializedWaiter = nil
                 waiter.resume()
@@ -1244,6 +1296,7 @@ public actor LLDBBackend: DebuggerBackend {
 
     private func resumeInitializedWaiterIfNeeded() {
         if let waiter = initializedWaiter {
+            ArcherLog.lldb.notice("No 'initialized' event from lldb-dap in time; sending configurationDone anyway")
             initializedWaiter = nil
             waiter.resume()
         }

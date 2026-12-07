@@ -1,4 +1,5 @@
 import Foundation
+import os
 import DebuggerCore
 
 public struct MI3CommandResponse: Sendable {
@@ -28,6 +29,7 @@ public actor MI3Transport {
 
     private var rawStdoutContinuation: AsyncStream<Data>.Continuation?
     private var stdoutPumpTask: Task<Void, Never>?
+    private var stderrPumpTask: Task<Void, Never>?
 
     private var nextToken: UInt64 = 1
     private var activeToken: UInt64?
@@ -92,14 +94,23 @@ public actor MI3Transport {
             dataCont.yield(data)
         }
 
-        errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        // stderr chunks go through their own FIFO stream too: a Task per chunk could reorder them.
+        let (errStream, errCont) = AsyncStream<String>.makeStream(bufferingPolicy: .unbounded)
+        self.stderrPumpTask = Task { [weak self] in
+            for await text in errStream {
+                await self?.emitLog(text)
+            }
+        }
+
+        errPipe.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             guard !data.isEmpty else {
                 handle.readabilityHandler = nil
+                errCont.finish()
                 return
             }
             if let text = String(data: data, encoding: .utf8) {
-                Task { await self?.emitLog(text) }
+                errCont.yield(text)
             }
         }
 
@@ -112,10 +123,15 @@ public actor MI3Transport {
             try proc.run()
         } catch {
             dataCont.finish()
+            errCont.finish()
             stdoutPumpTask?.cancel()
             stdoutPumpTask = nil
+            stderrPumpTask?.cancel()
+            stderrPumpTask = nil
+            ArcherLog.gdb.error("Failed to launch \(executable, privacy: .public): \(error.localizedDescription, privacy: .public)")
             throw BackendError.launchFailed("\(executable): \(error.localizedDescription)")
         }
+        ArcherLog.gdb.notice("Launched \(executable, privacy: .public) \(arguments.joined(separator: " "), privacy: .public) (pid \(proc.processIdentifier))")
 
         self.process = proc
         self.stdinPipe = inPipe
@@ -167,6 +183,7 @@ public actor MI3Transport {
                     self.logWire(direction: ">>>", line: "\(token)\(command)")
                     try stdinPipe.fileHandleForWriting.write(contentsOf: data)
                 } catch {
+                    ArcherLog.gdb.error("Writing \(command, privacy: .public) to gdb failed: \(error.localizedDescription, privacy: .public)")
                     self.finishActiveCommand(throwing: BackendError.protocolError("Write failed: \(error.localizedDescription)"))
                 }
             } else {
@@ -186,6 +203,8 @@ public actor MI3Transport {
         rawStdoutContinuation = nil
         stdoutPumpTask?.cancel()
         stdoutPumpTask = nil
+        stderrPumpTask?.cancel()
+        stderrPumpTask = nil
 
         if let proc = process {
             proc.terminationHandler = nil
@@ -249,6 +268,7 @@ public actor MI3Transport {
 
     private func timeoutCommand(token: UInt64, command: String) {
         guard activeToken == token else { return }
+        ArcherLog.gdb.error("Timed out waiting for gdb to answer \(command, privacy: .public) (token \(token))")
         logWire(direction: "!!!", line: "Timed out waiting for token \(token): \(command)")
         finishActiveCommand(throwing: BackendError.commandFailed(
             command: command,
@@ -283,31 +303,37 @@ public actor MI3Transport {
         }
     }
 
+    /// Logs a wire line at `debug` on `ArcherLog.wire`, and with `--log-traffic` also to the
+    /// console and, in order, to stdout.
     private func logWire(direction: String, line: String) {
+        // The message is only built when debug logging is on, so this costs nothing otherwise.
+        ArcherLog.wire.debug("[MI3 \(direction, privacy: .public)] \(line, privacy: .public)")
         guard logTraffic else { return }
         let clean = line.trimmingCharacters(in: .newlines)
         guard !clean.isEmpty else { return }
         recordContinuation.yield(.logStream("\(MI3LogFormatter.tag(direction)) \(clean)\n"))
         let preview = clean.count > 4_000 ? String(clean.prefix(4_000)) + " … [truncated]" : clean
-        Task.detached(priority: .utility) {
-            let spans = MI3LogFormatter.formatWire(direction: direction, line: preview)
-            print(LogPrettyFormatter.renderANSI(spans))
-            fflush(stdout)
-        }
+        let timestamp = Date()
+        TerminalLogPrinter.print { MI3LogFormatter.formatWire(direction: direction, line: preview, timestamp: timestamp) }
     }
 
     private func emitLog(_ text: String) {
         let clean = text.trimmingCharacters(in: .newlines)
         guard !clean.isEmpty else { return }
+        ArcherLog.gdb.info("gdb stderr: \(clean, privacy: .public)")
         if logTraffic {
-            let spans = MI3LogFormatter.formatStderr(clean)
-            print(LogPrettyFormatter.renderANSI(spans))
-            fflush(stdout)
+            let timestamp = Date()
+            TerminalLogPrinter.print { MI3LogFormatter.formatStderr(clean, timestamp: timestamp) }
         }
         recordContinuation.yield(.logStream("\(MI3LogFormatter.stderrTag) \(clean)\n"))
     }
 
     private func handleTermination(status: Int32) {
+        if status == 0 {
+            ArcherLog.gdb.notice("gdb exited with status 0")
+        } else {
+            ArcherLog.gdb.error("gdb exited with status \(status)")
+        }
         failAllPending(with: BackendError.notConnected)
         recordContinuation.yield(.logStream("[gdb exited with status \(status)]\n"))
         recordContinuation.yield(.notifyAsync(token: nil, asyncClass: "gdb-exited", results: ["status": .string("\(status)")]))

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import DebuggerCore
 
 /// Production GDB/MI3 backend tailored for QEMU, OSDev, embedded, and remote/cross GDB targets.
@@ -150,7 +151,7 @@ public actor GDBMI3Backend: DebuggerBackend {
                 }
 
                 var pcDetail = "Connected via \(mode) to \(gdb.host):\(gdb.port)"
-                if let frameResp = try? await probe.send("-stack-list-frames 0 0"),
+                if let frameResp = await probeTolerated(probe, "-stack-list-frames 0 0"),
                    let addr = frameResp.results["stack"]?.namedListValue?.first?.1["addr"]?.stringValue {
                     pcDetail += " (PC: \(addr))"
                 }
@@ -202,10 +203,10 @@ public actor GDBMI3Backend: DebuggerBackend {
             }
             checks.append(ConnectionTestCheck(label: "Remote Target", passed: true, detail: "Connected via \(mode) to \(address); left with disconnect"))
 
-            if let resp = try? await probe.send("-interpreter-exec console \"info proc\"", captureConsole: true), !resp.isError {
+            if let resp = await probeTolerated(probe, "-interpreter-exec console \"info proc\"", captureConsole: true) {
                 (exe, cwd) = Self.parseInfoProc(resp.capturedConsole)
             }
-            if exe == nil, let resp = try? await probe.send("-interpreter-exec console \"info files\"", captureConsole: true), !resp.isError {
+            if exe == nil, let resp = await probeTolerated(probe, "-interpreter-exec console \"info files\"", captureConsole: true) {
                 exe = Self.parseInfoFiles(resp.capturedConsole)
             }
         } catch {
@@ -273,17 +274,30 @@ public actor GDBMI3Backend: DebuggerBackend {
             arguments: args,
             workingDirectory: target.effectiveWorkingDirectory
         )
-        _ = try? await probe.send("-gdb-set pagination off")
-        _ = try? await probe.send("-gdb-set confirm off")
-        _ = try? await probe.send("-gdb-set debuginfod enabled off")
-        _ = try? await probe.send("-gdb-set remotetimeout 4")
+        await probeTolerated(probe, "-gdb-set pagination off")
+        await probeTolerated(probe, "-gdb-set confirm off")
+        await probeTolerated(probe, "-gdb-set debuginfod enabled off")
+        await probeTolerated(probe, "-gdb-set remotetimeout 4")
         return probe
+    }
+
+    /// Sends `command` to a probe, whose failure the caller tolerates: a transport error or an
+    /// MI `^error` is logged at `debug` and nil returned.
+    @discardableResult
+    private func probeTolerated(_ probe: MI3Transport, _ command: String, captureConsole: Bool = false) async -> MI3CommandResponse? {
+        await tolerate(command) {
+            let resp = try await probe.send(command, captureConsole: captureConsole)
+            if resp.isError {
+                throw BackendError.commandFailed(command: command, message: resp.errorMessage)
+            }
+            return resp
+        }
     }
 
     /// Leaves the target with `-target-disconnect` (no `D` packet, so QEMU stays paused and a
     /// gdbserver inferior is kept) and stops gdb. Never detaches: detaching resumes QEMU.
     private func closeProbe(_ probe: MI3Transport) async {
-        _ = try? await probe.send("-target-disconnect")
+        await probeTolerated(probe, "-target-disconnect")
         await probe.stop()
     }
 
@@ -358,16 +372,17 @@ public actor GDBMI3Backend: DebuggerBackend {
         currentArch = target.architecture
 
         // Prevent GDB from hanging on interactive debuginfod prompts or pagination
-        _ = try? await runMI("-gdb-set pagination off")
-        _ = try? await runMI("-gdb-set confirm off")
-        _ = try? await runMI("-gdb-set debuginfod enabled off")
+        // (older gdbs have no debuginfod setting, hence tolerated).
+        await runTolerated("-gdb-set pagination off")
+        await runTolerated("-gdb-set confirm off")
+        await runTolerated("-gdb-set debuginfod enabled off")
 
         if target.architecture != .unknown {
-            _ = try? await runMI("-gdb-set architecture \(target.architecture.rawValue)")
+            await runTolerated("-gdb-set architecture \(target.architecture.rawValue)", level: .default)
         }
 
         if target.architecture == .x86_64 || target.architecture == .x86_32 || target.architecture == .x86_16 {
-            _ = try? await runMI("-gdb-set disassembly-flavor \(target.disassemblySyntax.rawValue)")
+            await runTolerated("-gdb-set disassembly-flavor \(target.disassemblySyntax.rawValue)", level: .default)
         }
 
         if !gdb.symbolFilePath.isEmpty {
@@ -380,14 +395,17 @@ public actor GDBMI3Backend: DebuggerBackend {
             _ = try await runMI("-target-select \(mode) \(gdb.host):\(gdb.port)")
         case .sshRemote:
             if !gdb.host.isEmpty && gdb.port > 0 {
+                // The session carries on without the remote target, debugging gdb's own host.
                 let mode = gdb.useExtendedRemote ? "extended-remote" : "remote"
-                _ = try? await runMI("-target-select \(mode) \(gdb.host):\(gdb.port)")
+                await runTolerated("-target-select \(mode) \(gdb.host):\(gdb.port)", level: .error)
             }
         }
 
         try await refreshRegisterNames()
 
-        let frames = (try? await fetchStackFrames(threadID: nil, range: 0..<1)) ?? []
+        let frames = await tolerate("Fetching the initial frame") {
+            try await fetchStackFrames(threadID: nil, range: 0..<1)
+        } ?? []
         let initialPC = frames.first?.address
         let title: String
         if !gdb.symbolFilePath.isEmpty {
@@ -403,21 +421,24 @@ public actor GDBMI3Backend: DebuggerBackend {
             initialPC: initialPC,
             isRemote: true
         )
+        ArcherLog.gdb.notice("Connected to \(title, privacy: .public) (\(self.currentArch.displayName, privacy: .public))")
         eventContinuation.yield(.connected(info))
         return info
     }
 
     public func disconnect(killTarget: Bool) async throws {
+        ArcherLog.gdb.notice("Disconnecting (killTarget: \(killTarget))")
         if isConnected && !hasExited {
+            // Failures here leave the target running, or killed, against the user's choice.
             if killTarget {
-                _ = try? await runMI("-interpreter-exec console \"kill\"", timeoutSeconds: 1.5)
+                await runTolerated("-interpreter-exec console \"kill\"", level: .error, timeoutSeconds: 1.5)
             } else if isRemoteSession {
                 // Use -target-disconnect so remote targets (QEMU) remain paused instead of resuming
-                if (try? await runMI("-target-disconnect", timeoutSeconds: 1.5)) == nil {
-                    _ = try? await runMI("-target-detach", timeoutSeconds: 1.5)
+                if await runTolerated("-target-disconnect", level: .default, timeoutSeconds: 1.5) == nil {
+                    await runTolerated("-target-detach", level: .error, timeoutSeconds: 1.5)
                 }
             } else {
-                _ = try? await runMI("-target-detach", timeoutSeconds: 1.5)
+                await runTolerated("-target-detach", level: .error, timeoutSeconds: 1.5)
             }
         }
         readerTask?.cancel()
@@ -450,7 +471,7 @@ public actor GDBMI3Backend: DebuggerBackend {
     }
 
     public func setDisassemblySyntax(_ syntax: DisassemblySyntax) async throws {
-        _ = try? await runMI("-gdb-set disassembly-flavor \(syntax.rawValue)")
+        await runTolerated("-gdb-set disassembly-flavor \(syntax.rawValue)", level: .default)
     }
 
     // MARK: - Execution Control
@@ -461,7 +482,8 @@ public actor GDBMI3Backend: DebuggerBackend {
 
     public func interrupt() async throws {
         await transport.sendInterruptSignal()
-        _ = try? await runMI("-exec-interrupt")
+        // Often fails with "already stopped" once the signal has done the job.
+        await runTolerated("-exec-interrupt")
     }
 
     public func stepOver(granularity: StepGranularity) async throws {
@@ -535,7 +557,11 @@ public actor GDBMI3Backend: DebuggerBackend {
             var bp = parseBreakpointTuple(bkptTuple, overrideKind: spec.kind, logMessage: spec.logMessage)
             if spec.kind == .logpoint, let msg = spec.logMessage {
                 let escaped = escapeMI(msg)
-                _ = try? await runMI("-break-commands \(bp.id) \"printf \\\"\(escaped)\\\\n\\\"\" \"continue\"")
+                let commands = "-break-commands \(bp.id) \"printf \\\"\(escaped)\\\\n\\\"\" \"continue\""
+                if await runTolerated(commands, level: .error) == nil {
+                    // Without its commands the logpoint is a plain breakpoint and stops the target.
+                    eventContinuation.yield(.consoleOutput(.log, "[Logpoint \(bp.id) could not attach its message; it will stop like a breakpoint]\n"))
+                }
                 bp.logMessage = msg
             }
             return bp
@@ -667,20 +693,28 @@ public actor GDBMI3Backend: DebuggerBackend {
                 : addr
             let end = Address(addr.rawValue &+ after)
 
-            if let items = try? await queryDisassembly(start: start, end: end, mode: mode, miMode: 5), !items.isEmpty {
+            if let items = await tolerate("Disassembling \(start.shortHex)-\(end.shortHex) with source", {
+                try await queryDisassembly(start: start, end: end, mode: mode, miMode: 5)
+            }), !items.isEmpty {
                 return items
             }
             if start != addr,
-               let items = try? await queryDisassembly(start: addr, end: end, mode: mode, miMode: 5), !items.isEmpty {
+               let items = await tolerate("Disassembling \(addr.shortHex)-\(end.shortHex) with source", {
+                   try await queryDisassembly(start: addr, end: end, mode: mode, miMode: 5)
+               }), !items.isEmpty {
                 return items
             }
-            if let items = try? await queryDisassembly(start: addr, end: end, mode: mode, miMode: 2), !items.isEmpty {
+            if let items = await tolerate("Disassembling \(addr.shortHex)-\(end.shortHex)", {
+                try await queryDisassembly(start: addr, end: end, mode: mode, miMode: 2)
+            }), !items.isEmpty {
                 return items
             }
             return try await queryDisassembly(start: addr, end: Address(addr.rawValue &+ 64), mode: mode, miMode: 2)
 
         case .addressRange(let start, let end):
-            if let items = try? await queryDisassembly(start: start, end: end, mode: mode, miMode: 5), !items.isEmpty {
+            if let items = await tolerate("Disassembling \(start.shortHex)-\(end.shortHex) with source", {
+                try await queryDisassembly(start: start, end: end, mode: mode, miMode: 5)
+            }), !items.isEmpty {
                 return items
             }
             return try await queryDisassembly(start: start, end: end, mode: mode, miMode: 2)
@@ -690,11 +724,11 @@ public actor GDBMI3Backend: DebuggerBackend {
             var tried = Set<String>()
             for candidate in candidates where tried.insert(candidate).inserted {
                 let escaped = escapeMI(candidate)
-                if let resp = try? await runMI("-data-disassemble -f \"\(escaped)\" -l \(max(1, line)) -n \(limit) -- 5") {
+                if let resp = await runTolerated("-data-disassemble -f \"\(escaped)\" -l \(max(1, line)) -n \(limit) -- 5") {
                     let items = parseDisassemblyResponse(resp, mode: mode)
                     if !items.isEmpty { return items }
                 }
-                if let resp = try? await runMI("-data-disassemble -f \"\(escaped)\" -l \(max(1, line)) -n \(limit) -- 2") {
+                if let resp = await runTolerated("-data-disassemble -f \"\(escaped)\" -l \(max(1, line)) -n \(limit) -- 2") {
                     let items = parseDisassemblyResponse(resp, mode: mode)
                     if !items.isEmpty { return items }
                 }
@@ -781,17 +815,17 @@ public actor GDBMI3Backend: DebuggerBackend {
         var regions: [MemoryRegion] = []
 
         // 1. Live OS virtual memory mappings (Linux / gdbserver)
-        if let procMaps = try? await executeConsoleCommand("info proc mappings") {
+        if let procMaps = await tolerate("info proc mappings", { try await executeConsoleCommand("info proc mappings") }) {
             regions.append(contentsOf: Self.parseInfoProcMappings(procMaps))
         }
 
         // 2. QEMU MMU page tables (bare-metal / OSDev kernels)
-        if let qemuMem = try? await executeMonitorCommand("info mem") {
+        if let qemuMem = await tolerate("monitor info mem", { try await executeMonitorCommand("info mem") }) {
             regions.append(contentsOf: Self.parseQEMUInfoMem(qemuMem))
         }
 
         // 3. ELF / Target sections (always works even before MMU or on bare-metal ELFs)
-        if regions.isEmpty, let infoFiles = try? await executeConsoleCommand("info files") {
+        if regions.isEmpty, let infoFiles = await tolerate("info files", { try await executeConsoleCommand("info files") }) {
             regions.append(contentsOf: Self.parseInfoFilesRegions(infoFiles))
         }
 
@@ -880,7 +914,8 @@ public actor GDBMI3Backend: DebuggerBackend {
             return "--thread \(tid) --frame \(frameIndex) "
         }
         if frameIndex > 0 {
-            _ = try? await runMI("-stack-select-frame \(frameIndex)")
+            // On failure the query that follows reads the wrong frame.
+            await runTolerated("-stack-select-frame \(frameIndex)", level: .error)
         }
         return ""
     }
@@ -911,6 +946,32 @@ public actor GDBMI3Backend: DebuggerBackend {
             throw BackendError.commandFailed(command: command, message: resp.errorMessage)
         }
         return resp
+    }
+
+    /// Runs `command`, whose failure the caller tolerates: the error is logged at `level` on
+    /// `ArcherLog.gdb` (`.default` is notice, the warning level) and nil returned.
+    @discardableResult
+    private func runTolerated(
+        _ command: String,
+        level: OSLogType = .debug,
+        timeoutSeconds: Double = 15.0
+    ) async -> MI3CommandResponse? {
+        await tolerate(command, level: level) { try await runMI(command, timeoutSeconds: timeoutSeconds) }
+    }
+
+    /// Runs `body`, whose failure the caller tolerates: the error is logged at `level` on
+    /// `ArcherLog.gdb` and nil returned. Use it in place of a silent `try?`.
+    private func tolerate<T>(
+        _ operation: @autoclosure () -> String,
+        level: OSLogType = .debug,
+        _ body: () async throws -> T
+    ) async -> T? {
+        do {
+            return try await body()
+        } catch {
+            ArcherLog.gdb.tolerated(error, operation(), level: level)
+            return nil
+        }
     }
 
     private func refreshRegisterNames() async throws {
@@ -958,6 +1019,7 @@ public actor GDBMI3Backend: DebuggerBackend {
                     eventContinuation.yield(.stopped(StopInfo(reason: .exited)))
                 }
             } else if asyncClass == "gdb-exited" {
+                ArcherLog.gdb.notice("Session ended: gdb exited with status \(results["status"]?.stringValue ?? "?", privacy: .public)")
                 isConnected = false
                 if !hasExited {
                     let status = results["status"]?.stringValue ?? "?"
@@ -1110,7 +1172,7 @@ public actor GDBMI3Backend: DebuggerBackend {
     /// Fallback for SSH/remote GDB sessions where source exists on the GDB host but not locally on macOS.
     public func fetchVirtualSource(path: String) async -> String? {
         guard isConnected, !path.isEmpty else { return nil }
-        guard let output = try? await executeConsoleCommand("list \(path):1,5000"),
+        guard let output = await tolerate("Listing \(path) through gdb", { try await executeConsoleCommand("list \(path):1,5000") }),
               !output.isEmpty,
               !output.contains("No such file or directory"),
               !output.contains("No source file named")
@@ -1233,9 +1295,10 @@ public actor GDBMI3Backend: DebuggerBackend {
         let resp = try await runMI("-interpreter-exec console \"\(escaped)\"", captureConsole: true, timeoutSeconds: 60)
         let symbols = GDBSymbolTable.parseMaintMsymbols(resp.capturedConsole)
         guard !symbols.isEmpty else { return [] }
-        let functions = (try? await runMI("-symbol-info-functions", timeoutSeconds: 30))
+        // GDB 10+ only; older gdbs give symbols without source locations.
+        let functions = await runTolerated("-symbol-info-functions", timeoutSeconds: 30)
             .map { GDBSymbolTable.parseDebugLocations($0.results) } ?? [:]
-        let variables = (try? await runMI("-symbol-info-variables", timeoutSeconds: 30))
+        let variables = await runTolerated("-symbol-info-variables", timeoutSeconds: 30)
             .map { GDBSymbolTable.parseDebugLocations($0.results) } ?? [:]
         return GDBSymbolTable.mergeDebugLocations(functions: functions, variables: variables, into: symbols)
     }

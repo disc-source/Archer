@@ -63,6 +63,22 @@ scripts/run_lldb.sh .build/debug/hello --executable-args "a b" --no-stop-on-entr
 scripts/run_mock.sh x86 --syntax att
 ```
 
+## Logging
+
+Archer logs to macOS unified logging under the subsystem `dev.sahayaraj.archer`, with the categories `gdb`, `lldb` and `wire` (every message sent to or received from gdb / lldb-dap). By default only `notice` and `error` messages are kept: session lifecycle, degraded behavior and failures. `info` (debugger stderr) and `debug` (tolerated failures, wire traffic) cost almost nothing until turned on.
+
+```bash
+# Watch everything, debug included (Console.app works too; the full path dodges zsh's own `log` builtin):
+/usr/bin/log stream --level debug --predicate 'subsystem == "dev.sahayaraj.archer"'
+
+# Choose what is kept (needs sudo; add --category gdb|lldb|wire for one channel):
+sudo /usr/bin/log config --subsystem dev.sahayaraj.archer --mode level:debug   # or level:info
+sudo /usr/bin/log config --subsystem dev.sahayaraj.archer --mode level:off     # disable
+sudo /usr/bin/log config --subsystem dev.sahayaraj.archer --reset              # back to defaults
+```
+
+`--log-traffic` (or `scripts/run_logged.sh`) is separate: it shows the wire traffic, pretty-printed, in the console and on stdout.
+
 ## Project Layout
 
 | Module | Role |

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import DebuggerCore
 
 /// Sendable JSON AST for Debug Adapter Protocol (DAP) payloads.
@@ -121,6 +122,7 @@ public actor DAPTransport {
 
     private var rawStdoutContinuation: AsyncStream<Data>.Continuation?
     private var stdoutPumpTask: Task<Void, Never>?
+    private var stderrPumpTask: Task<Void, Never>?
     private var buffer = Data()
 
     private var nextSeq: Int = 1
@@ -178,14 +180,23 @@ public actor DAPTransport {
             dataCont.yield(data)
         }
 
-        errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        // stderr chunks go through their own FIFO stream too: a Task per chunk could reorder them.
+        let (errStream, errCont) = AsyncStream<String>.makeStream(bufferingPolicy: .unbounded)
+        self.stderrPumpTask = Task { [weak self] in
+            for await text in errStream {
+                await self?.emitStderr(text)
+            }
+        }
+
+        errPipe.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             guard !data.isEmpty else {
                 handle.readabilityHandler = nil
+                errCont.finish()
                 return
             }
             if let text = String(data: data, encoding: .utf8) {
-                Task { await self?.emitStderr(text) }
+                errCont.yield(text)
             }
         }
 
@@ -198,10 +209,15 @@ public actor DAPTransport {
             try proc.run()
         } catch {
             dataCont.finish()
+            errCont.finish()
             stdoutPumpTask?.cancel()
             stdoutPumpTask = nil
+            stderrPumpTask?.cancel()
+            stderrPumpTask = nil
+            ArcherLog.lldb.error("Failed to launch \(executable, privacy: .public): \(error.localizedDescription, privacy: .public)")
             throw BackendError.launchFailed("\(executable): \(error.localizedDescription)")
         }
+        ArcherLog.lldb.notice("Launched \(executable, privacy: .public) \(arguments.joined(separator: " "), privacy: .public) (pid \(proc.processIdentifier))")
 
         self.process = proc
         self.stdinPipe = inPipe
@@ -250,6 +266,7 @@ public actor DAPTransport {
             do {
                 try stdinPipe.fileHandleForWriting.write(contentsOf: wire)
             } catch {
+                ArcherLog.lldb.error("Writing DAP '\(command, privacy: .public)' (seq \(seq)) failed: \(error.localizedDescription, privacy: .public)")
                 if let cont = pendingRequests.removeValue(forKey: seq) {
                     cont.resume(throwing: BackendError.protocolError("DAP write failed: \(error.localizedDescription)"))
                 }
@@ -264,6 +281,8 @@ public actor DAPTransport {
         rawStdoutContinuation = nil
         stdoutPumpTask?.cancel()
         stdoutPumpTask = nil
+        stderrPumpTask?.cancel()
+        stderrPumpTask = nil
 
         if let proc = process {
             proc.terminationHandler = nil
@@ -294,6 +313,7 @@ public actor DAPTransport {
             }
             let headerData = buffer.subdata(in: buffer.startIndex..<headerRange.lowerBound)
             guard let headerStr = String(data: headerData, encoding: .utf8) else {
+                ArcherLog.lldb.error("Dropped a DAP message whose header isn't UTF-8")
                 buffer.removeSubrange(buffer.startIndex..<headerRange.upperBound)
                 continue
             }
@@ -307,6 +327,7 @@ public actor DAPTransport {
             }
 
             guard let length = contentLength, length >= 0 else {
+                ArcherLog.lldb.error("Dropped a DAP message with no usable Content-Length: \(headerStr, privacy: .public)")
                 buffer.removeSubrange(buffer.startIndex..<headerRange.upperBound)
                 continue
             }
@@ -327,7 +348,10 @@ public actor DAPTransport {
             guard let rawObj = try? JSONSerialization.jsonObject(with: bodyData, options: []),
                   let dict = DAPValue.from(jsonObject: rawObj).objectValue,
                   let msgType = dict["type"]?.stringValue
-            else { continue }
+            else {
+                ArcherLog.lldb.error("Dropped a DAP message that isn't a JSON object with a type (\(length) bytes)")
+                continue
+            }
 
             dispatch(type: msgType, message: dict)
         }
@@ -350,6 +374,8 @@ public actor DAPTransport {
             )
             if let cont = pendingRequests.removeValue(forKey: reqSeq) {
                 cont.resume(returning: response)
+            } else {
+                ArcherLog.lldb.debug("Ignored a DAP '\(command, privacy: .public)' response for seq \(reqSeq), which nothing waits for (timed out?)")
             }
 
         case "event":
@@ -364,6 +390,7 @@ public actor DAPTransport {
 
     private func timeoutRequest(seq: Int, command: String) {
         guard let cont = pendingRequests.removeValue(forKey: seq) else { return }
+        ArcherLog.lldb.error("Timed out waiting for lldb-dap to answer '\(command, privacy: .public)' (seq \(seq))")
         logWire(direction: "!!!", payload: "Timed out waiting for DAP '\(command)' (seq \(seq))")
         cont.resume(throwing: BackendError.commandFailed(
             command: command,
@@ -371,7 +398,11 @@ public actor DAPTransport {
         ))
     }
 
+    /// Logs a wire message at `debug` on `ArcherLog.wire`, and with `--log-traffic` also to
+    /// the console and, in order, to stdout.
     private func logWire(direction: String, payload: String) {
+        // The message is only built when debug logging is on, so this costs nothing otherwise.
+        ArcherLog.wire.debug("[DAP \(direction, privacy: .public)] \(payload, privacy: .public)")
         guard logTraffic else { return }
         let clean = payload.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
@@ -380,20 +411,17 @@ public actor DAPTransport {
             "output": .string("\(DAPLogFormatter.tag(direction)) \(clean)\n")
         ]))
         let preview = clean.count > 4_000 ? String(clean.prefix(4_000)) + " … [truncated]" : clean
-        Task.detached(priority: .utility) {
-            let spans = DAPLogFormatter.formatWire(direction: direction, payload: preview)
-            print(LogPrettyFormatter.renderANSI(spans))
-            fflush(stdout)
-        }
+        let timestamp = Date()
+        TerminalLogPrinter.print { DAPLogFormatter.formatWire(direction: direction, payload: preview, timestamp: timestamp) }
     }
 
     private func emitStderr(_ text: String) {
         let clean = text.trimmingCharacters(in: .newlines)
         guard !clean.isEmpty else { return }
+        ArcherLog.lldb.info("lldb-dap stderr: \(clean, privacy: .public)")
         if logTraffic {
-            let spans = DAPLogFormatter.formatStderr(clean)
-            print(LogPrettyFormatter.renderANSI(spans))
-            fflush(stdout)
+            let timestamp = Date()
+            TerminalLogPrinter.print { DAPLogFormatter.formatStderr(clean, timestamp: timestamp) }
         }
         eventContinuation.yield(DAPEvent(event: "output", body: [
             "category": .string("stderr"),
@@ -402,6 +430,11 @@ public actor DAPTransport {
     }
 
     private func handleTermination(status: Int32) {
+        if status == 0 {
+            ArcherLog.lldb.notice("lldb-dap exited with status 0")
+        } else {
+            ArcherLog.lldb.error("lldb-dap exited with status \(status)")
+        }
         failAllPending(with: BackendError.notConnected)
         eventContinuation.yield(DAPEvent(event: "terminated", body: [
             "reason": .string("lldb-dap exited with status \(status)")
