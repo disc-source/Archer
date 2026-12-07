@@ -13,7 +13,8 @@ public actor LLDBBackend: DebuggerBackend {
         .registerWrite,
         .setNextStatement,
         .rawConsole,
-        .symbolTable
+        .symbolTable,
+        .debugSymbolLoading
     ]
 
     public nonisolated let events: AsyncStream<DebugEvent>
@@ -65,7 +66,8 @@ public actor LLDBBackend: DebuggerBackend {
             subtitle: "Debug local Apple Silicon / Intel macOS Mach-O executables via lldb-dap",
             capabilities: [
                 .hardwareBreakpoints, .hardwareWatchpoints, .mixedDisassembly,
-                .memoryWrite, .registerWrite, .setNextStatement, .rawConsole, .symbolTable
+                .memoryWrite, .registerWrite, .setNextStatement, .rawConsole, .symbolTable,
+                .debugSymbolLoading
             ],
             iconName: "apple.terminal",
             connectionFields: LLDBConnectionSettings.fields,
@@ -127,20 +129,16 @@ public actor LLDBBackend: DebuggerBackend {
             ))
             return ConnectionTestResult(success: false, summary: "File is not executable", checks: checks)
         }
-
-        if let machInfo = Self.inspectMachO(atPath: programPath) {
+        if !lldb.dsymPath.isEmpty {
+            let exists = fm.fileExists(atPath: lldb.dsymPath)
             checks.append(ConnectionTestCheck(
-                label: "Mach-O Executable",
-                passed: true,
-                detail: "\(programPath) (\(machInfo.summary))"
+                label: "dSYM Bundle",
+                passed: exists,
+                detail: exists ? lldb.dsymPath : "File not found: \(lldb.dsymPath)"
             ))
-        } else {
-            checks.append(ConnectionTestCheck(
-                label: "Mach-O Executable",
-                passed: false,
-                detail: "File does not have a Mach-O header: \(programPath)"
-            ))
-            return ConnectionTestResult(success: false, summary: "Not a Mach-O binary", checks: checks)
+            if !exists {
+                return ConnectionTestResult(success: false, summary: "dSYM not found", checks: checks)
+            }
         }
 
         let probe = DAPTransport(logTraffic: logTraffic)
@@ -229,6 +227,13 @@ public actor LLDBBackend: DebuggerBackend {
         if !cwd.isEmpty {
             launchArgs["cwd"] = .string(cwd)
         }
+        if !lldb.dsymPath.isEmpty {
+            guard FileManager.default.fileExists(atPath: lldb.dsymPath) else {
+                throw BackendError.launchFailed("dSYM not found: '\(lldb.dsymPath)'")
+            }
+            // Runs once the target exists and before the process starts, so breakpoints resolve against it.
+            launchArgs["preRunCommands"] = .array([.string(Self.addSymbolsCommand(path: lldb.dsymPath))])
+        }
 
         let launchTask = Task<DAPResponse, Error> {
             try await self.transport.sendRequest("launch", arguments: launchArgs, timeoutSeconds: 20.0)
@@ -291,13 +296,13 @@ public actor LLDBBackend: DebuggerBackend {
     }
 
     public func loadSymbols(path: String, textOffset: Address?) async throws {
-        let cmd: String
+        _ = try await executeConsoleCommand(Self.addSymbolsCommand(path: path))
         if let offset = textOffset {
-            cmd = "target symbols add \"\(path)\" && target modules load --file \"\(path)\" __TEXT \(offset.shortHex)"
-        } else {
-            cmd = "target symbols add \"\(path)\""
+            let module = Self.moduleName(forSymbolFile: path)
+            _ = try await executeConsoleCommand(
+                "target modules load --file \"\(Self.quoted(module))\" __TEXT \(offset.shortHex)"
+            )
         }
-        _ = try await executeConsoleCommand(cmd)
         let name = (path as NSString).lastPathComponent
         eventContinuation.yield(.symbolsLoaded(SymbolModule(name: name, path: path, baseAddress: textOffset, hasDebugSymbols: true)))
     }
@@ -921,6 +926,29 @@ public actor LLDBBackend: DebuggerBackend {
     }
 
     // MARK: - Private DAP Sync & Helpers
+
+    /// `target symbols add` for a dSYM bundle, the DWARF file inside one, or any other symbol file.
+    static func addSymbolsCommand(path: String) -> String {
+        "target symbols add \"\(quoted(path))\""
+    }
+
+    /// The image a symbol file describes: `Foo.app.dSYM` → `Foo` (the DWARF file's name), else the file name.
+    static func moduleName(forSymbolFile path: String) -> String {
+        let url = URL(fileURLWithPath: path)
+        guard url.pathExtension.lowercased() == "dsym" else { return url.lastPathComponent }
+        let dwarf = url.appendingPathComponent("Contents/Resources/DWARF")
+        if let names = try? FileManager.default.contentsOfDirectory(atPath: dwarf.path),
+           let name = names.filter({ !$0.hasPrefix(".") }).sorted().first {
+            return name
+        }
+        // Foo.app.dSYM → Foo.app → Foo
+        return url.deletingPathExtension().deletingPathExtension().lastPathComponent
+    }
+
+    /// Escapes backslashes and double quotes for an LLDB double-quoted argument.
+    static func quoted(_ s: String) -> String {
+        s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+    }
 
     private static let initializeArguments: [String: DAPValue] = [
         "clientID": .string("archer"),

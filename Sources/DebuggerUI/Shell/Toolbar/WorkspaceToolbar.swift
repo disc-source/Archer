@@ -46,8 +46,8 @@ public struct WorkspaceToolbar: ToolbarContent {
                 .help("Switch Target Architecture / CPU Mode")
             }
 
-            if model.supportsSymbolRelocation {
-                SymbolsToolbarButton { path, offset in
+            if let kind = model.symbolLoad {
+                SymbolsToolbarButton(kind: kind) { path, offset in
                     onAction(.loadSymbols(path: path, textOffset: offset))
                 }
             }
@@ -74,6 +74,7 @@ public struct WorkspaceToolbar: ToolbarContent {
 
 /// "Symbols" button owning its popover visibility and form draft.
 private struct SymbolsToolbarButton: View {
+    let kind: SymbolLoadKind
     let onLoad: (_ path: String, _ textOffset: Address?) -> Void
     @State private var isPresented = false
     @State private var draft = SymbolLoadDraft()
@@ -84,9 +85,10 @@ private struct SymbolsToolbarButton: View {
         } label: {
             Label("Symbols", systemImage: "doc.badge.gearshape")
         }
-        .help("Load or Relocate Symbol File (add-symbol-file)")
+        .help(kind.help)
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             SymbolsPopover(
+                kind: kind,
                 draft: $draft,
                 onLoad: { path, offset in
                     onLoad(path, offset)

@@ -17,6 +17,8 @@ public struct BackendCapabilities: OptionSet, Sendable, Hashable {
     public static let symbolRelocation     = Self(rawValue: 1 << 10)
     public static let reverseExecution     = Self(rawValue: 1 << 11)
     public static let symbolTable          = Self(rawValue: 1 << 12)
+    /// Loads a debug-symbol file for an already loaded image, with no relocation (e.g. a dSYM).
+    public static let debugSymbolLoading   = Self(rawValue: 1 << 13)
 }
 
 public enum DebugEvent: Sendable {

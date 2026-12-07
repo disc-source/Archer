@@ -38,6 +38,11 @@ public struct LLDBConnectionSettings: Equatable, Sendable {
             kind: .path(ConnectionPathSpec(browseTitle: "Select lldb-dap Executable", detect: { LLDBPathDetector.discoverInstalledBinaries() })),
             defaultValue: .string(LLDBPathDetector.defaultPath())
         )
+        public static let dsymPath = ConnectionField(
+            key: "dsymPath", label: "dSYM Bundle (optional)",
+            kind: .path(ConnectionPathSpec(selects: .fileOrBundle, browseTitle: "Select dSYM Bundle")),
+            defaultValue: .string("")
+        )
         public static let stopOnEntry = ConnectionField(
             key: "stopOnEntry", label: "Stop on entry (pause before running)", kind: .toggle, defaultValue: .bool(true)
         )
@@ -49,11 +54,14 @@ public struct LLDBConnectionSettings: Equatable, Sendable {
 
     /// The form, in display order.
     public static let fields: [ConnectionField] = [
-        Field.executablePath, Field.executableArgs, .workingDirectory(), Field.lldbBinaryPath, Field.stopOnEntry,
+        Field.executablePath, Field.executableArgs, Field.dsymPath, .workingDirectory(), Field.lldbBinaryPath,
+        Field.stopOnEntry,
     ]
 
     public var executablePath: String
     public var executableArgs: String
+    /// dSYM bundle (or the DWARF file inside one) added to the target before launch; trimmed, may be empty.
+    public var dsymPath: String
     public var lldbBinaryPath: String
     public var stopOnEntry: Bool
     public var symbolFilePath: String
@@ -61,6 +69,7 @@ public struct LLDBConnectionSettings: Equatable, Sendable {
     public init(_ config: TargetConnectionConfig) {
         executablePath = config.string(Field.executablePath)
         executableArgs = config.string(Field.executableArgs)
+        dsymPath = config.string(Field.dsymPath).trimmingCharacters(in: .whitespacesAndNewlines)
         lldbBinaryPath = config.string(Field.lldbBinaryPath)
         stopOnEntry = config.bool(Field.stopOnEntry)
         symbolFilePath = config.string(Field.symbolFilePath)

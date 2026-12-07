@@ -79,6 +79,54 @@ public struct ActivityModel: Hashable, Sendable {
     }
 }
 
+/// Which symbol-loading form the toolbar offers, from the backend's capabilities.
+public enum SymbolLoadKind: Hashable, Sendable {
+    /// An ELF / symbol file with an optional .text load offset (GDB `add-symbol-file`).
+    case relocatable
+    /// A debug-symbol file for an image already loaded, such as a dSYM (LLDB `target symbols add`).
+    case debugSymbols
+
+    public static func make(capabilities: BackendCapabilities) -> SymbolLoadKind? {
+        if capabilities.contains(.symbolRelocation) { return .relocatable }
+        if capabilities.contains(.debugSymbolLoading) { return .debugSymbols }
+        return nil
+    }
+
+    public var title: String {
+        switch self {
+        case .relocatable: "Load / Relocate Symbols"
+        case .debugSymbols: "Load Debug Symbols (dSYM)"
+        }
+    }
+
+    public var help: String {
+        switch self {
+        case .relocatable: "Load or Relocate Symbol File (add-symbol-file)"
+        case .debugSymbols: "Load a dSYM or Other Debug Symbol File (target symbols add)"
+        }
+    }
+
+    public var pathPlaceholder: String {
+        switch self {
+        case .relocatable: "ELF / Symbol file path…"
+        case .debugSymbols: "dSYM bundle path…"
+        }
+    }
+
+    public var browseTitle: String {
+        switch self {
+        case .relocatable: "Select Symbol File"
+        case .debugSymbols: "Select dSYM Bundle"
+        }
+    }
+
+    /// Whether the form asks for a .text load offset.
+    public var showsOffset: Bool { self == .relocatable }
+
+    /// Whether the picker accepts bundle directories (a `.dSYM` is one).
+    public var allowsBundles: Bool { self == .debugSymbols }
+}
+
 /// The "Load / Relocate Symbols" form input.
 public struct SymbolLoadDraft: Hashable, Sendable {
     public var path: String
@@ -107,7 +155,8 @@ public struct ToolbarModel: Hashable, Sendable {
     public let architectureName: String
     /// Empty when the backend cannot switch architectures (menu hidden).
     public let archChoices: [TargetArchitecture]
-    public let supportsSymbolRelocation: Bool
+    /// nil when the backend cannot load symbol files (button hidden).
+    public let symbolLoad: SymbolLoadKind?
     public let perspectives: [PerspectiveChoice]
     public let perspectiveID: String
 
@@ -120,7 +169,7 @@ public struct ToolbarModel: Hashable, Sendable {
         canGoForward: Bool,
         architectureName: String,
         archChoices: [TargetArchitecture],
-        supportsSymbolRelocation: Bool,
+        symbolLoad: SymbolLoadKind?,
         perspectives: [PerspectiveChoice],
         perspectiveID: String
     ) {
@@ -132,7 +181,7 @@ public struct ToolbarModel: Hashable, Sendable {
         self.canGoForward = canGoForward
         self.architectureName = architectureName
         self.archChoices = archChoices
-        self.supportsSymbolRelocation = supportsSymbolRelocation
+        self.symbolLoad = symbolLoad
         self.perspectives = perspectives
         self.perspectiveID = perspectiveID
     }
@@ -157,7 +206,7 @@ public struct ToolbarModel: Hashable, Sendable {
             canGoForward: canGoForward,
             architectureName: architecture.displayName,
             archChoices: capabilities.contains(.dynamicArchSwitch) ? switchableArchitectures : [],
-            supportsSymbolRelocation: capabilities.contains(.symbolRelocation),
+            symbolLoad: SymbolLoadKind.make(capabilities: capabilities),
             perspectives: perspectives,
             perspectiveID: perspectiveID
         )

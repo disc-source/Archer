@@ -72,7 +72,7 @@ final class ToolbarPresentationTests: XCTestCase {
                                       architecture: .x86_64, capabilities: [],
                                       perspectives: [], perspectiveID: "hybrid")
         XCTAssertTrue(plain.archChoices.isEmpty)
-        XCTAssertFalse(plain.supportsSymbolRelocation)
+        XCTAssertNil(plain.symbolLoad)
         XCTAssertTrue(plain.isConnected)
         XCTAssertTrue(plain.canGoBack)
 
@@ -80,8 +80,18 @@ final class ToolbarPresentationTests: XCTestCase {
                                      architecture: .x86_64, capabilities: [.dynamicArchSwitch, .symbolRelocation],
                                      perspectives: [], perspectiveID: "low-level")
         XCTAssertEqual(full.archChoices, ToolbarModel.switchableArchitectures)
-        XCTAssertTrue(full.supportsSymbolRelocation)
+        XCTAssertEqual(full.symbolLoad, .relocatable)
         XCTAssertEqual(full.architectureName, TargetArchitecture.x86_64.displayName)
         XCTAssertFalse(full.isConnected)
+    }
+
+    func testSymbolLoadKind() {
+        XCTAssertNil(SymbolLoadKind.make(capabilities: [.rawConsole]))
+        XCTAssertEqual(SymbolLoadKind.make(capabilities: [.debugSymbolLoading]), .debugSymbols)
+        XCTAssertEqual(SymbolLoadKind.make(capabilities: [.symbolRelocation, .debugSymbolLoading]), .relocatable)
+        XCTAssertTrue(SymbolLoadKind.relocatable.showsOffset)
+        XCTAssertFalse(SymbolLoadKind.debugSymbols.showsOffset)
+        XCTAssertTrue(SymbolLoadKind.debugSymbols.allowsBundles)
+        XCTAssertFalse(SymbolLoadKind.relocatable.allowsBundles)
     }
 }

@@ -58,7 +58,12 @@ public struct ConnectionChoice: Identifiable, Hashable, Sendable {
 /// A file or directory path entered as text, with a Browse… panel and optionally a menu of
 /// installed candidates found by `detect`.
 public struct ConnectionPathSpec: Hashable, Sendable {
-    public enum Selection: Hashable, Sendable { case file, directory }
+    public enum Selection: Hashable, Sendable {
+        case file
+        case directory
+        /// A file or a bundle directory, such as a `.dSYM`.
+        case fileOrBundle
+    }
 
     public let selects: Selection
     public let browseTitle: String

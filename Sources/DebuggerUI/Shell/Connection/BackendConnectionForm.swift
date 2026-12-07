@@ -135,8 +135,8 @@ public struct BackendConnectionForm: View {
     private func pick(_ spec: ConnectionPathSpec) -> String? {
         let panel = NSOpenPanel()
         panel.title = spec.browseTitle
-        panel.canChooseFiles = spec.selects == .file
-        panel.canChooseDirectories = spec.selects == .directory
+        panel.canChooseFiles = spec.selects != .directory
+        panel.canChooseDirectories = spec.selects != .file
         panel.allowsMultipleSelection = false
         panel.showsHiddenFiles = true
         return panel.runModal() == .OK ? panel.url?.path : nil
