@@ -1,18 +1,19 @@
 import Foundation
 import DebuggerCore
 
-/// Which console streams are visible. QEMU monitor traffic has its own panel and never shows here.
+/// Which console streams are visible. QEMU monitor and wire traffic have their own panels
+/// and never show here.
 public enum ConsoleStreamFilter: String, CaseIterable, Identifiable, Sendable {
     case all = "All"
     case debugger = "Console"
     case target = "Target"
-    case logs = "Wire / Logs"
+    case logs = "Logs"
 
     public var id: String { rawValue }
 
     public func matches(_ stream: ConsoleStream) -> Bool {
         switch self {
-        case .all:      return stream != .monitor
+        case .all:      return stream != .monitor && stream != .wire
         case .debugger: return stream == .debugger
         case .target:   return stream == .target
         case .logs:     return stream == .log

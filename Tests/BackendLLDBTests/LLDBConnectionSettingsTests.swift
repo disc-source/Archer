@@ -57,3 +57,11 @@ final class LLDBConnectionSettingsTests: XCTestCase {
         XCTAssertEqual(LLDBBackend.moduleName(forSymbolFile: root.appendingPathComponent("Bar.app.dSYM").path), "BarExec")
     }
 }
+
+final class LLDBCapabilitiesTests: XCTestCase {
+    func testWireTrafficCapabilityFollowsTheLaunchFlag() {
+        XCTAssertFalse(LLDBBackend(logTraffic: false).capabilities.contains(.wireTrafficLog))
+        XCTAssertTrue(LLDBBackend(logTraffic: true).capabilities.contains(.wireTrafficLog))
+        XCTAssertTrue(LLDBBackend.descriptor(logTraffic: true).capabilities.contains(.wireTrafficLog))
+    }
+}

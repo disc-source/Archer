@@ -2,14 +2,18 @@ import Foundation
 import Observation
 import DebuggerCore
 
-/// Debugger console and QEMU monitor output, and their command lines.
+/// Debugger console, QEMU monitor and wire-log output, and the command lines.
 @Observable
 @MainActor
 public final class ConsoleStore {
-    /// Oldest lines are dropped beyond this many.
+    /// Oldest lines are dropped beyond this many, in `lines` and `wireLines` each.
     public static let maxLines = 2000
 
+    /// Every stream but `.wire`, for the Console and QEMU Monitor panels.
     public private(set) var lines: [ConsoleLine] = []
+    /// `.wire` lines, for the Wire Log panel. Kept apart so a burst of protocol traffic
+    /// neither pushes the program's output out of `lines` nor redraws the console.
+    public private(set) var wireLines: [ConsoleLine] = []
 
     @ObservationIgnored weak var session: (any DebugSession)?
     /// Raw output in arrival order; one consumer formats it off the main actor, keeping that order.
@@ -46,11 +50,13 @@ public final class ConsoleStore {
 
     public func clear() {
         lines.removeAll()
+        wireLines.removeAll()
     }
 
-    /// Removes the lines of `streams` only (the Console and QEMU Monitor panels clear their own).
+    /// Removes the lines of `streams` only (each console panel clears its own).
     public func clear(_ streams: Set<ConsoleStream>) {
         lines.removeAll { streams.contains($0.stream) }
+        if streams.contains(.wire) { wireLines.removeAll() }
     }
 
     /// Runs a debugger console command, echoing it and its output.
@@ -84,8 +90,11 @@ public final class ConsoleStore {
     }
 
     private func appendFormatted(_ batch: [ConsoleLine]) {
-        guard !batch.isEmpty else { return }
-        lines = Self.appending(batch, to: lines, limit: Self.maxLines)
+        let wire = batch.filter { $0.stream == .wire }
+        let other = wire.isEmpty ? batch : batch.filter { $0.stream != .wire }
+        // Only touch what changed, so a wire-only batch doesn't redraw the console.
+        if !other.isEmpty { lines = Self.appending(other, to: lines, limit: Self.maxLines) }
+        if !wire.isEmpty { wireLines = Self.appending(wire, to: wireLines, limit: Self.maxLines) }
     }
 
     /// Appends and keeps only the newest `limit` lines.

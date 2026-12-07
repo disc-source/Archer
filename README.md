@@ -77,7 +77,7 @@ sudo /usr/bin/log config --subsystem dev.sahayaraj.archer --mode level:off     #
 sudo /usr/bin/log config --subsystem dev.sahayaraj.archer --reset              # back to defaults
 ```
 
-`--log-traffic` (or `scripts/run_logged.sh`) is separate: it shows the wire traffic, pretty-printed, in the console and on stdout.
+`--log-traffic` (or `scripts/run_logged.sh`) is separate: it shows the wire traffic, pretty-printed, in a Wire Log tab next to the Console (the tab appears only with this flag) and on stdout. The Console keeps the program's output, debugger commands and status messages.
 
 ## Project Layout
 

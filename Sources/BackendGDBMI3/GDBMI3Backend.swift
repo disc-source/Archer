@@ -6,7 +6,10 @@ import DebuggerCore
 public actor GDBMI3Backend: DebuggerBackend {
     public nonisolated let id: String = "gdb-mi3"
     public nonisolated let displayName: String = "GDB/MI3 (Remote / Cross / QEMU)"
-    public nonisolated let capabilities: BackendCapabilities = [
+    public nonisolated let capabilities: BackendCapabilities
+
+    /// What every instance offers; `--log-traffic` adds `.wireTrafficLog`.
+    private static let baseCapabilities: BackendCapabilities = [
         .hardwareBreakpoints,
         .hardwareWatchpoints,
         .mixedDisassembly,
@@ -20,6 +23,10 @@ public actor GDBMI3Backend: DebuggerBackend {
         .symbolRelocation,
         .symbolTable
     ]
+
+    static func capabilities(logTraffic: Bool) -> BackendCapabilities {
+        logTraffic ? baseCapabilities.union(.wireTrafficLog) : baseCapabilities
+    }
 
     public nonisolated let events: AsyncStream<DebugEvent>
     private let eventContinuation: AsyncStream<DebugEvent>.Continuation
@@ -43,12 +50,7 @@ public actor GDBMI3Backend: DebuggerBackend {
             id: "gdb-mi3",
             displayName: "GDB/MI3 (Remote / Cross / QEMU)",
             subtitle: "Connect to QEMU stubs, gdbserver, OpenOCD, or SSH GDB via MI3",
-            capabilities: [
-                .hardwareBreakpoints, .hardwareWatchpoints, .mixedDisassembly,
-                .memoryWrite, .registerWrite, .setNextStatement, .rawConsole,
-                .monitorCommands, .physicalMemoryRead, .dynamicArchSwitch, .symbolRelocation,
-                .symbolTable
-            ],
+            capabilities: capabilities(logTraffic: logTraffic),
             iconName: "network",
             connectionFields: GDBConnectionSettings.fields,
             logFormatter: MI3LogFormatter(),
@@ -58,6 +60,7 @@ public actor GDBMI3Backend: DebuggerBackend {
 
     public init(logTraffic: Bool = false) {
         self.logTraffic = logTraffic
+        self.capabilities = Self.capabilities(logTraffic: logTraffic)
         self.transport = MI3Transport(logTraffic: logTraffic)
         var cont: AsyncStream<DebugEvent>.Continuation!
         self.events = AsyncStream<DebugEvent> { continuation in
@@ -1033,6 +1036,8 @@ public actor GDBMI3Backend: DebuggerBackend {
             eventContinuation.yield(.consoleOutput(.target, text))
         case .logStream(let text):
             eventContinuation.yield(.consoleOutput(.log, text))
+        case .wireLog(let text):
+            eventContinuation.yield(.consoleOutput(.wire, text))
         default:
             break
         }

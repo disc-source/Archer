@@ -41,6 +41,7 @@ enum ConsoleTheme {
     static func rowBackground(for stream: ConsoleStream) -> Color {
         switch stream {
         case .log:      return Color.white.opacity(0.025)
+        case .wire:     return Color.clear
         case .monitor:  return Color.purple.opacity(0.06)
         case .target:   return Color.green.opacity(0.05)
         case .debugger: return Color.clear

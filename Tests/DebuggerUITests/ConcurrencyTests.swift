@@ -171,6 +171,21 @@ final class ConcurrencyTests: XCTestCase {
     }
 
     @MainActor
+    func testConsoleKeepsWireLinesApartAndClearsThemAlone() {
+        let console = ConsoleStore()
+        console.append(.target, "hello\n")
+        console.append(.wire, "[MI3 >>>] 1-exec-continue\n")
+        console.append(.log, "note\n")
+        spin { console.lines.count == 2 && console.wireLines.count == 1 }
+        XCTAssertEqual(console.lines.map(\.text), ["hello\n", "note\n"])
+        XCTAssertEqual(console.wireLines.map(\.text), ["[MI3 >>>] 1-exec-continue\n"])
+
+        console.handle(WireLogPanelAction.clear)
+        XCTAssertTrue(console.wireLines.isEmpty)
+        XCTAssertEqual(console.lines.count, 2, "clearing the wire log keeps the console")
+    }
+
+    @MainActor
     func testConsoleRoutesTaggedLinesToWireFormatters() {
         let console = ConsoleStore(wireFormatters: { [UpperWireFormatter()] })
         console.append(.log, "[UP] shout\n")

@@ -45,7 +45,7 @@ public actor MI3Transport {
     private let recordContinuation: AsyncStream<MI3Record>.Continuation
     public nonisolated let records: AsyncStream<MI3Record>
 
-    /// `logTraffic` echoes MI3 commands and records to the console and stdout (`--log-traffic`).
+    /// `logTraffic` echoes MI3 commands and records to the wire log and stdout (`--log-traffic`).
     public init(logTraffic: Bool = false) {
         self.logTraffic = logTraffic
         var cont: AsyncStream<MI3Record>.Continuation!
@@ -254,11 +254,15 @@ public actor MI3Transport {
             } else {
                 recordContinuation.yield(record)
             }
-        case .consoleStream(let text):
+        case .consoleStream(let text), .targetStream(let text):
+            // A captured command's output belongs to its caller (the QEMU Monitor panel, a
+            // memory-map or symbol query...), not to the console. Monitor replies arrive on `@`
+            // or `~` depending on the gdb version, so both are captured.
             if captureActiveConsole {
                 captureBuffer.append(text)
+            } else {
+                recordContinuation.yield(record)
             }
-            recordContinuation.yield(record)
         case .prompt:
             break
         default:
@@ -311,7 +315,7 @@ public actor MI3Transport {
         guard logTraffic else { return }
         let clean = line.trimmingCharacters(in: .newlines)
         guard !clean.isEmpty else { return }
-        recordContinuation.yield(.logStream("\(MI3LogFormatter.tag(direction)) \(clean)\n"))
+        recordContinuation.yield(.wireLog("\(MI3LogFormatter.tag(direction)) \(clean)\n"))
         let preview = clean.count > 4_000 ? String(clean.prefix(4_000)) + " … [truncated]" : clean
         let timestamp = Date()
         TerminalLogPrinter.print { MI3LogFormatter.formatWire(direction: direction, line: preview, timestamp: timestamp) }

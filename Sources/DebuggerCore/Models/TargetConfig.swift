@@ -255,10 +255,16 @@ public struct SymbolModule: Identifiable, Sendable, Equatable {
 }
 
 public enum ConsoleStream: String, Sendable {
+    /// The debugger's replies to console commands.
     case debugger
+    /// The debugged program's output.
     case target
+    /// QEMU monitor commands and their output.
     case monitor
+    /// Archer's and the debugger's status messages and stderr.
     case log
+    /// Protocol traffic with gdb / lldb-dap, sent only with `--log-traffic` (`.wireTrafficLog`).
+    case wire
 }
 
 public enum BackendError: Error, LocalizedError, Sendable {

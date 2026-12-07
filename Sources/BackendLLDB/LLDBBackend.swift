@@ -6,7 +6,10 @@ import DebuggerCore
 public actor LLDBBackend: DebuggerBackend {
     public nonisolated let id: String = "lldb-dap"
     public nonisolated let displayName: String = "LLDB (macOS Mach-O / arm64)"
-    public nonisolated let capabilities: BackendCapabilities = [
+    public nonisolated let capabilities: BackendCapabilities
+
+    /// What every instance offers; `--log-traffic` adds `.wireTrafficLog`.
+    private static let baseCapabilities: BackendCapabilities = [
         .hardwareBreakpoints,
         .hardwareWatchpoints,
         .mixedDisassembly,
@@ -17,6 +20,10 @@ public actor LLDBBackend: DebuggerBackend {
         .symbolTable,
         .debugSymbolLoading
     ]
+
+    static func capabilities(logTraffic: Bool) -> BackendCapabilities {
+        logTraffic ? baseCapabilities.union(.wireTrafficLog) : baseCapabilities
+    }
 
     public nonisolated let events: AsyncStream<DebugEvent>
     private let eventContinuation: AsyncStream<DebugEvent>.Continuation
@@ -65,11 +72,7 @@ public actor LLDBBackend: DebuggerBackend {
             id: "lldb-dap",
             displayName: "LLDB (macOS Mach-O / arm64)",
             subtitle: "Debug local Apple Silicon / Intel macOS Mach-O executables via lldb-dap",
-            capabilities: [
-                .hardwareBreakpoints, .hardwareWatchpoints, .mixedDisassembly,
-                .memoryWrite, .registerWrite, .setNextStatement, .rawConsole, .symbolTable,
-                .debugSymbolLoading
-            ],
+            capabilities: capabilities(logTraffic: logTraffic),
             iconName: "apple.terminal",
             connectionFields: LLDBConnectionSettings.fields,
             logFormatter: DAPLogFormatter(),
@@ -79,6 +82,7 @@ public actor LLDBBackend: DebuggerBackend {
 
     public init(logTraffic: Bool = false) {
         self.logTraffic = logTraffic
+        self.capabilities = Self.capabilities(logTraffic: logTraffic)
         self.transport = DAPTransport(logTraffic: logTraffic)
         var cont: AsyncStream<DebugEvent>.Continuation!
         self.events = AsyncStream<DebugEvent> { continuation in
@@ -1246,7 +1250,8 @@ public actor LLDBBackend: DebuggerBackend {
             let stream: ConsoleStream
             switch category {
             case "stdout": stream = .target
-            case "stderr", "wire": stream = .log
+            case "stderr": stream = .log
+            case "wire": stream = .wire
             default: stream = .debugger
             }
             eventContinuation.yield(.consoleOutput(stream, text))

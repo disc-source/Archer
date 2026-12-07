@@ -12,6 +12,7 @@ public enum WorkspaceComponent: String, CaseIterable, Codable, Identifiable, Sen
     case stack
     case console
     case qemuMonitor
+    case wireLog
     case breakpoints
     case memoryMap
     case symbols
@@ -30,6 +31,7 @@ public enum WorkspaceComponent: String, CaseIterable, Codable, Identifiable, Sen
         case .stack: return "Stack"
         case .console: return "Console"
         case .qemuMonitor: return "QEMU Monitor"
+        case .wireLog: return "Wire Log"
         case .breakpoints: return "Breakpoints"
         case .memoryMap: return "Memory Map"
         case .symbols: return "Symbols"
@@ -45,7 +47,7 @@ public enum WorkspaceComponent: String, CaseIterable, Codable, Identifiable, Sen
         case .stack: return [.stack, .registers]   // the stack view is anchored at SP
         case .memoryMap: return [.memoryMap]
         case .symbols: return [.symbols]
-        case .source, .localsAndWatches, .callStack, .console, .qemuMonitor, .breakpoints: return []
+        case .source, .localsAndWatches, .callStack, .console, .qemuMonitor, .wireLog, .breakpoints: return []
         }
     }
 
@@ -54,6 +56,7 @@ public enum WorkspaceComponent: String, CaseIterable, Codable, Identifiable, Sen
     public var requiredCapabilities: BackendCapabilities {
         switch self {
         case .qemuMonitor: return .monitorCommands
+        case .wireLog: return .wireTrafficLog
         case .symbols: return .symbolTable
         default: return []
         }

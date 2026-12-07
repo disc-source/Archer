@@ -58,4 +58,7 @@ public enum MI3Record: Equatable, Sendable {
     case logStream(String)
     case prompt
     case rawLine(String)
+    /// Not from gdb: `MI3Transport`'s own `--log-traffic` copy of a wire line, tagged for
+    /// `MI3LogFormatter`.
+    case wireLog(String)
 }

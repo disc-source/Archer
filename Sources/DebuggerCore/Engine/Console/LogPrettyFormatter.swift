@@ -128,6 +128,8 @@ public enum LogPrettyFormatter {
             spans.append(StyledLogSpan("[QEMU] ", kind: .badgeMonitor))
         case .log:
             spans.append(StyledLogSpan("[LOG] ", kind: .badgeSystem))
+        case .wire:
+            spans.append(StyledLogSpan("[WIRE] ", kind: .badgeSystem))
         }
 
         // If the entire console payload is a JSON object/array, pretty-print it
@@ -148,7 +150,7 @@ public enum LogPrettyFormatter {
         case .debugger: baseKind = .plain
         case .target: baseKind = .string
         case .monitor: baseKind = .badgeMonitor
-        case .log:
+        case .log, .wire:
             let lower = trimmed.lowercased()
             if lower.contains("error") || lower.contains("failed") || lower.contains("timed out") {
                 baseKind = .statusError

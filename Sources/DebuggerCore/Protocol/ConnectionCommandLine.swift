@@ -176,7 +176,7 @@ public struct ConnectionCommandLine: Sendable {
         var sections: [(title: String, rows: [(String, String)])] = []
         sections.append(("General", [
             ("-b, --backend <id>", "Debugger backend: " + descriptors.map(\.id).joined(separator: ", ")),
-            (Self.logTrafficFlag, "Log the wire traffic with gdb / lldb-dap to the console and stdout"),
+            (Self.logTrafficFlag, "Log the wire traffic with gdb / lldb-dap to the Wire Log tab and stdout"),
             (Self.mockFlag, "Add the mock backend (built-in kernel fixtures, no QEMU needed)"),
             ("-h, --help", "Show this help and exit"),
         ]))

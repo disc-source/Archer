@@ -19,6 +19,8 @@ public struct BackendCapabilities: OptionSet, Sendable, Hashable {
     public static let symbolTable          = Self(rawValue: 1 << 12)
     /// Loads a debug-symbol file for an already loaded image, with no relocation (e.g. a dSYM).
     public static let debugSymbolLoading   = Self(rawValue: 1 << 13)
+    /// Reports its protocol traffic as `.wire` console output (the `--log-traffic` launch flag).
+    public static let wireTrafficLog       = Self(rawValue: 1 << 14)
 }
 
 public enum DebugEvent: Sendable {

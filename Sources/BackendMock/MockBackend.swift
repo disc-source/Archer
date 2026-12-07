@@ -442,7 +442,7 @@ public actor MockBackend: DebuggerBackend {
         } else {
             out = "[QEMU Monitor] \(command): OK\n"
         }
-        eventContinuation.yield(.consoleOutput(.monitor, out + "\n"))
+        // Returned, not also emitted: the caller shows it, as for a real backend.
         return out
     }
 
