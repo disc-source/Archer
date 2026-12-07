@@ -179,10 +179,6 @@ final class DebuggerCoreTests: XCTestCase {
         XCTAssertTrue(jsonSpans.contains(where: { $0.kind == .address && $0.text == "\"0x100003f40\"" }))
         XCTAssertTrue(jsonSpans.contains(where: { $0.kind == .boolean && $0.text == "true" }))
 
-        let jsonANSI = LogPrettyFormatter.renderANSI(jsonSpans, useColor: true)
-        XCTAssertTrue(jsonANSI.contains("\u{1B}["))
-        XCTAssertEqual(LogPrettyFormatter.renderANSI(jsonSpans, useColor: false), jsonPlain)
-
         // Console entry inline prompts & hex addresses
         let promptSpans = LogPrettyFormatter.formatConsoleEntry(stream: .debugger, text: "(gdb) x/4gx 0xffff800000102400\n")
         XCTAssertTrue(promptSpans.contains(where: { $0.kind == .badgeDebugger }))

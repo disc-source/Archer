@@ -1,7 +1,6 @@
 import Foundation
 
-/// Semantic token kinds emitted by `LogPrettyFormatter` so both terminal ANSI output
-/// and SwiftUI `AttributedString` views share identical pretty-printing and highlighting.
+/// Semantic token kinds emitted by `LogPrettyFormatter`, styled by the console views.
 public enum LogTokenKind: Hashable, Sendable {
     case plain
     case timestamp
@@ -52,15 +51,6 @@ public enum LogPrettyFormatter {
         timeLock.lock()
         defer { timeLock.unlock() }
         return timeFormatter.string(from: date)
-    }
-
-    /// True unless the user opted out via `NO_COLOR` (https://no-color.org).
-    public static var ansiColorEnabledByDefault: Bool {
-        let env = ProcessInfo.processInfo.environment
-        if let noColor = env["NO_COLOR"], !noColor.isEmpty {
-            return false
-        }
-        return true
     }
 
     // MARK: - High-Level Formatters
@@ -165,60 +155,10 @@ public enum LogPrettyFormatter {
         return spans
     }
 
-    // MARK: - ANSI Terminal Renderer
-
-    public static func renderANSI(
-        _ spans: [StyledLogSpan],
-        useColor: Bool = LogPrettyFormatter.ansiColorEnabledByDefault
-    ) -> String {
-        guard useColor else {
-            return spans.map(\.text).joined()
-        }
-
-        var out = ""
-        out.reserveCapacity(spans.reduce(0) { $0 + $1.text.count + 8 })
-        for span in spans {
-            guard !span.text.isEmpty else { continue }
-            if let code = ansiCode(for: span.kind) {
-                out.append(code)
-                out.append(span.text)
-                out.append("\u{1B}[0m")
-            } else {
-                out.append(span.text)
-            }
-        }
-        return out
-    }
+    // MARK: - Plain Text
 
     public static func renderPlain(_ spans: [StyledLogSpan]) -> String {
         spans.map(\.text).joined()
-    }
-
-    private static func ansiCode(for kind: LogTokenKind) -> String? {
-        switch kind {
-        case .plain:        return nil
-        case .timestamp:    return "\u{1B}[90m"          // bright black / gray
-        case .badgeDebugger: return "\u{1B}[1;36m"       // bold cyan
-        case .badgeMonitor: return "\u{1B}[1;34m"        // bold blue
-        case .badgeTarget:  return "\u{1B}[1;32m"        // bold green
-        case .badgeSystem:  return "\u{1B}[1;33m"        // bold yellow
-        case .directionOut: return "\u{1B}[1;94m"        // bold bright blue
-        case .directionIn:  return "\u{1B}[1;92m"        // bold bright green
-        case .directionErr: return "\u{1B}[1;91m"        // bold bright red
-        case .prompt:       return "\u{1B}[1;36m"        // bold cyan
-        case .command:      return "\u{1B}[1;97m"        // bold bright white
-        case .statusOK:     return "\u{1B}[1;32m"        // bold green
-        case .statusWarn:   return "\u{1B}[1;33m"        // bold yellow
-        case .statusError:  return "\u{1B}[1;91m"        // bold bright red
-        case .key:          return "\u{1B}[36m"          // cyan
-        case .string:       return "\u{1B}[32m"          // green
-        case .number:       return "\u{1B}[35m"          // magenta
-        case .address:      return "\u{1B}[93m"          // bright yellow
-        case .boolean:      return "\u{1B}[94m"          // bright blue
-        case .nullValue:    return "\u{1B}[90m"          // gray
-        case .punctuation:  return "\u{1B}[90m"          // gray
-        case .dimmed:       return "\u{1B}[2;37m"        // dim white
-        }
     }
 
     // MARK: - Shared JSON Formatting

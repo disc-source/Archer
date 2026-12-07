@@ -45,7 +45,7 @@ public actor MI3Transport {
     private let recordContinuation: AsyncStream<MI3Record>.Continuation
     public nonisolated let records: AsyncStream<MI3Record>
 
-    /// `logTraffic` echoes MI3 commands and records to the wire log and stdout (`--log-traffic`).
+    /// `logTraffic` echoes MI3 commands and records to the Wire Log tab (`--log-traffic`).
     public init(logTraffic: Bool = false) {
         self.logTraffic = logTraffic
         var cont: AsyncStream<MI3Record>.Continuation!
@@ -308,7 +308,7 @@ public actor MI3Transport {
     }
 
     /// Logs a wire line at `debug` on `ArcherLog.wire`, and with `--log-traffic` also to the
-    /// Wire Log tab and, in order, to stdout.
+    /// Wire Log tab. Never to the terminal.
     private func logWire(direction: String, line: String) {
         // The message is only built when debug logging is on, so this costs nothing otherwise.
         ArcherLog.wire.debug("[MI3 \(direction, privacy: .public)] \(line, privacy: .public)")
@@ -316,19 +316,12 @@ public actor MI3Transport {
         let clean = line.trimmingCharacters(in: .newlines)
         guard !clean.isEmpty else { return }
         recordContinuation.yield(.wireLog("\(MI3LogFormatter.tag(direction)) \(clean)\n"))
-        let preview = clean.count > 4_000 ? String(clean.prefix(4_000)) + " … [truncated]" : clean
-        let timestamp = Date()
-        TerminalLogPrinter.print { MI3LogFormatter.formatWire(direction: direction, line: preview, timestamp: timestamp) }
     }
 
     private func emitLog(_ text: String) {
         let clean = text.trimmingCharacters(in: .newlines)
         guard !clean.isEmpty else { return }
         ArcherLog.gdb.info("gdb stderr: \(clean, privacy: .public)")
-        if logTraffic {
-            let timestamp = Date()
-            TerminalLogPrinter.print { MI3LogFormatter.formatStderr(clean, timestamp: timestamp) }
-        }
         recordContinuation.yield(.logStream("\(MI3LogFormatter.stderrTag) \(clean)\n"))
     }
 

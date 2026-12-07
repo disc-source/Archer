@@ -1,9 +1,9 @@
 import Foundation
 import DebuggerCore
 
-/// Pretty-prints and colorizes LLDB/DAP JSON wire traffic and lldb-dap stderr, both on the
-/// terminal (`--log-traffic`) and in the console, where `DAPTransport` routes them tagged
-/// `[DAP >>>]`, `[DAP <<<]`, `[DAP !!!]` or `[DAP stderr]`.
+/// Pretty-prints and colorizes LLDB/DAP JSON wire traffic (Wire Log tab, `--log-traffic`) and
+/// lldb-dap stderr (debugger tab), which `DAPTransport` routes tagged `[DAP >>>]`, `[DAP <<<]`,
+/// `[DAP !!!]` or `[DAP stderr]`.
 public struct DAPLogFormatter: WireLogFormatter {
     static let directions = [">>>", "<<<", "!!!"]
     static let stderrTag = "[DAP stderr]"

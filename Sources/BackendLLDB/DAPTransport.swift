@@ -132,7 +132,7 @@ public actor DAPTransport {
     private let eventContinuation: AsyncStream<DAPEvent>.Continuation
     public nonisolated let events: AsyncStream<DAPEvent>
 
-    /// `logTraffic` echoes DAP requests, responses and events to the wire log and stdout (`--log-traffic`).
+    /// `logTraffic` echoes DAP requests, responses and events to the Wire Log tab (`--log-traffic`).
     public init(logTraffic: Bool = false) {
         self.logTraffic = logTraffic
         var cont: AsyncStream<DAPEvent>.Continuation!
@@ -399,7 +399,7 @@ public actor DAPTransport {
     }
 
     /// Logs a wire message at `debug` on `ArcherLog.wire`, and with `--log-traffic` also to
-    /// the Wire Log tab and, in order, to stdout.
+    /// the Wire Log tab. Never to the terminal.
     private func logWire(direction: String, payload: String) {
         // The message is only built when debug logging is on, so this costs nothing otherwise.
         ArcherLog.wire.debug("[DAP \(direction, privacy: .public)] \(payload, privacy: .public)")
@@ -410,9 +410,6 @@ public actor DAPTransport {
             "category": .string(Self.wireCategory),
             "output": .string("\(DAPLogFormatter.tag(direction)) \(clean)\n")
         ]))
-        let preview = clean.count > 4_000 ? String(clean.prefix(4_000)) + " … [truncated]" : clean
-        let timestamp = Date()
-        TerminalLogPrinter.print { DAPLogFormatter.formatWire(direction: direction, payload: preview, timestamp: timestamp) }
     }
 
     /// Output category for lldb-dap's own stderr. DAP's `stderr` is the debugged program's.
@@ -424,10 +421,6 @@ public actor DAPTransport {
         let clean = text.trimmingCharacters(in: .newlines)
         guard !clean.isEmpty else { return }
         ArcherLog.lldb.info("lldb-dap stderr: \(clean, privacy: .public)")
-        if logTraffic {
-            let timestamp = Date()
-            TerminalLogPrinter.print { DAPLogFormatter.formatStderr(clean, timestamp: timestamp) }
-        }
         eventContinuation.yield(DAPEvent(event: "output", body: [
             "category": .string(Self.adapterStderrCategory),
             "output": .string("\(DAPLogFormatter.stderrTag) \(clean)\n")

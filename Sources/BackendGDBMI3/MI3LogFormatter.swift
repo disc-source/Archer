@@ -1,9 +1,9 @@
 import Foundation
 import DebuggerCore
 
-/// Pretty-prints and colorizes GDB/MI3 wire traffic and gdb stderr, both on the terminal
-/// (`--log-traffic`) and in the console, where `MI3Transport` routes them tagged
-/// `[MI3 >>>]`, `[MI3 <<<]`, `[MI3 !!!]` or `[MI3 stderr]`.
+/// Pretty-prints and colorizes GDB/MI3 wire traffic (Wire Log tab, `--log-traffic`) and gdb
+/// stderr (debugger tab), which `MI3Transport` routes tagged `[MI3 >>>]`, `[MI3 <<<]`,
+/// `[MI3 !!!]` or `[MI3 stderr]`.
 public struct MI3LogFormatter: WireLogFormatter {
     static let directions = [">>>", "<<<", "!!!"]
     static let stderrTag = "[MI3 stderr]"
