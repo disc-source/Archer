@@ -74,6 +74,30 @@ final class DebuggerCoreTests: XCTestCase {
         XCTAssertEqual(hist.goForward(), Address(0x2000))
     }
 
+    func testNavigationHistoryRecordsWhereAJumpStarted() {
+        var hist = NavigationHistory()
+        hist.push(Address(0x1000))                               // stop
+        hist.recordJump(from: Address(0x1010), to: Address(0x2000)) // selected 0x1010, followed a call
+        hist.recordJump(from: Address(0x2000), to: Address(0x3000)) // origin already current
+        XCTAssertEqual(hist.goBack(), Address(0x2000))
+        XCTAssertEqual(hist.goBack(), Address(0x1010))
+        XCTAssertEqual(hist.goBack(), Address(0x1000))
+        XCTAssertFalse(hist.canGoBack)
+    }
+
+    func testNavigationHistoryLeavesStepsOut() {
+        for reason in [StopReason.endSteppingRange, .functionFinished, .exited] {
+            XCTAssertFalse(NavigationHistory.records(reason, followsStep: false), "\(reason)")
+        }
+        for reason in [StopReason.breakpointHit, .watchpointTrigger, .signalReceived] {
+            XCTAssertTrue(NavigationHistory.records(reason, followsStep: true), "\(reason)")
+        }
+        // A step a backend reports without a stepping reason, versus an interrupt or a stop after continue.
+        XCTAssertFalse(NavigationHistory.records(.paused, followsStep: true))
+        XCTAssertTrue(NavigationHistory.records(.paused, followsStep: false))
+        XCTAssertTrue(NavigationHistory.records(.unknown, followsStep: false))
+    }
+
     func testAArch64InstructionDocumentationLookup() {
         let fixtureMnemonics = [
             "stp", "mov", "cmp", "b.hs", "add", "cbz", "orr",

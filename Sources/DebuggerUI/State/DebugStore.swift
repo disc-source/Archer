@@ -53,6 +53,8 @@ public final class DebugStore {
     public private(set) var threads: [ThreadInfo] = []
     public private(set) var currentThreadID: String?
     public private(set) var navigationHistory = NavigationHistory()
+    /// Whether the last resume Archer asked for was a step, so its stop stays out of the history.
+    @ObservationIgnored private var lastResumeWasStep = false
 
     // MARK: - Workspace
     /// The perspectives on offer; the toolbar and View menu list them in this order.
@@ -247,6 +249,7 @@ public final class DebugStore {
             Task { await self.connect(config: self.config) }
             return
         }
+        lastResumeWasStep = false
         runBackendAction { try await $0.continueExecution() }
     }
 
@@ -255,18 +258,22 @@ public final class DebugStore {
     }
 
     public func stepOver(granularity: StepGranularity = .sourceLine) {
+        lastResumeWasStep = true
         runBackendAction { try await $0.stepOver(granularity: granularity) }
     }
 
     public func stepInto(granularity: StepGranularity = .sourceLine) {
+        lastResumeWasStep = true
         runBackendAction { try await $0.stepInto(granularity: granularity) }
     }
 
     public func stepOut() {
+        lastResumeWasStep = true
         runBackendAction { try await $0.stepOut() }
     }
 
     public func runToAddress(_ address: Address) {
+        lastResumeWasStep = false
         runBackendAction { try await $0.runToAddress(address) }
     }
 
@@ -332,7 +339,7 @@ public final class DebugStore {
     // MARK: - Navigation & Cross-View Sync
 
     public func followInDisassembly(_ address: Address, recordHistory: Bool = true) {
-        if recordHistory { navigationHistory.push(address) }
+        if recordHistory { navigationHistory.recordJump(from: disassembly.focusAddress, to: address) }
         disassembly.selectedAddress = address
         reveal(.disassembly)
         // Inside a listed section: just select it, keeping the section.
@@ -345,7 +352,7 @@ public final class DebugStore {
 
     /// Lists the whole of `section` (e.g. a `.text` region) in the disassembly pane, from its start.
     public func showDisassembly(of section: DisassemblySection) {
-        navigationHistory.push(section.start)
+        navigationHistory.recordJump(from: disassembly.focusAddress, to: section.start)
         disassembly.selectedAddress = section.start
         // Loaded here; the perspective switch below must not replace it with a window around the focus.
         disassemblyStale = false
@@ -691,8 +698,11 @@ public final class DebugStore {
             }
             if let pc = stop.address {
                 activePC = pc
-                navigationHistory.push(pc)
+                if NavigationHistory.records(stop.reason, followsStep: lastResumeWasStep) {
+                    navigationHistory.push(pc)
+                }
             }
+            lastResumeWasStep = false
             selectedFrameIndex = 0
             // Don't wait for the refresh, so exit/disconnect events are handled immediately.
             startRefresh(forceFull: memory.regions.isEmpty)
