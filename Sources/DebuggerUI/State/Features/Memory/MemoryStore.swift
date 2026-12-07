@@ -31,8 +31,15 @@ public final class MemoryStore {
     private var hasAnchoredHex = false
 
     // Value inspector
+    /// What the value inspector shows; the footer re-reads it from fresh registers and memory.
+    public internal(set) var inspected: InspectedValue?
+    /// The bytes when the value was selected, shown when it can no longer be re-read.
     public internal(set) var inspectorBytes = Data()
-    public internal(set) var inspectorLabel = ""
+    /// The width the user picked; nil picks one from the architecture.
+    public internal(set) var inspectorWidth: ValueWidth?
+
+    /// "rax" or "0x…" for the inspected value; empty when nothing is inspected.
+    public var inspectorLabel: String { inspected?.label ?? "" }
 
     // Stack
     public internal(set) var stackChunk: MemoryChunk?
@@ -122,12 +129,23 @@ public final class MemoryStore {
     public func selectHexByte(at offset: Int) {
         guard let chunk = hexChunk, let inspection = HexGridSelection.inspection(of: chunk, at: offset) else { return }
         hexSelectedOffset = offset
-        inspect(bytes: inspection.bytes, label: inspection.label)
+        inspect(.memory(chunk.address.adding(Int64(offset)), chunk.space), bytes: inspection.bytes)
     }
 
-    public func inspect(bytes: Data, label: String) {
+    public func inspect(_ value: InspectedValue, bytes: Data) {
+        inspected = value
         inspectorBytes = bytes
-        inspectorLabel = label
+    }
+
+    /// Clears the value inspector (and the hex selection that fed it), so the footer shows the PC again.
+    public func clearInspection() {
+        inspected = nil
+        inspectorBytes = Data()
+        hexSelectedOffset = nil
+    }
+
+    public func setInspectorWidth(_ width: ValueWidth?) {
+        inspectorWidth = width
     }
 
     public func write(address: Address, bytes: Data) {
@@ -227,8 +245,8 @@ public final class MemoryStore {
         hexSearch = HexSearchQuery()
         hexSearchMatches = []
         hexSearchIndex = nil
+        inspected = nil
         inspectorBytes = Data()
-        inspectorLabel = ""
         stackChunk = nil
         stackPointerAddress = nil
         hasAnchoredHex = false

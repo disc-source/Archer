@@ -32,7 +32,7 @@ extension DebugStore {
         case .select(let name):
             if let reg = registers.values.first(where: { $0.name == name }),
                let bytes = RegistersStore.inspectorBytes(for: reg) {
-                memory.inspect(bytes: bytes, label: reg.name)
+                memory.inspect(.register(reg.name), bytes: bytes)
             }
             disassembly.highlight(token: name)
         case .followInHex(let address):

@@ -13,22 +13,29 @@ public struct ValueInspectorFooterContainer: View {
     public var body: some View {
         ValueInspectorFooter(
             model: .make(
-                selectedBytes: store.memory.inspectorBytes,
-                selectedLabel: store.memory.inspectorLabel,
+                inspected: store.memory.inspected,
+                snapshot: store.memory.inspectorBytes,
+                width: store.memory.inspectorWidth,
+                registers: store.registers.values,
+                hexChunk: store.memory.hexChunk,
+                stackChunk: store.memory.stackChunk,
+                sources: store.inspectorSourcesKeptCurrent,
                 activePC: store.activePC,
                 highlightedToken: store.disassembly.highlightedToken,
                 architecture: store.architecture
             ),
-            onAction: { store.disassembly.handle($0) }
+            onAction: { store.handle($0) }
         )
     }
 }
 
-extension DisassemblyStore {
+extension DebugStore {
     /// Routes intents emitted by `ValueInspectorFooter`.
     public func handle(_ action: ValueInspectorFooterAction) {
         switch action {
-        case .clearHighlight: highlight(token: nil)
+        case .clearHighlight: disassembly.highlight(token: nil)
+        case .clearValue: memory.clearInspection()
+        case .setWidth(let width): memory.setInspectorWidth(width)
         }
     }
 }

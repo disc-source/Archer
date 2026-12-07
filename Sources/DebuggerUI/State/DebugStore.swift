@@ -82,6 +82,10 @@ public final class DebugStore {
     private var needsRegisters: Bool { visibleNeeds.contains(.registers) }
     private var needsHex: Bool { visibleNeeds.contains(.hex) }
     private var needsStack: Bool { visibleNeeds.contains(.stack) }
+    /// Which value inspector sources are re-read on every stop (their panels are on screen).
+    var inspectorSourcesKeptCurrent: ValueInspectorSources {
+        ValueInspectorSources(registers: needsRegisters, hex: needsHex, stack: needsStack)
+    }
     private var needsMemoryMap: Bool { visibleNeeds.contains(.memoryMap) }
     private var needsSymbols: Bool { visibleNeeds.contains(.symbols) }
 

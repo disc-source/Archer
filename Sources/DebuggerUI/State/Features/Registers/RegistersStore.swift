@@ -59,7 +59,7 @@ public final class RegistersStore {
     }
 
     /// The register's value as 8 little-endian bytes for the value inspector; nil if non-numeric.
-    static func inspectorBytes(for register: RegisterValue) -> Data? {
+    nonisolated static func inspectorBytes(for register: RegisterValue) -> Data? {
         guard let value = register.numericValue else { return nil }
         var le = value.littleEndian
         return Data(bytes: &le, count: 8)

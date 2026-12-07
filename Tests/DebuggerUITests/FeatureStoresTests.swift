@@ -257,11 +257,17 @@ final class FeatureStoresTests: XCTestCase {
         XCTAssertEqual(memory.hexLockExpression, "")
         XCTAssertEqual(memory.hexMemorySpace, .physical)
 
-        memory.inspect(bytes: Data([1, 2]), label: "0x10")
+        memory.inspect(.memory(Address(0x10), .virtual), bytes: Data([1, 2]))
         XCTAssertEqual(memory.inspectorBytes, Data([1, 2]))
-        XCTAssertEqual(memory.inspectorLabel, "0x10")
+        XCTAssertEqual(memory.inspectorLabel, Address(0x10).shortHex)
         memory.reset()
+        XCTAssertNil(memory.inspected)
         XCTAssertTrue(memory.inspectorBytes.isEmpty)
+
+        memory.inspect(.register("rax"), bytes: Data([1]))
+        memory.clearInspection()
+        XCTAssertNil(memory.inspected)
+        XCTAssertEqual(memory.inspectorLabel, "")
     }
 
     // MARK: - Source
