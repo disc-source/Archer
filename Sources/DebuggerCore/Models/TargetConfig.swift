@@ -90,6 +90,24 @@ public struct TargetConnectionConfig: Codable, Sendable, Equatable {
         return copy
     }
 
+    /// Where a backend's working directory is kept while another backend is selected.
+    static func stashedWorkingDirectoryKey(_ backendID: String) -> String {
+        "\(CommonKey.workingDirectory).\(backendID)"
+    }
+
+    /// Switches to backend `id`. Each backend keeps its own working directory: the current one
+    /// is set aside for the backend being left, and `id`'s own is restored (empty if it has none).
+    /// Every other setting carries over.
+    public mutating func selectBackend(_ id: String) {
+        guard id != backendID else { return }
+        let leaving = Self.stashedWorkingDirectoryKey(backendID)
+        settings[leaving] = workingDirectory.isEmpty ? nil : .string(workingDirectory)
+        let entering = Self.stashedWorkingDirectoryKey(id)
+        workingDirectory = settings[entering]?.string ?? ""
+        settings[entering] = nil
+        backendID = id
+    }
+
     /// The working directory without surrounding whitespace; nil when none is set.
     public var effectiveWorkingDirectory: String? {
         let trimmed = workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines)

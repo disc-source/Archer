@@ -32,10 +32,11 @@ public struct BackendCardModel: Identifiable, Hashable, Sendable {
 
 /// Pure edits applied to the draft connection config by the form.
 public enum ConnectionConfigEditor {
-    /// Selects a backend; each backend's settings keep their values (or defaults).
+    /// Selects a backend; each backend's settings keep their values (or defaults), and each
+    /// backend has its own working directory (see `TargetConnectionConfig.selectBackend`).
     public static func selectingBackend(_ id: String, in config: TargetConnectionConfig) -> TargetConnectionConfig {
         var config = config
-        config.backendID = id
+        config.selectBackend(id)
         return config
     }
 

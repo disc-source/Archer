@@ -274,7 +274,7 @@ public struct LaunchOptions: Equatable, Sendable {
     /// choice implies (`--arch x86_64` over the architecture `--fixture` picks), whatever the order.
     public func apply(to base: TargetConnectionConfig) -> TargetConnectionConfig {
         var config = base
-        if let backendID { config.backendID = backendID }
+        if let backendID { config.selectBackend(backendID) }
         for setting in settings { config.set(setting.field, to: setting.value) }
         for setting in settings { config[setting.field.key] = setting.value }
         return config
