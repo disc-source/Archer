@@ -308,7 +308,7 @@ public actor MI3Transport {
     }
 
     /// Logs a wire line at `debug` on `ArcherLog.wire`, and with `--log-traffic` also to the
-    /// console and, in order, to stdout.
+    /// Wire Log tab and, in order, to stdout.
     private func logWire(direction: String, line: String) {
         // The message is only built when debug logging is on, so this costs nothing otherwise.
         ArcherLog.wire.debug("[MI3 \(direction, privacy: .public)] \(line, privacy: .public)")

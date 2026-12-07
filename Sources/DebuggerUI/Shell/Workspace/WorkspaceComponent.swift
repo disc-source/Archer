@@ -11,6 +11,7 @@ public enum WorkspaceComponent: String, CaseIterable, Codable, Identifiable, Sen
     case callStack
     case stack
     case console
+    case debugger
     case qemuMonitor
     case wireLog
     case breakpoints
@@ -30,12 +31,20 @@ public enum WorkspaceComponent: String, CaseIterable, Codable, Identifiable, Sen
         case .callStack: return "Call Stack"
         case .stack: return "Stack"
         case .console: return "Console"
+        case .debugger: return DebuggerPanelModel.fallbackName
         case .qemuMonitor: return "QEMU Monitor"
         case .wireLog: return "Wire Log"
         case .breakpoints: return "Breakpoints"
         case .memoryMap: return "Memory Map"
         case .symbols: return "Symbols"
         }
+    }
+
+    /// Tab label in a session with the debugger `debuggerName`: the debugger tab takes its
+    /// name ("GDB", "LLDB").
+    public func title(debuggerName: String?) -> String {
+        if self == .debugger, let debuggerName { return debuggerName }
+        return title
     }
 
     /// Data the store fetches when the target stops, but only while this component is visible.
@@ -47,7 +56,7 @@ public enum WorkspaceComponent: String, CaseIterable, Codable, Identifiable, Sen
         case .stack: return [.stack, .registers]   // the stack view is anchored at SP
         case .memoryMap: return [.memoryMap]
         case .symbols: return [.symbols]
-        case .source, .localsAndWatches, .callStack, .console, .qemuMonitor, .wireLog, .breakpoints: return []
+        case .source, .localsAndWatches, .callStack, .console, .debugger, .qemuMonitor, .wireLog, .breakpoints: return []
         }
     }
 

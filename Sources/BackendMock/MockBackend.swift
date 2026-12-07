@@ -5,6 +5,7 @@ import DebuggerCore
 public actor MockBackend: DebuggerBackend {
     public nonisolated let id: String = "mock"
     public nonisolated let displayName: String = "Mock Kernel Debugger (Built-In)"
+    public nonisolated let debuggerName: String = "Mock"
     public nonisolated let capabilities: BackendCapabilities = [
         .hardwareBreakpoints,
         .hardwareWatchpoints,

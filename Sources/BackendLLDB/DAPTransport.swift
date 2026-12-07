@@ -399,7 +399,7 @@ public actor DAPTransport {
     }
 
     /// Logs a wire message at `debug` on `ArcherLog.wire`, and with `--log-traffic` also to
-    /// the console and, in order, to stdout.
+    /// the Wire Log tab and, in order, to stdout.
     private func logWire(direction: String, payload: String) {
         // The message is only built when debug logging is on, so this costs nothing otherwise.
         ArcherLog.wire.debug("[DAP \(direction, privacy: .public)] \(payload, privacy: .public)")
@@ -407,13 +407,18 @@ public actor DAPTransport {
         let clean = payload.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         eventContinuation.yield(DAPEvent(event: "output", body: [
-            "category": .string("wire"),
+            "category": .string(Self.wireCategory),
             "output": .string("\(DAPLogFormatter.tag(direction)) \(clean)\n")
         ]))
         let preview = clean.count > 4_000 ? String(clean.prefix(4_000)) + " … [truncated]" : clean
         let timestamp = Date()
         TerminalLogPrinter.print { DAPLogFormatter.formatWire(direction: direction, payload: preview, timestamp: timestamp) }
     }
+
+    /// Output category for lldb-dap's own stderr. DAP's `stderr` is the debugged program's.
+    static let adapterStderrCategory = "archer-adapter-stderr"
+    /// Output category for `--log-traffic` wire lines.
+    static let wireCategory = "wire"
 
     private func emitStderr(_ text: String) {
         let clean = text.trimmingCharacters(in: .newlines)
@@ -424,7 +429,7 @@ public actor DAPTransport {
             TerminalLogPrinter.print { DAPLogFormatter.formatStderr(clean, timestamp: timestamp) }
         }
         eventContinuation.yield(DAPEvent(event: "output", body: [
-            "category": .string("stderr"),
+            "category": .string(Self.adapterStderrCategory),
             "output": .string("\(DAPLogFormatter.stderrTag) \(clean)\n")
         ]))
     }

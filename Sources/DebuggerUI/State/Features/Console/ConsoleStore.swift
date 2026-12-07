@@ -9,7 +9,7 @@ public final class ConsoleStore {
     /// Oldest lines are dropped beyond this many, in `lines` and `wireLines` each.
     public static let maxLines = 2000
 
-    /// Every stream but `.wire`, for the Console and QEMU Monitor panels.
+    /// Every stream but `.wire`, for the Console, debugger and QEMU Monitor panels.
     public private(set) var lines: [ConsoleLine] = []
     /// `.wire` lines, for the Wire Log panel. Kept apart so a burst of protocol traffic
     /// neither pushes the program's output out of `lines` nor redraws the console.
@@ -63,7 +63,7 @@ public final class ConsoleStore {
     public func execute(_ command: String) {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let session else { return }
-        append(.debugger, "(gdb) \(trimmed)\n")
+        append(.debugger, "\(DebuggerPanelModel.prompt(for: session.backend?.debuggerName)) \(trimmed)\n")
         session.runBackendAction { backend in
             let out = try await backend.executeConsoleCommand(trimmed)
             if !out.isEmpty {

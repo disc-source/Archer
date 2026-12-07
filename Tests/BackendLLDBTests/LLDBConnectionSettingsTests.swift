@@ -65,3 +65,16 @@ final class LLDBCapabilitiesTests: XCTestCase {
         XCTAssertTrue(LLDBBackend.descriptor(logTraffic: true).capabilities.contains(.wireTrafficLog))
     }
 }
+
+final class LLDBOutputRoutingTests: XCTestCase {
+    func testProgramOutputGoesToTheConsoleAndAdapterStderrToLogs() {
+        XCTAssertEqual(LLDBBackend.consoleStream(forOutputCategory: "stdout"), .target)
+        XCTAssertEqual(LLDBBackend.consoleStream(forOutputCategory: "stderr"), .target, "the program's stderr")
+        XCTAssertEqual(LLDBBackend.consoleStream(forOutputCategory: DAPTransport.adapterStderrCategory), .log)
+        XCTAssertEqual(LLDBBackend.consoleStream(forOutputCategory: "important"), .log)
+        XCTAssertEqual(LLDBBackend.consoleStream(forOutputCategory: "wire"), .wire)
+        XCTAssertEqual(LLDBBackend.consoleStream(forOutputCategory: "console"), .debugger)
+        XCTAssertEqual(LLDBBackend.consoleStream(forOutputCategory: nil), .debugger)
+        XCTAssertNil(LLDBBackend.consoleStream(forOutputCategory: "telemetry"))
+    }
+}

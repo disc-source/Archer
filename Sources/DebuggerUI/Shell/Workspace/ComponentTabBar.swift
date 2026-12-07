@@ -4,11 +4,15 @@ import SwiftUI
 public struct ComponentTabBar: View {
     public let tabs: [WorkspaceComponent]
     public let active: WorkspaceComponent
+    /// Names the debugger tab ("GDB", "LLDB").
+    public let debuggerName: String?
     public let onSelect: (WorkspaceComponent) -> Void
 
-    public init(tabs: [WorkspaceComponent], active: WorkspaceComponent, onSelect: @escaping (WorkspaceComponent) -> Void) {
+    public init(tabs: [WorkspaceComponent], active: WorkspaceComponent, debuggerName: String? = nil,
+                onSelect: @escaping (WorkspaceComponent) -> Void) {
         self.tabs = tabs
         self.active = active
+        self.debuggerName = debuggerName
         self.onSelect = onSelect
     }
 
@@ -19,7 +23,7 @@ public struct ComponentTabBar: View {
                 Button {
                     onSelect(tab)
                 } label: {
-                    Text(tab.title)
+                    Text(tab.title(debuggerName: debuggerName))
                         .font(.system(size: 11.5, weight: isActive ? .semibold : .regular))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)

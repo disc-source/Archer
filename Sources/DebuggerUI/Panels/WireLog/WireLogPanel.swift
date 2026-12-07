@@ -2,7 +2,7 @@ import SwiftUI
 import DebuggerCore
 
 /// Pure view: renders a `WireLogPanelModel` and reports `WireLogPanelAction`s. Read-only:
-/// commands go through the Console.
+/// commands go through the debugger tab.
 public struct WireLogPanel: View {
     let model: WireLogPanelModel
     @Binding var prettyPrint: Bool

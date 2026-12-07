@@ -113,12 +113,12 @@ public struct PerspectiveRegistry: Sendable {
 extension PerspectiveRegistry {
     public static let bottomDrawerID = "drawer"
 
-    /// Hex / Stack / Console / QEMU Monitor / Wire Log / Breakpoints / Memory Map / Symbols, shared
-    /// by the source perspectives. QEMU Monitor, Wire Log and Symbols show only when the backend
-    /// offers them.
+    /// Hex / Stack / Console / debugger (titled "GDB", "LLDB"…) / QEMU Monitor / Wire Log /
+    /// Breakpoints / Memory Map / Symbols, shared by the source perspectives. QEMU Monitor,
+    /// Wire Log and Symbols show only when the backend offers them.
     public static let bottomDrawer = LayoutNode.tabs(
         id: bottomDrawerID,
-        [.hex, .stack, .console, .qemuMonitor, .wireLog, .breakpoints, .memoryMap, .symbols],
+        [.hex, .stack, .console, .debugger, .qemuMonitor, .wireLog, .breakpoints, .memoryMap, .symbols],
         size: SizeHints(minHeight: 180, idealHeight: 230)
     )
 

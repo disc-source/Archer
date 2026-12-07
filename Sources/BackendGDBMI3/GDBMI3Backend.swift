@@ -6,6 +6,7 @@ import DebuggerCore
 public actor GDBMI3Backend: DebuggerBackend {
     public nonisolated let id: String = "gdb-mi3"
     public nonisolated let displayName: String = "GDB/MI3 (Remote / Cross / QEMU)"
+    public nonisolated let debuggerName: String = "GDB"
     public nonisolated let capabilities: BackendCapabilities
 
     /// What every instance offers; `--log-traffic` adds `.wireTrafficLog`.

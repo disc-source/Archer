@@ -17,7 +17,8 @@ public struct TabGroupView: View {
         let shown = LayoutNode.availableTabs(tabs, capabilities: store.capabilities)
         if let active = LayoutNode.activeTab(of: shown, groupID: id, activeTabs: store.workspace.activeTabs) {
             VStack(spacing: 0) {
-                ComponentTabBar(tabs: shown, active: active, onSelect: { store.selectTab($0, inGroup: id) })
+                ComponentTabBar(tabs: shown, active: active, debuggerName: store.debuggerName,
+                                onSelect: { store.selectTab($0, inGroup: id) })
 
                 Divider()
 

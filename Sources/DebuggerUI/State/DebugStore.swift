@@ -41,6 +41,8 @@ public final class DebugStore {
     public var onClose: (() -> Void)?
     public private(set) var sessionInfo: SessionInfo?
     public private(set) var capabilities: BackendCapabilities = []
+    /// The session's debugger ("GDB", "LLDB"), naming its console tab; nil with no backend.
+    public var debuggerName: String? { backend?.debuggerName }
     public private(set) var architecture: TargetArchitecture = .aarch64
 
     // MARK: - Execution context

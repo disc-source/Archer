@@ -39,6 +39,9 @@ public enum DebugEvent: Sendable {
 public protocol DebuggerBackend: Actor {
     nonisolated var id: String { get }
     nonisolated var displayName: String { get }
+    /// Short name of the debugger behind the backend ("GDB", "LLDB"): the title of its console
+    /// tab and, lowercased, its prompt.
+    nonisolated var debuggerName: String { get }
     nonisolated var capabilities: BackendCapabilities { get }
     nonisolated var events: AsyncStream<DebugEvent> { get }
 
@@ -101,6 +104,7 @@ public protocol DebuggerBackend: Actor {
 }
 
 public extension DebuggerBackend {
+    nonisolated var debuggerName: String { "Debugger" }
     func fetchConnectionDetails(config: TargetConnectionConfig) async -> ConnectionDetailsResult {
         .unsupported(displayName)
     }

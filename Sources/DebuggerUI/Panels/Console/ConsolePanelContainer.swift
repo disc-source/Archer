@@ -2,12 +2,10 @@ import SwiftUI
 import Observation
 import DebuggerCore
 
-/// Store adapter: derives the panel model from `DebugStore` and routes intents back to it.
-/// Owns the stream filter and pretty-print toggle, since they shape the derived rows.
+/// Store adapter: derives the console panel model from `DebugStore` and routes intents to the
+/// console store.
 public struct ConsolePanelContainer: View {
     @Bindable var store: DebugStore
-    @State private var filter: ConsoleStreamFilter = .all
-    @State private var prettyPrint: Bool = true
 
     public init(store: DebugStore) {
         self.store = store
@@ -15,13 +13,7 @@ public struct ConsolePanelContainer: View {
 
     public var body: some View {
         ConsolePanel(
-            model: .make(
-                lines: store.console.lines,
-                filter: filter,
-                prettyPrint: prettyPrint
-            ),
-            filter: $filter,
-            prettyPrint: $prettyPrint,
+            model: .make(lines: store.console.lines),
             onAction: { store.console.handle($0) }
         )
     }
@@ -31,7 +23,6 @@ extension ConsoleStore {
     /// Routes intents emitted by `ConsolePanel`.
     public func handle(_ action: ConsolePanelAction) {
         switch action {
-        case .execute(let command): execute(command)
         case .clear: clear(ConsolePanelModel.streams)
         }
     }

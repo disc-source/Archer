@@ -6,6 +6,7 @@ import DebuggerCore
 public actor LLDBBackend: DebuggerBackend {
     public nonisolated let id: String = "lldb-dap"
     public nonisolated let displayName: String = "LLDB (macOS Mach-O / arm64)"
+    public nonisolated let debuggerName: String = "LLDB"
     public nonisolated let capabilities: BackendCapabilities
 
     /// What every instance offers; `--log-traffic` adds `.wireTrafficLog`.
@@ -1244,16 +1245,10 @@ public actor LLDBBackend: DebuggerBackend {
             }
 
         case "output":
-            let category = (event.body["category"]?.stringValue ?? "console").lowercased()
             let text = event.body["output"]?.stringValue ?? ""
-            guard !text.isEmpty else { return }
-            let stream: ConsoleStream
-            switch category {
-            case "stdout": stream = .target
-            case "stderr": stream = .log
-            case "wire": stream = .wire
-            default: stream = .debugger
-            }
+            guard !text.isEmpty,
+                  let stream = Self.consoleStream(forOutputCategory: event.body["category"]?.stringValue)
+            else { return }
             eventContinuation.yield(.consoleOutput(stream, text))
 
         case "exited":
@@ -1280,6 +1275,18 @@ public actor LLDBBackend: DebuggerBackend {
 
         default:
             break
+        }
+    }
+
+    /// Where a DAP `output` event goes, by its category; nil drops it. `stdout` and `stderr` are
+    /// the debugged program's; `telemetry` is never shown (as the DAP spec asks).
+    static func consoleStream(forOutputCategory category: String?) -> ConsoleStream? {
+        switch category?.lowercased() ?? "console" {
+        case "stdout", "stderr": return .target
+        case DAPTransport.adapterStderrCategory, "important": return .log
+        case DAPTransport.wireCategory: return .wire
+        case "telemetry": return nil
+        default: return .debugger
         }
     }
 

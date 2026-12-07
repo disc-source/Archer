@@ -5,7 +5,7 @@ import DebuggerCore
 final class WorkspaceLayoutTests: XCTestCase {
     private let registry = PerspectiveRegistry.standard
     private let drawer = PerspectiveRegistry.bottomDrawerID
-    private let drawerTabs: [WorkspaceComponent] = [.hex, .stack, .console, .qemuMonitor, .wireLog, .breakpoints, .memoryMap, .symbols]
+    private let drawerTabs: [WorkspaceComponent] = [.hex, .stack, .console, .debugger, .qemuMonitor, .wireLog, .breakpoints, .memoryMap, .symbols]
     /// Every capability a drawer tab needs.
     private let monitor: BackendCapabilities = [.monitorCommands, .symbolTable, .wireTrafficLog]
 
@@ -59,11 +59,11 @@ final class WorkspaceLayoutTests: XCTestCase {
 
     func testTabsNeedingMissingCapabilitiesAreHidden() {
         XCTAssertEqual(LayoutNode.availableTabs(drawerTabs, capabilities: []),
-                       [.hex, .stack, .console, .breakpoints, .memoryMap])
+                       [.hex, .stack, .console, .debugger, .breakpoints, .memoryMap])
         XCTAssertEqual(LayoutNode.availableTabs(drawerTabs, capabilities: .symbolTable),
-                       [.hex, .stack, .console, .breakpoints, .memoryMap, .symbols])
+                       [.hex, .stack, .console, .debugger, .breakpoints, .memoryMap, .symbols])
         XCTAssertEqual(LayoutNode.availableTabs(drawerTabs, capabilities: [.monitorCommands, .symbolTable]),
-                       [.hex, .stack, .console, .qemuMonitor, .breakpoints, .memoryMap, .symbols],
+                       [.hex, .stack, .console, .debugger, .qemuMonitor, .breakpoints, .memoryMap, .symbols],
                        "the Wire Log shows only with --log-traffic")
         XCTAssertEqual(LayoutNode.availableTabs(drawerTabs, capabilities: monitor), drawerTabs)
         // A selected tab the backend can't show falls back to the first one, which then loads its data.
@@ -145,6 +145,6 @@ final class WorkspaceLayoutTests: XCTestCase {
         for component in WorkspaceComponent.allCases {
             XCTAssertFalse(component.title.isEmpty)
         }
-        XCTAssertEqual(drawerTabs.map(\.title), ["Hex Dump", "Stack", "Console", "QEMU Monitor", "Wire Log", "Breakpoints", "Memory Map", "Symbols"])
+        XCTAssertEqual(drawerTabs.map(\.title), ["Hex Dump", "Stack", "Console", "Debugger", "QEMU Monitor", "Wire Log", "Breakpoints", "Memory Map", "Symbols"])
     }
 }
