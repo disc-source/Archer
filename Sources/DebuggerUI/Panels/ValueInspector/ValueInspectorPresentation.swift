@@ -41,7 +41,7 @@ public enum ValueInspectorStatus: Hashable, Sendable {
     /// Nothing selected and no PC known.
     case idle
 
-    public static let idleText = "Ready — Press ⌘K for Command Palette"
+    public static let idleText = "Ready"
 }
 
 /// Complete input for the value inspector footer bar.

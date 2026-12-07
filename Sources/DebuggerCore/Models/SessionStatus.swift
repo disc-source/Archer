@@ -1,5 +1,3 @@
-import DebuggerCore
-
 public enum SessionStatus: Equatable, Sendable {
     case disconnected
     case connecting

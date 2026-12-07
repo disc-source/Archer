@@ -8,8 +8,9 @@ struct AppMenus: Commands {
 
     var body: some Commands {
         CommandMenu("Debug") {
-            Button("Connect / Switch Backend…") { onAction(.toolbar(.connect)) }
+            Button("Disconnect & Switch Backend") { onAction(.toolbar(.switchBackend)) }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(!model.isSessionOpen)
 
             Divider()
 
@@ -34,11 +35,6 @@ struct AppMenus: Commands {
         }
 
         CommandMenu("View") {
-            Button("Command Palette…") { onAction(.toolbar(.toggleCommandPalette)) }
-                .keyboardShortcut("k", modifiers: [.command])
-
-            Divider()
-
             ForEach(model.perspectives) { perspective in
                 let button = Button(perspective.menuTitle) {
                     onAction(.toolbar(.setPerspective(perspective.id)))
@@ -69,6 +65,7 @@ struct AppMenus: Commands {
                 Button("Show All Columns") { onAction(.disassembly(.showAllColumns)) }
                 Button("Reset Default Columns") { onAction(.disassembly(.resetColumns)) }
             }
+            .disabled(!model.isSessionOpen)
 
             Divider()
 

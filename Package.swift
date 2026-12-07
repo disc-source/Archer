@@ -11,6 +11,7 @@ let package = Package(
         .library(name: "BackendMock", targets: ["BackendMock"]),
         .library(name: "BackendGDBMI3", targets: ["BackendGDBMI3"]),
         .library(name: "BackendLLDB", targets: ["BackendLLDB"]),
+        .library(name: "ConnectionUI", targets: ["ConnectionUI"]),
         .library(name: "DebuggerUI", targets: ["DebuggerUI"]),
         .executable(name: "Archer", targets: ["Archer"])
     ],
@@ -42,6 +43,13 @@ let package = Package(
             path: "Sources/BackendLLDB"
         ),
 
+        // Backend picker and connection form: pure SwiftUI views and their view models (no store)
+        .target(
+            name: "ConnectionUI",
+            dependencies: ["DebuggerCore"],
+            path: "Sources/ConnectionUI"
+        ),
+
         // Native macOS SwiftUI shell + AppKit (NSView/CoreText/CoreGraphics) high-density canvases
         .target(
             name: "DebuggerUI",
@@ -54,6 +62,7 @@ let package = Package(
             name: "Archer",
             dependencies: [
                 "DebuggerCore",
+                "ConnectionUI",
                 "DebuggerUI",
                 "BackendMock",
                 "BackendGDBMI3",
@@ -79,8 +88,13 @@ let package = Package(
             path: "Tests/DebuggerCoreTests"
         ),
         .executableTarget(
+            name: "ConnectionUITests",
+            dependencies: ["ConnectionUI", "DebuggerCore", "XCTest"],
+            path: "Tests/ConnectionUITests"
+        ),
+        .executableTarget(
             name: "DebuggerUITests",
-            dependencies: ["DebuggerUI", "DebuggerCore", "XCTest"],
+            dependencies: ["DebuggerUI", "ConnectionUI", "DebuggerCore", "XCTest"],
             path: "Tests/DebuggerUITests"
         ),
         .executableTarget(

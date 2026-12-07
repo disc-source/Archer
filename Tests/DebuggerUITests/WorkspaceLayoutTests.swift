@@ -92,7 +92,7 @@ final class WorkspaceLayoutTests: XCTestCase {
 
     func testRevealIsUnchangedWhenNoPerspectiveHasTheComponent() {
         var registry = PerspectiveRegistry(defaultID: "only")
-        registry.register(PerspectiveDescriptor(id: "only", title: "Only", subtitle: "", layout: .component(.source)))
+        registry.register(PerspectiveDescriptor(id: "only", title: "Only", layout: .component(.source)))
         let selection = registry.initialSelection
         XCTAssertEqual(registry.revealing(.hex, from: selection), selection)
     }
@@ -100,14 +100,14 @@ final class WorkspaceLayoutTests: XCTestCase {
     func testRegistryOrderReplacementAndFallback() {
         var registry = PerspectiveRegistry.standard
         let console = PerspectiveDescriptor(
-            id: "console", title: "Console", subtitle: "Console and breakpoints",
+            id: "console", title: "Console",
             layout: .split(.horizontal, [.component(.console), .tabs(id: "side", [.breakpoints, .registers])])
         )
         registry.register(console)
         XCTAssertEqual(registry.choices.map(\.shortcut), [1, 2, 3, 4])
         XCTAssertEqual(registry.choices.last?.menuTitle, "Console Perspective")
 
-        registry.register(PerspectiveDescriptor(id: "source", title: "Code", subtitle: "", layout: .component(.source)))
+        registry.register(PerspectiveDescriptor(id: "source", title: "Code", layout: .component(.source)))
         XCTAssertEqual(registry.all.map(\.id), ["source", "hybrid", "low-level", "console"])
         XCTAssertEqual(registry.all[0].title, "Code")
 
@@ -115,7 +115,7 @@ final class WorkspaceLayoutTests: XCTestCase {
         XCTAssertEqual(registry.descriptor(id: "gone")?.id, "hybrid")
 
         for i in 0..<6 {
-            registry.register(PerspectiveDescriptor(id: "p\(i)", title: "P\(i)", subtitle: "", layout: .component(.console)))
+            registry.register(PerspectiveDescriptor(id: "p\(i)", title: "P\(i)", layout: .component(.console)))
         }
         XCTAssertEqual(registry.choices.count, 10)
         XCTAssertEqual(registry.choices[8].shortcut, 9)

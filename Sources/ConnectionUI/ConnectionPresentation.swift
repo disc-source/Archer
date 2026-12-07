@@ -165,14 +165,12 @@ public struct ConnectionFormModel: Equatable, Sendable {
     }
 }
 
-/// State of the Test / Connect / Disconnect buttons and the error banner.
+/// State of the Test / Connect buttons and the error banner.
 public struct ConnectionControlsModel: Hashable, Sendable {
     public let isTesting: Bool
     public let isConnecting: Bool
     /// Test and Connect are disabled while either operation is in flight.
     public let isBusy: Bool
-    /// Disconnect is only offered while a session is live.
-    public let canDisconnect: Bool
     /// Message from the last failed connect attempt.
     public let errorMessage: String?
 
@@ -180,7 +178,6 @@ public struct ConnectionControlsModel: Hashable, Sendable {
         self.isTesting = isTesting
         isConnecting = status == .connecting
         isBusy = isTesting || status == .connecting
-        canDisconnect = status.isConnected
         if case .error(let message) = status {
             errorMessage = message
         } else {
@@ -189,14 +186,12 @@ public struct ConnectionControlsModel: Hashable, Sendable {
     }
 }
 
-/// User intents emitted by the startup page, the connection sheet, and the form.
+/// User intents emitted by the startup page and the form.
 public enum ConnectionAction: Equatable, Sendable {
     case test(TargetConnectionConfig)
     /// Ask the backend for settings read from the live target (the refresh button by host:port).
     case fetchDetails(TargetConnectionConfig)
     case connect(TargetConnectionConfig)
-    case disconnect
-    case dismiss
     /// The draft changed, so the previous diagnostic no longer applies.
     case clearTestResult
 }

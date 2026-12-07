@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import DebuggerCore
+import ConnectionUI
 import DebuggerUI
 import BackendMock
 import BackendGDBMI3
@@ -8,7 +9,7 @@ import BackendLLDB
 
 @main
 struct ArcherApp: App {
-    @State private var store: DebugStore
+    @State private var coordinator: AppCoordinator
     @State private var didAutoConnect: Bool = false
     private let autoConnectConfig: TargetConnectionConfig?
 
@@ -27,15 +28,16 @@ struct ArcherApp: App {
         let registry = BackendRegistry()
         Self.registerBackends(in: registry, logTraffic: false, includeMock: includeMock)
 
-        let debugStore = DebugStore(registry: registry, perspectives: Self.makePerspectives())
-        let launch = LaunchArguments.resolve(CommandLine.arguments, registry: registry, base: debugStore.connection.config)
-        debugStore.connection.use(launch.config)
+        let connection = ConnectionStore(registry: registry, defaults: .standard)
+        let launch = LaunchArguments.resolve(CommandLine.arguments, registry: registry, base: connection.config)
+        connection.use(launch.config)
         if launch.logTraffic {
             Self.registerBackends(in: registry, logTraffic: true, includeMock: includeMock)
         }
         self.autoConnectConfig = launch.autoConnect ? launch.config : nil
 
-        _store = State(initialValue: debugStore)
+        _coordinator = State(initialValue: AppCoordinator(registry: registry, perspectives: Self.makePerspectives(),
+                                                          connection: connection))
     }
 
     /// Registers the backends; `logTraffic` turns on their wire logs (`--log-traffic`) and
@@ -55,7 +57,7 @@ struct ArcherApp: App {
 
     var body: some Scene {
         WindowGroup("Archer") {
-            MainWindowView(store: store)
+            AppRootView(coordinator: coordinator)
                 .preferredColorScheme(.dark)
                 .task {
                     // Ensure native foreground activation when launched via `swift run Archer`
@@ -64,13 +66,13 @@ struct ArcherApp: App {
 
                     if !didAutoConnect, let config = autoConnectConfig {
                         didAutoConnect = true
-                        await store.connect(config: config)
+                        coordinator.start(config)
                     }
                 }
         }
         .commands {
             AboutCommands()
-            DebuggerCommands(store: store)
+            DebuggerCommands(store: coordinator.isSessionOpen ? coordinator.session : nil)
         }
     }
 }

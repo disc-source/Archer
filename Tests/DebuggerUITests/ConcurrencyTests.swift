@@ -2,6 +2,7 @@ import XCTest
 import Foundation
 import DebuggerCore
 @testable import DebuggerUI
+@testable import ConnectionUI
 
 /// Backend stand-in with scriptable delays: every call answers with empty data, except that
 /// `disassemble` and `readMemory` take `delays[n]` for their n-th call and echo what was asked
@@ -10,7 +11,7 @@ private actor ScriptedBackend: DebuggerBackend {
     nonisolated let id: String
     nonisolated let displayName = "Scripted"
     nonisolated let capabilities: BackendCapabilities = []
-    nonisolated let events = AsyncStream<DebugEvent> { _ in }
+    nonisolated let events: AsyncStream<DebugEvent>
 
     private let delays: [Duration]
     private let connectDelay: Duration
@@ -21,8 +22,9 @@ private actor ScriptedBackend: DebuggerBackend {
     private(set) var symbolCalls = 0
 
     init(id: String = "scripted", delays: [Duration] = [], connectDelay: Duration = .zero, connectFails: Bool = false,
-         details: ConnectionDetailsResult? = nil) {
+         details: ConnectionDetailsResult? = nil, events: AsyncStream<DebugEvent> = AsyncStream { _ in }) {
         self.id = id
+        self.events = events
         self.details = details
         self.delays = delays
         self.connectDelay = connectDelay
@@ -344,5 +346,99 @@ final class ConcurrencyTests: XCTestCase {
         XCTAssertEqual(store.status, .disconnected)
         XCTAssertNil(store.backend)
         XCTAssertNil(store.sessionInfo)
+    }
+
+    // MARK: - Session lifecycle (one store per session)
+
+    @MainActor
+    private func lifecycleStore(connectFails: Bool = false, events: AsyncStream<DebugEvent> = AsyncStream { _ in },
+                                made: Counter? = nil) -> DebugStore {
+        let made = made ?? Counter()
+        let registry = BackendRegistry()
+        registry.register(BackendDescriptor(id: "life", displayName: "Life", subtitle: "", capabilities: []) {
+            made.value += 1
+            return ScriptedBackend(id: "life", connectFails: connectFails, events: events)
+        })
+        return DebugStore(registry: registry, config: TargetConnectionConfig(backendID: "life"),
+                          defaults: UserDefaults(suiteName: "archer-tests-\(UUID().uuidString)")!)
+    }
+
+    @MainActor
+    func testOnCloseFiresOnceWhenTheUserEndsTheSession() {
+        let store = lifecycleStore()
+        var closed = 0
+        store.onClose = { closed += 1 }
+        Task { await store.connect(config: store.config) }
+        spin { store.status.isConnected }
+        XCTAssertEqual(closed, 0)
+
+        store.handle(ToolbarAction.switchBackend)
+        spin { closed > 0 }
+        XCTAssertEqual(closed, 1)
+        XCTAssertEqual(store.status, .disconnected)
+
+        Task { await store.disconnect() }
+        spin(for: 0.05)
+        XCTAssertEqual(closed, 1, "fires once")
+    }
+
+    @MainActor
+    func testFailedConnectKeepsTheErrorAndStaysOpen() {
+        let store = lifecycleStore(connectFails: true)
+        var closed = 0
+        store.onClose = { closed += 1 }
+        let config = TargetConnectionConfig(backendID: "life", settings: ["x": .string("1")])
+        Task { await store.connect(config: config) }
+        spin { if case .error = store.status { return true } else { return false } }
+
+        XCTAssertEqual(store.status, .error(BackendError.launchFailed("scripted failure").localizedDescription))
+        XCTAssertEqual(closed, 0, "the connection screen shows the error; the session isn't closed")
+        XCTAssertEqual(store.config, config)
+    }
+
+    @MainActor
+    func testBackendGoingAwayClosesTheSession() {
+        let (events, continuation) = AsyncStream<DebugEvent>.makeStream()
+        let store = lifecycleStore(events: events)
+        var closed = 0
+        store.onClose = { closed += 1 }
+        Task { await store.connect(config: store.config) }
+        spin { store.status.isConnected }
+
+        continuation.yield(.disconnected(reason: "target gone"))
+        spin { closed > 0 }
+        XCTAssertEqual(closed, 1)
+        XCTAssertEqual(store.status, .disconnected)
+    }
+
+    @MainActor
+    func testRestartAfterExitReconnectsWithTheSessionConfig() {
+        let (events, continuation) = AsyncStream<DebugEvent>.makeStream()
+        let made = Counter()
+        let store = lifecycleStore(events: events, made: made)
+        var closed = 0
+        store.onClose = { closed += 1 }
+        Task { await store.connect(config: store.config) }
+        spin { store.status.isConnected }
+        XCTAssertEqual(made.value, 1)
+
+        continuation.yield(.stopped(StopInfo(reason: .exited, address: nil)))
+        spin { store.status.isExited }
+        store.continueExecution()
+        spin { made.value == 2 && store.status.isPaused }
+
+        XCTAssertEqual(made.value, 2, "a new backend for the restart")
+        XCTAssertEqual(store.sessionInfo?.backendID, "life")
+        XCTAssertEqual(closed, 0, "a restart keeps the session open")
+    }
+}
+
+/// Counts backend instances; the registry's factory is a Sendable closure.
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int {
+        get { lock.withLock { count } }
+        set { lock.withLock { count = newValue } }
     }
 }

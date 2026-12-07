@@ -29,7 +29,7 @@ extension DebugStore {
     /// Routes intents emitted by `WorkspaceToolbar`.
     public func handle(_ action: ToolbarAction) {
         switch action {
-        case .connect: isConnectionSheetPresented = true
+        case .switchBackend: Task { await disconnect(killTarget: false) }
         case .back: navigateBack()
         case .forward: navigateForward()
         case .interrupt: interrupt()
@@ -41,7 +41,6 @@ extension DebugStore {
         case .setArchitecture(let arch): setArchitecture(arch)
         case .loadSymbols(let path, let offset): loadSymbols(path: path, textOffset: offset)
         case .setPerspective(let id): selectPerspective(id)
-        case .toggleCommandPalette: isCommandPalettePresented.toggle()
         }
     }
 }

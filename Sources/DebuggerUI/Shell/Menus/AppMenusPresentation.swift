@@ -9,6 +9,8 @@ public struct AppMenusModel: Hashable, Sendable {
     public let perspectives: [PerspectiveChoice]
     public let perspectiveID: String
     public let columns: [DisassemblyColumnMenuItem]
+    /// False while no debug session is open: the session commands are disabled.
+    public let isSessionOpen: Bool
 
     public init(
         execution: ExecutionControlsModel,
@@ -16,7 +18,8 @@ public struct AppMenusModel: Hashable, Sendable {
         canGoForward: Bool,
         perspectives: [PerspectiveChoice],
         perspectiveID: String,
-        columns: [DisassemblyColumnMenuItem]
+        columns: [DisassemblyColumnMenuItem],
+        isSessionOpen: Bool = true
     ) {
         self.execution = execution
         self.canGoBack = canGoBack
@@ -24,7 +27,19 @@ public struct AppMenusModel: Hashable, Sendable {
         self.perspectives = perspectives
         self.perspectiveID = perspectiveID
         self.columns = columns
+        self.isSessionOpen = isSessionOpen
     }
+
+    /// The menus while the connection screen shows: every session command disabled.
+    public static let noSession = AppMenusModel(
+        execution: ExecutionControlsModel(status: .disconnected),
+        canGoBack: false,
+        canGoForward: false,
+        perspectives: [],
+        perspectiveID: "",
+        columns: [],
+        isSessionOpen: false
+    )
 
     public static func make(
         status: SessionStatus,

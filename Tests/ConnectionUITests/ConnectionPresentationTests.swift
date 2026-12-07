@@ -1,6 +1,6 @@
 import XCTest
 import DebuggerCore
-@testable import DebuggerUI
+@testable import ConnectionUI
 
 final class ConnectionPresentationTests: XCTestCase {
     private func descriptor(_ id: String, icon: String = "network", fields: [ConnectionField] = []) -> BackendDescriptor {
@@ -93,7 +93,6 @@ final class ConnectionPresentationTests: XCTestCase {
     func testControlsPerStatus() {
         let idle = ConnectionControlsModel(status: .disconnected, isTesting: false)
         XCTAssertFalse(idle.isBusy)
-        XCTAssertFalse(idle.canDisconnect)
         XCTAssertNil(idle.errorMessage)
 
         XCTAssertTrue(ConnectionControlsModel(status: .disconnected, isTesting: true).isBusy)
@@ -102,7 +101,6 @@ final class ConnectionPresentationTests: XCTestCase {
         XCTAssertTrue(connecting.isConnecting)
         XCTAssertTrue(connecting.isBusy)
 
-        XCTAssertTrue(ConnectionControlsModel(status: .running, isTesting: false).canDisconnect)
         XCTAssertEqual(ConnectionControlsModel(status: .error("Timed out"), isTesting: false).errorMessage, "Timed out")
     }
 

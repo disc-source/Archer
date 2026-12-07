@@ -215,7 +215,8 @@ public struct ToolbarModel: Hashable, Sendable {
 
 /// User intents emitted by the toolbar.
 public enum ToolbarAction: Hashable, Sendable {
-    case connect
+    /// End the session; the host then shows the connection screen.
+    case switchBackend
     case back
     case forward
     case interrupt
@@ -227,5 +228,4 @@ public enum ToolbarAction: Hashable, Sendable {
     case setArchitecture(TargetArchitecture)
     case loadSymbols(path: String, textOffset: Address?)
     case setPerspective(String)
-    case toggleCommandPalette
 }

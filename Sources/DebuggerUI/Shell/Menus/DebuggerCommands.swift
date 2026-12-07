@@ -1,15 +1,16 @@
 import SwiftUI
 
-/// Store adapter for `AppMenus`: add with `.commands { DebuggerCommands(store: store) }`.
+/// Store adapter for `AppMenus`: add with `.commands { DebuggerCommands(store: session) }`.
+/// With no session (the connection screen is showing) the session commands are disabled.
 public struct DebuggerCommands: Commands {
-    let store: DebugStore
+    let store: DebugStore?
 
-    public init(store: DebugStore) {
+    public init(store: DebugStore?) {
         self.store = store
     }
 
     public var body: some Commands {
-        AppMenus(model: store.appMenusModel, onAction: store.handle)
+        AppMenus(model: store?.appMenusModel ?? .noSession, onAction: { store?.handle($0) })
     }
 }
 

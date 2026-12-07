@@ -4,6 +4,9 @@ import DebuggerCore
 
 /// Central @Observable @MainActor session driving the SwiftUI shell and AppKit canvases.
 ///
+/// One store serves one debug session: the host builds it with the config to connect with and
+/// drops it when `onClose` reports that the session ended.
+///
 /// Owns the backend connection, execution control, navigation, and the tiered refresh that
 /// keeps visible views in sync. Feature state and feature-local actions live in the feature
 /// stores below; anything that spans several features is coordinated here.
@@ -13,7 +16,6 @@ public final class DebugStore {
     public let registry: BackendRegistry
 
     // MARK: - Feature stores
-    public let connection: ConnectionStore
     public let console: ConsoleStore
     public let breakpoints: BreakpointsStore
     public let registers: RegistersStore
@@ -31,6 +33,11 @@ public final class DebugStore {
     private var connectGeneration = 0
 
     public private(set) var status: SessionStatus = .disconnected
+    /// The config of the current (or last) connect; a restart after the target exits reuses it.
+    public private(set) var config: TargetConnectionConfig
+    /// Called once when a live session ends: a disconnect or stop, or the backend going away.
+    /// Not called when a connect fails; the status then holds the error.
+    public var onClose: (() -> Void)?
     public private(set) var sessionInfo: SessionInfo?
     public private(set) var capabilities: BackendCapabilities = []
     public private(set) var architecture: TargetArchitecture = .aarch64
@@ -44,7 +51,7 @@ public final class DebugStore {
     public private(set) var navigationHistory = NavigationHistory()
 
     // MARK: - Workspace
-    /// The perspectives on offer; the toolbar, View menu and palette list them in this order.
+    /// The perspectives on offer; the toolbar and View menu list them in this order.
     public let perspectives: PerspectiveRegistry
     /// The perspective showing and each tab group's selected tab.
     public private(set) var workspace: WorkspaceSelection {
@@ -53,8 +60,6 @@ public final class DebugStore {
             Task { await loadMissingForCurrentView() }
         }
     }
-    public var isConnectionSheetPresented: Bool = false
-    public var isCommandPalettePresented: Bool = false
 
     // Views loaded lazily: data is fetched only while visible and marked stale otherwise.
     private var registersStale = true
@@ -85,13 +90,14 @@ public final class DebugStore {
 
     public init(
         registry: BackendRegistry,
+        config: TargetConnectionConfig = TargetConnectionConfig(),
         perspectives: PerspectiveRegistry = .standard,
         defaults: UserDefaults = .standard
     ) {
         self.registry = registry
+        self.config = config
         self.perspectives = perspectives
         workspace = perspectives.initialSelection
-        connection = ConnectionStore(registry: registry, defaults: defaults)
         console = ConsoleStore(wireFormatters: { registry.wireLogFormatters() })
         breakpoints = BreakpointsStore()
         registers = RegistersStore()
@@ -117,8 +123,7 @@ public final class DebugStore {
         let generation = connectGeneration
         await tearDownSession(killTarget: false)
         guard generation == connectGeneration else { return }
-        connection.save(config)
-        connection.clearTestResult()
+        self.config = config
         status = .connecting
 
         // Reset all stale state from any prior session
@@ -176,6 +181,13 @@ public final class DebugStore {
     public func disconnect(killTarget: Bool = false) async {
         connectGeneration += 1
         await tearDownSession(killTarget: killTarget)
+        sessionClosed()
+    }
+
+    private func sessionClosed() {
+        let onClose = onClose
+        self.onClose = nil
+        onClose?()
     }
 
     /// Stops all session work and disconnects the current backend.
@@ -203,7 +215,7 @@ public final class DebugStore {
     /// Continues, or reconnects with the last config once the target has exited.
     public func continueExecution() {
         if status.isExited {
-            Task { await self.connect(config: self.connection.config) }
+            Task { await self.connect(config: self.config) }
             return
         }
         runBackendAction { try await $0.continueExecution() }
@@ -663,6 +675,7 @@ public final class DebugStore {
             refreshTask?.cancel()
             status = .disconnected
             if let reason { log(.log, "\(reason)\n") }
+            sessionClosed()
         case .error(let msg):
             log(.log, "Error: \(msg)\n")
         case .symbolsLoaded(let mod):

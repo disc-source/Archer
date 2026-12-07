@@ -15,10 +15,10 @@ public struct WorkspaceToolbar: ToolbarContent {
 
     public var body: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
-            Button { onAction(.connect) } label: {
-                Label("Connect", systemImage: model.isConnected ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle")
+            Button { onAction(.switchBackend) } label: {
+                Label("Switch Backend", systemImage: model.isConnected ? "bolt.horizontal.circle.fill" : "bolt.horizontal.circle")
             }
-            .help("Connect / Load Another App (⌘⇧C)")
+            .help("Disconnect & Switch Backend (⌘⇧C)")
 
             Button { onAction(.back) } label: { Image(systemName: "chevron.left") }
                 .disabled(!model.canGoBack)
@@ -63,11 +63,6 @@ public struct WorkspaceToolbar: ToolbarContent {
             .pickerStyle(.segmented)
             .fixedSize()
             .help("Switch Workspace Perspective (⌘1 … ⌘\(min(model.perspectives.count, 9)))")
-
-            Button { onAction(.toggleCommandPalette) } label: {
-                Image(systemName: "magnifyingglass")
-            }
-            .help("Command Palette (⌘K)")
         }
     }
 }

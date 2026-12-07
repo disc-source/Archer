@@ -8,33 +8,28 @@ public struct PerspectiveDescriptor: Identifiable, Hashable, Sendable {
     public let title: String
     /// View menu item.
     public let menuTitle: String
-    /// Command palette description.
-    public let subtitle: String
     public let layout: LayoutNode
 
-    public init(id: String, title: String, menuTitle: String? = nil, subtitle: String, layout: LayoutNode) {
+    public init(id: String, title: String, menuTitle: String? = nil, layout: LayoutNode) {
         self.id = id
         self.title = title
         self.menuTitle = menuTitle ?? "\(title) Perspective"
-        self.subtitle = subtitle
         self.layout = layout
     }
 }
 
-/// What the toolbar, menus and palette show for a perspective.
+/// What the toolbar and menus show for a perspective.
 public struct PerspectiveChoice: Identifiable, Hashable, Sendable {
     public let id: String
     public let title: String
     public let menuTitle: String
-    public let subtitle: String
     /// ⌘ digit, from registration order (1–9); `nil` past the ninth.
     public let shortcut: Int?
 
-    public init(id: String, title: String, menuTitle: String, subtitle: String, shortcut: Int?) {
+    public init(id: String, title: String, menuTitle: String, shortcut: Int?) {
         self.id = id
         self.title = title
         self.menuTitle = menuTitle
-        self.subtitle = subtitle
         self.shortcut = shortcut
     }
 }
@@ -82,7 +77,7 @@ public struct PerspectiveRegistry: Sendable {
 
     public var choices: [PerspectiveChoice] {
         all.enumerated().map { index, p in
-            PerspectiveChoice(id: p.id, title: p.title, menuTitle: p.menuTitle, subtitle: p.subtitle,
+            PerspectiveChoice(id: p.id, title: p.title, menuTitle: p.menuTitle,
                               shortcut: index < 9 ? index + 1 : nil)
         }
     }
@@ -129,7 +124,6 @@ extension PerspectiveRegistry {
 
     public static let sourceFirst = PerspectiveDescriptor(
         id: "source", title: "Source", menuTitle: "Source-First Perspective",
-        subtitle: "Calm source-first layout",
         layout: .split(.vertical, [
             .split(.horizontal, [
                 .component(.source, size: SizeHints(minWidth: 520)),
@@ -141,7 +135,6 @@ extension PerspectiveRegistry {
 
     public static let hybrid = PerspectiveDescriptor(
         id: "hybrid", title: "Hybrid", menuTitle: "Hybrid Source + Disassembly",
-        subtitle: "Synced Source + Disassembly + Registers",
         layout: .split(.vertical, [
             .split(.horizontal, [
                 .component(.source, size: SizeHints(minWidth: 340)),
@@ -154,7 +147,6 @@ extension PerspectiveRegistry {
 
     public static let lowLevel = PerspectiveDescriptor(
         id: "low-level", title: "Low-Level", menuTitle: "Low-Level 4-Pane Perspective",
-        subtitle: "Classic OllyDbg/x64dbg 4-pane layout",
         layout: .split(.vertical, [
             .split(.horizontal, [
                 .component(.disassembly, size: SizeHints(minWidth: 520)),

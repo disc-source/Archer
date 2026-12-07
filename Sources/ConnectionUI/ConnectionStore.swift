@@ -19,7 +19,7 @@ public final class ConnectionStore {
 
     @ObservationIgnored private let defaults: UserDefaults
 
-    init(registry: BackendRegistry, defaults: UserDefaults) {
+    public init(registry: BackendRegistry, defaults: UserDefaults) {
         self.registry = registry
         self.defaults = defaults
         self.config = Self.restoredConfig(

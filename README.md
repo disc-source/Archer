@@ -34,12 +34,11 @@ swift run DebuggerUITests    # a single suite
    ```bash
    qemu-system-aarch64 -M virt -cpu cortex-a72 -kernel kernel.elf -nographic -s -S
    ```
-2. In `Archer`, open **Connect (`Cmd+Shift+C`)** → **GDB/MI3 Remote**, select your cross-GDB binary (e.g. `aarch64-elf-gdb`, `x86_64-elf-gdb`, or `gdb`), set `localhost:1234`, attach your `kernel.elf`, and connect.
+2. In `Archer`, on the connection screen pick **GDB/MI3 Remote**, select your cross-GDB binary (e.g. `aarch64-elf-gdb`, `x86_64-elf-gdb`, or `gdb`), set `localhost:1234`, attach your `kernel.elf`, and connect.
 3. Switch perspectives anytime:
    - `Cmd+1` — **Source-First**
    - `Cmd+2` — **Hybrid Source + Disassembly** (synced line ↔ instruction + jump arrows)
    - `Cmd+3` — **Low-Level / Reverse Engineering** (4-pane Disasm, Registers, Hex, Stack)
-   - `Cmd+K` — **Command Palette** (jump to address/symbol, toggle modes, run QEMU `monitor` commands)
 
 ## Launch Scripts
 

@@ -75,10 +75,6 @@ public final class DisassemblyStore {
         requestReload()
     }
 
-    public func toggleMixedMode() {
-        setMode(mode == .mixedSourceAndAssembly ? .assemblyOnly : .mixedSourceAndAssembly)
-    }
-
     public func setSyntax(_ syntax: DisassemblySyntax) {
         self.syntax = syntax
         session?.runBackendAction { backend in
