@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Observation
 import DebuggerCore
 
@@ -177,7 +178,7 @@ public final class DebugStore {
             eventPumpTask?.cancel()
             backend = nil
             status = .error(error.localizedDescription)
-            log(.log, "Connection failed: \(error.localizedDescription)\n")
+            report("Connection failed: \(error.localizedDescription)")
         }
     }
 
@@ -208,7 +209,7 @@ public final class DebugStore {
         sessionInfo = info
         capabilities = keptCapabilities
         status = .paused(StopInfo(reason: .exited, address: activePC))
-        log(.log, killTarget ? "Target terminated.\n" : "Detached from remote target.\n")
+        report(killTarget ? "Target terminated." : "Detached from remote target.", level: .default)
     }
 
     private func sessionClosed() {
@@ -313,7 +314,7 @@ public final class DebugStore {
                 do {
                     try await variables.reloadLocals(using: backend, threadID: currentThreadID, frameIndex: frame.level, trackChanges: false)
                 } catch {
-                    log(.log, "Locals error: \(error.localizedDescription)\n")
+                    report("Locals error: \(error.localizedDescription)")
                 }
             }
         }
@@ -387,7 +388,7 @@ public final class DebugStore {
         do {
             try await symbols.reload(using: backend)
         } catch {
-            log(.log, "Symbols error: \(error.localizedDescription)\n")
+            report("Symbols error: \(error.localizedDescription)")
         }
     }
 
@@ -494,7 +495,7 @@ public final class DebugStore {
                     self.currentThreadID = active.id
                 }
             } catch {
-                self.log(.log, "Threads error: \(error.localizedDescription)\n")
+                self.report("Threads error: \(error.localizedDescription)")
             }
 
             do {
@@ -505,7 +506,7 @@ public final class DebugStore {
                     self.architecture = arch
                 }
             } catch {
-                self.log(.log, "Stack frames error: \(error.localizedDescription)\n")
+                self.report("Stack frames error: \(error.localizedDescription)")
             }
 
             if self.needsRegisters {
@@ -514,7 +515,7 @@ public final class DebugStore {
                     guard !Task.isCancelled else { return }
                     self.registersStale = false
                 } catch {
-                    self.log(.log, "Registers error: \(error.localizedDescription)\n")
+                    self.report("Registers error: \(error.localizedDescription)")
                 }
             }
 
@@ -556,7 +557,7 @@ public final class DebugStore {
                 try await self.variables.reloadLocals(using: backend, threadID: self.currentThreadID, frameIndex: self.selectedFrameIndex, trackChanges: true)
                 guard !Task.isCancelled else { return }
             } catch {
-                self.log(.log, "Locals error: \(error.localizedDescription)\n")
+                self.report("Locals error: \(error.localizedDescription)")
             }
 
             await self.variables.refreshWatches(using: backend, frameIndex: self.selectedFrameIndex)
@@ -567,7 +568,7 @@ public final class DebugStore {
                 guard !Task.isCancelled else { return }
                 self.breakpoints.items = newBps
             } catch {
-                self.log(.log, "Breakpoints error: \(error.localizedDescription)\n")
+                self.report("Breakpoints error: \(error.localizedDescription)")
             }
 
             if self.needsMemoryMap && (forceFull || self.memory.regions.isEmpty || self.memoryMapStale) {
@@ -575,7 +576,7 @@ public final class DebugStore {
                     try await self.memory.reloadRegions(using: backend)
                     if !Task.isCancelled { self.memoryMapStale = false }
                 } catch {
-                    self.log(.log, "Memory map error: \(error.localizedDescription)\n")
+                    self.report("Memory map error: \(error.localizedDescription)")
                 }
             }
 
@@ -620,7 +621,7 @@ public final class DebugStore {
                 try await registers.reload(using: backend, threadID: currentThreadID, frameIndex: selectedFrameIndex)
                 registersStale = false
             } catch {
-                log(.log, "Registers error: \(error.localizedDescription)\n")
+                report("Registers error: \(error.localizedDescription)")
             }
         }
 
@@ -634,7 +635,7 @@ public final class DebugStore {
                 try await memory.reloadRegions(using: backend)
                 memoryMapStale = false
             } catch {
-                log(.log, "Memory map error: \(error.localizedDescription)\n")
+                report("Memory map error: \(error.localizedDescription)")
             }
         }
 
@@ -699,16 +700,16 @@ public final class DebugStore {
         case .breakpointsChanged(let list):
             breakpoints.items = list
         case .consoleOutput(let stream, let text):
-            log(stream, text)
+            console.append(stream, text)
         case .disconnected(let reason):
             refreshTask?.cancel()
             status = .disconnected
-            if let reason { log(.log, "\(reason)\n") }
+            if let reason { report(reason, level: .default) }
             sessionClosed()
         case .error(let msg):
-            log(.log, "Error: \(msg)\n")
+            report("Error: \(msg)")
         case .symbolsLoaded(let mod):
-            log(.log, "Loaded symbols: \(mod.name)\n")
+            report("Loaded symbols: \(mod.name)", level: .default)
             reloadSymbolTable()
         }
     }
@@ -745,8 +746,16 @@ extension DebugStore: DebugSession {
         }
     }
 
-    func log(_ stream: ConsoleStream, _ text: String) {
-        console.append(stream, text)
+    /// Records one of Archer's own messages in the unified log (`ArcherLog.session`). The console
+    /// tabs carry only the debugger's and the program's output; failures the user must see will
+    /// get dialogs.
+    func report(_ message: String) {
+        report(message, level: .error)
+    }
+
+    /// `level` `.default` is notice.
+    private func report(_ message: String, level: OSLogType) {
+        ArcherLog.session.log(level: level, "\(message, privacy: .public)")
     }
 
     func runBackendAction(_ operation: @escaping @MainActor (any DebuggerBackend) async throws -> Void) {
@@ -757,7 +766,7 @@ extension DebugStore: DebugSession {
             do {
                 try await operation(backend)
             } catch {
-                self.log(.log, "Error: \(error.localizedDescription)\n")
+                self.report("Error: \(error.localizedDescription)")
             }
         }
     }

@@ -33,6 +33,10 @@ public enum ArcherLog {
     public static let lldb = Logger(subsystem: subsystem, category: "lldb")
     /// Every line sent to or received from gdb / lldb-dap, at `debug`.
     public static let wire = Logger(subsystem: subsystem, category: "wire")
+    /// Archer's own session messages: connection and fetch failures, failed actions, symbols
+    /// loaded, detach / terminate. Never shown in the debugger's tabs, which carry only the
+    /// debugger's and the program's output.
+    public static let session = Logger(subsystem: subsystem, category: "session")
 }
 
 extension Logger {

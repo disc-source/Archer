@@ -186,7 +186,7 @@ public final class MemoryStore {
             changedHexOffsets = DiffEngine.changedMemoryOffsets(previous: hexChunk, current: chunk)
             hexChunk = chunk
         } catch {
-            if !Task.isCancelled { session.log(.log, "Memory read (\(hexBaseAddress.shortHex)): \(error.localizedDescription)\n") }
+            if !Task.isCancelled { session.report("Memory read (\(hexBaseAddress.shortHex)): \(error.localizedDescription)") }
         }
     }
 

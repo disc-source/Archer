@@ -563,10 +563,8 @@ public actor GDBMI3Backend: DebuggerBackend {
             if spec.kind == .logpoint, let msg = spec.logMessage {
                 let escaped = escapeMI(msg)
                 let commands = "-break-commands \(bp.id) \"printf \\\"\(escaped)\\\\n\\\"\" \"continue\""
-                if await runTolerated(commands, level: .error) == nil {
-                    // Without its commands the logpoint is a plain breakpoint and stops the target.
-                    eventContinuation.yield(.consoleOutput(.log, "[Logpoint \(bp.id) could not attach its message; it will stop like a breakpoint]\n"))
-                }
+                // On failure (logged as an error) the logpoint is a plain breakpoint and stops the target.
+                await runTolerated(commands, level: .error)
                 bp.logMessage = msg
             }
             return bp
@@ -1018,9 +1016,7 @@ public actor GDBMI3Backend: DebuggerBackend {
                 guard !isConnecting else { return }
                 if !hasExited {
                     hasExited = true
-                    if let code = results["exit-code"]?.stringValue {
-                        eventContinuation.yield(.consoleOutput(.log, "[Target exited with status \(code)]\n"))
-                    }
+                    ArcherLog.gdb.notice("Target exited with status \(results["exit-code"]?.stringValue ?? "0", privacy: .public)")
                     eventContinuation.yield(.stopped(StopInfo(reason: .exited)))
                 }
             } else if asyncClass == "gdb-exited" {

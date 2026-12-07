@@ -261,7 +261,8 @@ public enum ConsoleStream: String, Sendable {
     case target
     /// QEMU monitor commands and their output.
     case monitor
-    /// Archer's and the debugger's status messages and stderr.
+    /// The debugger's own log messages and stderr (gdb's `&` stream, lldb-dap's stderr).
+    /// Archer's own messages go to `ArcherLog.session`, not here.
     case log
     /// Protocol traffic with gdb / lldb-dap, sent only with `--log-traffic` (`.wireTrafficLog`).
     case wire

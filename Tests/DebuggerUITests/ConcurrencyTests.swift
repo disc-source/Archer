@@ -38,6 +38,10 @@ private actor ScriptedBackend: DebuggerBackend {
 
     func setSymbols(_ result: Result<[SymbolInfo], BackendError>) { symbolResult = result }
 
+    /// Console commands fail with this debugger message, like a gdb `^error` reply.
+    private var consoleFailure: String?
+    func setConsoleFailure(_ message: String?) { consoleFailure = message }
+
     func fetchSymbols() async throws -> [SymbolInfo] {
         symbolCalls += 1
         return try symbolResult.get()
@@ -109,7 +113,10 @@ private actor ScriptedBackend: DebuggerBackend {
     func expandVariable(id: String) async throws -> [VariableNode] { [] }
     func updateVariables() async throws -> [VariableDelta] { [] }
     func evaluateExpression(_ expr: String, frameIndex: Int) async throws -> EvalResult { throw BackendError.cancelled }
-    func executeConsoleCommand(_ command: String) async throws -> String { "" }
+    func executeConsoleCommand(_ command: String) async throws -> String {
+        if let consoleFailure { throw BackendError.commandFailed(command: command, message: consoleFailure) }
+        return ""
+    }
     func executeMonitorCommand(_ command: String) async throws -> String { "" }
 }
 
@@ -127,13 +134,20 @@ private final class BackendSession: DebugSession {
     var topFrameLocation: SourceLocation?
     var referencedSourcePaths: [String] = []
     var logged: [String] = []
+    /// Runs `runBackendAction` operations, reporting what they throw, as `DebugStore` does.
+    var runsActions = false
 
     init(backend: any DebuggerBackend) { self.backend = backend }
 
     func beginLoading(_ label: String) -> UUID { UUID() }
     func endLoading(_ token: UUID) {}
-    func log(_ stream: ConsoleStream, _ text: String) { logged.append(text) }
-    func runBackendAction(_ operation: @escaping @MainActor (any DebuggerBackend) async throws -> Void) {}
+    func report(_ message: String) { logged.append(message) }
+    func runBackendAction(_ operation: @escaping @MainActor (any DebuggerBackend) async throws -> Void) {
+        guard runsActions, let backend else { return }
+        Task {
+            do { try await operation(backend) } catch { self.report(error.localizedDescription) }
+        }
+    }
     func refreshAll(forceFull: Bool) async {}
     func syncWorkspaceToSourceFile(path: String, line: Int?) async {}
 }
@@ -168,6 +182,23 @@ final class ConcurrencyTests: XCTestCase {
         for text in texts { console.append(.debugger, text) }
         spin { console.lines.count == texts.count }
         XCTAssertEqual(console.lines.map(\.text), texts)
+    }
+
+    @MainActor
+    func testARejectedCommandShowsTheDebuggersReplyNotAnArcherError() {
+        let backend = ScriptedBackend()
+        let session = BackendSession(backend: backend)
+        session.runsActions = true
+        let console = ConsoleStore()
+        console.session = session
+        Task { await backend.setConsoleFailure("No symbol \"foo\" in current context.") }
+        spin(for: 0.05)
+
+        console.execute("print foo")
+        spin { console.lines.count == 2 }
+        XCTAssertEqual(console.lines.map(\.stream), [.debugger, .debugger])
+        XCTAssertEqual(console.lines.map(\.text), ["(debugger) print foo\n", "No symbol \"foo\" in current context.\n"])
+        XCTAssertTrue(session.logged.isEmpty, "the debugger's reply is not an Archer error: \(session.logged)")
     }
 
     @MainActor

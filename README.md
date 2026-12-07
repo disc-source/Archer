@@ -65,19 +65,19 @@ scripts/run_mock.sh x86 --syntax att
 
 ## Logging
 
-Archer logs to macOS unified logging under the subsystem `dev.sahayaraj.archer`, with the categories `gdb`, `lldb` and `wire` (every message sent to or received from gdb / lldb-dap). By default only `notice` and `error` messages are kept: session lifecycle, degraded behavior and failures. `info` (debugger stderr) and `debug` (tolerated failures, wire traffic) cost almost nothing until turned on.
+Archer logs to macOS unified logging under the subsystem `dev.sahayaraj.archer`, with the categories `gdb`, `lldb`, `wire` (every message sent to or received from gdb / lldb-dap) and `session` (Archer's own messages: connection and fetch failures, failed actions, symbols loaded). Archer's own messages appear only here, never in the app's tabs. By default only `notice` and `error` messages are kept: session lifecycle, degraded behavior and failures. `info` (debugger stderr) and `debug` (tolerated failures, wire traffic) cost almost nothing until turned on.
 
 ```bash
 # Watch everything, debug included (Console.app works too; the full path dodges zsh's own `log` builtin):
 /usr/bin/log stream --level debug --predicate 'subsystem == "dev.sahayaraj.archer"'
 
-# Choose what is kept (needs sudo; add --category gdb|lldb|wire for one channel):
+# Choose what is kept (needs sudo; add --category gdb|lldb|wire|session for one channel):
 sudo /usr/bin/log config --subsystem dev.sahayaraj.archer --mode level:debug   # or level:info
 sudo /usr/bin/log config --subsystem dev.sahayaraj.archer --mode level:off     # disable
 sudo /usr/bin/log config --subsystem dev.sahayaraj.archer --reset              # back to defaults
 ```
 
-`--log-traffic` (or `scripts/run_logged.sh`) is separate: it shows the wire traffic, pretty-printed, in a Wire Log tab next to the Console (the tab appears only with this flag) and on stdout. The Console tab shows only the debugged program's output; commands to the debugger, its replies, status messages and debugger stderr are in the tab named after it (GDB or LLDB).
+`--log-traffic` (or `scripts/run_logged.sh`) is separate: it shows the wire traffic, pretty-printed, in a Wire Log tab next to the Console (the tab appears only with this flag) and on stdout. The Console tab shows only the debugged program's output; commands to the debugger, its replies, and its own log and stderr are in the tab named after it (GDB or LLDB).
 
 ## Project Layout
 

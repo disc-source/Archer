@@ -25,8 +25,8 @@ protocol DebugSession: AnyObject {
     /// Marks the start of a user-visible load; pair with `endLoading`.
     func beginLoading(_ label: String) -> UUID
     func endLoading(_ token: UUID)
-    /// Appends a line to the debugger console.
-    func log(_ stream: ConsoleStream, _ text: String)
+    /// Records a failure in the unified log (`ArcherLog.session`); never in the console tabs.
+    func report(_ message: String)
     /// Runs a backend operation with a loading indicator, logging any error to the console.
     func runBackendAction(_ operation: @escaping @MainActor (any DebuggerBackend) async throws -> Void)
     /// Re-syncs every visible view with the target.

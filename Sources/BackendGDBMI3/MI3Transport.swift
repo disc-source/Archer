@@ -339,7 +339,6 @@ public actor MI3Transport {
             ArcherLog.gdb.error("gdb exited with status \(status)")
         }
         failAllPending(with: BackendError.notConnected)
-        recordContinuation.yield(.logStream("[gdb exited with status \(status)]\n"))
         recordContinuation.yield(.notifyAsync(token: nil, asyncClass: "gdb-exited", results: ["status": .string("\(status)")]))
         process = nil
     }

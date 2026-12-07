@@ -277,7 +277,6 @@ public actor LLDBBackend: DebuggerBackend {
         }
         if let cfgResp, !cfgResp.success {
             ArcherLog.lldb.notice("configurationDone failed: \(cfgResp.errorMessage, privacy: .public)")
-            eventContinuation.yield(.consoleOutput(.log, "configurationDone warning: \(cfgResp.errorMessage)\n"))
         }
 
         // 4. Verify launch succeeded
@@ -1255,7 +1254,6 @@ public actor LLDBBackend: DebuggerBackend {
             hasExited = true
             let code = event.body["exitCode"]?.intValue ?? 0
             ArcherLog.lldb.notice("Target exited with status \(code)")
-            eventContinuation.yield(.consoleOutput(.log, "[Process exited with status \(code)]\n"))
             eventContinuation.yield(.stopped(StopInfo(reason: .exited)))
 
         case "terminated":

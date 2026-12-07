@@ -21,7 +21,7 @@ private final class FakeSession: DebugSession {
 
     func beginLoading(_ label: String) -> UUID { UUID() }
     func endLoading(_ token: UUID) {}
-    func log(_ stream: ConsoleStream, _ text: String) { logged.append(text) }
+    func report(_ message: String) { logged.append(message) }
     func runBackendAction(_ operation: @escaping @MainActor (any DebuggerBackend) async throws -> Void) { backendActions += 1 }
     func refreshAll(forceFull: Bool) async {}
     func syncWorkspaceToSourceFile(path: String, line: Int?) async {}

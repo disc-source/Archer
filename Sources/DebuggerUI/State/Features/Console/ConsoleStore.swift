@@ -65,9 +65,15 @@ public final class ConsoleStore {
         guard !trimmed.isEmpty, let session else { return }
         append(.debugger, "\(DebuggerPanelModel.prompt(for: session.backend?.debuggerName)) \(trimmed)\n")
         session.runBackendAction { backend in
-            let out = try await backend.executeConsoleCommand(trimmed)
-            if !out.isEmpty {
-                self.append(.debugger, out)
+            do {
+                let out = try await backend.executeConsoleCommand(trimmed)
+                if !out.isEmpty {
+                    self.append(.debugger, out)
+                }
+            } catch BackendError.commandFailed(_, let message) {
+                // The debugger's own error reply, as its command line would print it.
+                self.append(.debugger, message + "\n")
+                return
             }
             await session.refreshAll(forceFull: false)
         }
@@ -79,7 +85,13 @@ public final class ConsoleStore {
         guard !trimmed.isEmpty, let session else { return }
         append(.monitor, "(qemu) \(trimmed)\n")
         session.runBackendAction { backend in
-            let out = try await backend.executeMonitorCommand(trimmed)
+            let out: String
+            do {
+                out = try await backend.executeMonitorCommand(trimmed)
+            } catch BackendError.commandFailed(_, let message) {
+                self.append(.monitor, message + "\n")
+                return
+            }
             if !out.isEmpty {
                 self.append(.monitor, out)
             }

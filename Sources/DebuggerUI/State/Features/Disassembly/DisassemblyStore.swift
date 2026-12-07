@@ -171,7 +171,7 @@ public final class DisassemblyStore {
             guard !Task.isCancelled else { return }
             await apply(primaryItems: primaryItems)
         } catch {
-            if !Task.isCancelled { session.log(.log, "Disassembly error: \(error.localizedDescription)\n") }
+            if !Task.isCancelled { session.report("Disassembly error: \(error.localizedDescription)") }
         }
     }
 
@@ -202,7 +202,7 @@ public final class DisassemblyStore {
             items = loaded
             branchArrows = analyze(loaded)
         } catch {
-            if !Task.isCancelled { session.log(.log, "Disassembly error (\(section.name)): \(error.localizedDescription)\n") }
+            if !Task.isCancelled { session.report("Disassembly error (\(section.name)): \(error.localizedDescription)") }
         }
     }
 
