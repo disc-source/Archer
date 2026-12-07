@@ -69,20 +69,76 @@ public struct ConnectionPathSpec: Hashable, Sendable {
     public let browseTitle: String
     /// Finds candidates (e.g. installed debugger binaries); run when the form shows the field.
     public let detect: (@Sendable () -> [String])?
+    /// Check the value as a folder on this Mac (see `PathValidator.directoryIssue`). Off for
+    /// paths that may name files on another host (e.g. GDB over SSH).
+    public let validatesLocalDirectory: Bool
 
-    public init(selects: Selection = .file, browseTitle: String, detect: (@Sendable () -> [String])? = nil) {
+    public init(selects: Selection = .file, browseTitle: String, detect: (@Sendable () -> [String])? = nil,
+                validatesLocalDirectory: Bool = false) {
         self.selects = selects
         self.browseTitle = browseTitle
         self.detect = detect
+        self.validatesLocalDirectory = validatesLocalDirectory
     }
 
     public static func == (a: Self, b: Self) -> Bool {
         a.selects == b.selects && a.browseTitle == b.browseTitle && (a.detect == nil) == (b.detect == nil)
+            && a.validatesLocalDirectory == b.validatesLocalDirectory
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(selects)
         hasher.combine(browseTitle)
+        hasher.combine(validatesLocalDirectory)
+    }
+}
+
+/// A problem with a path entered in the connection form.
+public struct PathIssue: Hashable, Sendable {
+    public enum Severity: Hashable, Sendable {
+        /// Connecting may still work, but probably not as intended.
+        case warning
+        /// Connecting will fail or use the wrong folder.
+        case error
+    }
+
+    public let severity: Severity
+    public let message: String
+
+    public init(_ severity: Severity, _ message: String) {
+        self.severity = severity
+        self.message = message
+    }
+}
+
+/// Checks paths entered in the connection form against this Mac's filesystem.
+public enum PathValidator {
+    /// The problem with `path` as a working directory, or nil when it is fine or empty
+    /// (empty means "use the default").
+    public static func directoryIssue(_ path: String, fileManager fm: FileManager = .default) -> PathIssue? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("~") {
+            return PathIssue(.error, "“~” isn't expanded here; enter the full path (e.g. /Users/…).")
+        }
+        guard trimmed.hasPrefix("/") else {
+            return PathIssue(.error, "Enter an absolute path starting with “/”.")
+        }
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: trimmed, isDirectory: &isDir) else {
+            return PathIssue(.error, "Folder not found.")
+        }
+        guard isDir.boolValue else {
+            return PathIssue(.error, "This is a file, not a folder.")
+        }
+        // A directory's execute bit is what lets a process change into it.
+        guard fm.isReadableFile(atPath: trimmed), fm.isExecutableFile(atPath: trimmed) else {
+            return PathIssue(.error, "No permission to open this folder.")
+        }
+        if trimmed != path {
+            return PathIssue(.warning, "Leading or trailing spaces will be removed.")
+        }
+        return nil
     }
 }
 
@@ -266,7 +322,8 @@ public extension ConnectionField {
         ConnectionField(
             key: TargetConnectionConfig.CommonKey.workingDirectory,
             label: label,
-            kind: .path(ConnectionPathSpec(selects: .directory, browseTitle: "Select Working Directory")),
+            kind: .path(ConnectionPathSpec(selects: .directory, browseTitle: "Select Working Directory",
+                                           validatesLocalDirectory: true)),
             defaultValue: .string(""),
             flag: "cwd"
         )

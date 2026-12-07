@@ -141,6 +141,28 @@ public actor LLDBBackend: DebuggerBackend {
             }
         }
 
+        if let cwdCheck = config.workingDirectoryCheck() {
+            checks.append(cwdCheck)
+            if !cwdCheck.passed {
+                return ConnectionTestResult(success: false, summary: "Working directory is not usable", checks: checks)
+            }
+        }
+
+        if let machInfo = Self.inspectMachO(atPath: programPath) {
+            checks.append(ConnectionTestCheck(
+                label: "Mach-O Executable",
+                passed: true,
+                detail: "\(programPath) (\(machInfo.summary))"
+            ))
+        } else {
+            checks.append(ConnectionTestCheck(
+                label: "Mach-O Executable",
+                passed: false,
+                detail: "File does not have a Mach-O header: \(programPath)"
+            ))
+            return ConnectionTestResult(success: false, summary: "Not a Mach-O binary", checks: checks)
+        }
+
         let probe = DAPTransport(logTraffic: logTraffic)
         do {
             try await probe.start(executable: dapBin, arguments: ["--repl-mode", "command"])
@@ -186,9 +208,10 @@ public actor LLDBBackend: DebuggerBackend {
             currentArch = .aarch64
         }
 
+        try config.requireUsableWorkingDirectory()
         let cwd: String
-        if !config.workingDirectory.isEmpty {
-            cwd = config.workingDirectory
+        if let dir = config.effectiveWorkingDirectory {
+            cwd = dir
         } else {
             cwd = (programPath as NSString).deletingLastPathComponent
         }

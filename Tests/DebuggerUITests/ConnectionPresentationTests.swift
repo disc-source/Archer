@@ -133,6 +133,19 @@ final class ConnectionPresentationTests: XCTestCase {
         XCTAssertEqual(config.backendID, "gdb")
     }
 
+    func testFormReportsWorkingDirectoryIssues() {
+        let descriptors = [descriptor("remote", fields: [host, .workingDirectory()])]
+        let missing = TargetConnectionConfig(backendID: "remote", workingDirectory: "/no/such/archer/dir")
+        let model = ConnectionFormModel.make(descriptors: descriptors, config: missing, testResult: nil)
+        XCTAssertEqual(model.pathIssues["workingDirectory"]?.severity, .error)
+        XCTAssertNil(model.pathIssues["host"])
+
+        let fine = TargetConnectionConfig(backendID: "remote", workingDirectory: NSTemporaryDirectory())
+        XCTAssertTrue(ConnectionFormModel.make(descriptors: descriptors, config: fine, testResult: nil).pathIssues.isEmpty)
+        let empty = TargetConnectionConfig(backendID: "remote")
+        XCTAssertTrue(ConnectionFormModel.make(descriptors: descriptors, config: empty, testResult: nil).pathIssues.isEmpty)
+    }
+
     func testDetailsFetchIsBlockedWhileConnectedOrFetching() {
         XCTAssertTrue(ConnectionDetailsModel(status: .disconnected, isFetching: false, result: nil).canFetch)
         XCTAssertFalse(ConnectionDetailsModel(status: .running, isFetching: false, result: nil).canFetch)

@@ -90,6 +90,28 @@ public struct TargetConnectionConfig: Codable, Sendable, Equatable {
         return copy
     }
 
+    /// The working directory without surrounding whitespace; nil when none is set.
+    public var effectiveWorkingDirectory: String? {
+        let trimmed = workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// A Test Connection check for the working directory; nil when none is set.
+    public func workingDirectoryCheck(fileManager fm: FileManager = .default) -> ConnectionTestCheck? {
+        guard let dir = effectiveWorkingDirectory else { return nil }
+        if let issue = PathValidator.directoryIssue(workingDirectory, fileManager: fm), issue.severity == .error {
+            return ConnectionTestCheck(label: "Working Directory", passed: false, detail: "\(issue.message) \(dir)")
+        }
+        return ConnectionTestCheck(label: "Working Directory", passed: true, detail: dir)
+    }
+
+    /// Throws `launchFailed` when the working directory is set but unusable.
+    public func requireUsableWorkingDirectory(fileManager fm: FileManager = .default) throws {
+        if let check = workingDirectoryCheck(fileManager: fm), !check.passed {
+            throw BackendError.launchFailed("Working directory: \(check.detail)")
+        }
+    }
+
     public func string(_ field: ConnectionField) -> String { value(field).string ?? "" }
     public func int(_ field: ConnectionField) -> Int { value(field).int ?? 0 }
     public func bool(_ field: ConnectionField) -> Bool { value(field).bool ?? false }

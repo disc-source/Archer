@@ -146,6 +146,7 @@ public struct BackendConnectionForm: View {
             }
         case .path(let spec):
             PathField(field.label, path: stringBinding(field), detected: detectedPaths[field.key] ?? [],
+                      issue: model.pathIssues[field.key],
                       browse: { pick(spec) },
                       onPicked: { config = ConnectionConfigEditor.applyingDerivations(of: field, in: config, overwrite: false) })
         }
@@ -193,23 +194,43 @@ private struct PathField: View {
     let title: String
     @Binding var path: String
     let detected: [String]
+    let issue: PathIssue?
     let browse: () -> String?
     /// Runs after a path is chosen from Browse… or the Detected menu (not while typing).
     let onPicked: () -> Void
 
-    init(_ title: String, path: Binding<String>, detected: [String] = [], browse: @escaping () -> String?,
-         onPicked: @escaping () -> Void = {}) {
+    init(_ title: String, path: Binding<String>, detected: [String] = [], issue: PathIssue? = nil,
+         browse: @escaping () -> String?, onPicked: @escaping () -> Void = {}) {
         self.title = title
         self._path = path
         self.detected = detected
+        self.issue = issue
         self.browse = browse
         self.onPicked = onPicked
     }
 
     var body: some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            fieldRow
+            if let issue {
+                Label(issue.message, systemImage: PathIssueStyle.symbol(issue.severity))
+                    .font(.caption)
+                    .foregroundStyle(PathIssueStyle.color(issue.severity))
+                    .accessibilityLabel("\(issue.severity == .error ? "Error" : "Warning"): \(issue.message)")
+            }
+        }
+    }
+
+    private var fieldRow: some View {
         HStack(spacing: 6) {
             TextField(title, text: $path)
                 .font(.system(size: 12, design: .monospaced))
+            if let issue {
+                Image(systemName: PathIssueStyle.symbol(issue.severity))
+                    .foregroundStyle(PathIssueStyle.color(issue.severity))
+                    .help(issue.message)
+                    .accessibilityHidden(true)
+            }
             if !detected.isEmpty {
                 Menu("Detected") {
                     ForEach(detected, id: \.self) { candidate in
@@ -227,6 +248,23 @@ private struct PathField: View {
                     onPicked()
                 }
             }
+        }
+    }
+}
+
+/// Icon and tint for a path problem.
+private enum PathIssueStyle {
+    static func symbol(_ severity: PathIssue.Severity) -> String {
+        switch severity {
+        case .error: "xmark.octagon.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        }
+    }
+
+    static func color(_ severity: PathIssue.Severity) -> Color {
+        switch severity {
+        case .error: .red
+        case .warning: .orange
         }
     }
 }

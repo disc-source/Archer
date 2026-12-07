@@ -104,6 +104,13 @@ public actor GDBMI3Backend: DebuggerBackend {
             }
         }
 
+        if let cwdCheck = target.workingDirectoryCheck() {
+            checks.append(cwdCheck)
+            if !cwdCheck.passed {
+                return ConnectionTestResult(success: false, summary: "Working directory is not usable", checks: checks)
+            }
+        }
+
         let probe: MI3Transport
         do {
             probe = try await startProbe(gdb: gdb, target: target)
@@ -264,7 +271,7 @@ public actor GDBMI3Backend: DebuggerBackend {
         try await probe.start(
             executable: executable,
             arguments: args,
-            workingDirectory: target.workingDirectory.isEmpty ? nil : target.workingDirectory
+            workingDirectory: target.effectiveWorkingDirectory
         )
         _ = try? await probe.send("-gdb-set pagination off")
         _ = try? await probe.send("-gdb-set confirm off")
@@ -333,6 +340,8 @@ public actor GDBMI3Backend: DebuggerBackend {
             args = ["--interpreter=mi3", "--quiet", "--nx"]
         }
 
+        try target.requireUsableWorkingDirectory()
+
         isConnecting = true
         hasExited = false
         defer { isConnecting = false }
@@ -340,7 +349,7 @@ public actor GDBMI3Backend: DebuggerBackend {
         try await transport.start(
             executable: executable,
             arguments: args,
-            workingDirectory: target.workingDirectory.isEmpty ? nil : target.workingDirectory
+            workingDirectory: target.effectiveWorkingDirectory
         )
 
         startRecordPump()

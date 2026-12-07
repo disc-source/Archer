@@ -1,3 +1,4 @@
+import Foundation
 import DebuggerCore
 
 /// One selectable backend card in the connection form.
@@ -95,19 +96,23 @@ public struct ConnectionFormModel: Equatable, Sendable {
     public let rows: [ConnectionFieldRow]
     public let testResult: ConnectionTestResult?
     public let details: ConnectionDetailsModel
+    /// Problems with the draft's path values, by field key (e.g. a missing working directory).
+    public let pathIssues: [String: PathIssue]
 
     public init(
         backends: [BackendCardModel],
         backendID: String,
         rows: [ConnectionFieldRow],
         testResult: ConnectionTestResult?,
-        details: ConnectionDetailsModel = ConnectionDetailsModel()
+        details: ConnectionDetailsModel = ConnectionDetailsModel(),
+        pathIssues: [String: PathIssue] = [:]
     ) {
         self.backends = backends
         self.backendID = backendID
         self.rows = rows
         self.testResult = testResult
         self.details = details
+        self.pathIssues = pathIssues
     }
 
     public static func make(
@@ -117,13 +122,26 @@ public struct ConnectionFormModel: Equatable, Sendable {
         details: ConnectionDetailsModel = ConnectionDetailsModel()
     ) -> ConnectionFormModel {
         let fields = descriptors.first { $0.id == config.backendID }?.connectionFields ?? []
+        let rows = rows(for: fields, config: config)
         return ConnectionFormModel(
             backends: BackendCardModel.make(descriptors: descriptors, selectedID: config.backendID),
             backendID: config.backendID,
-            rows: rows(for: fields, config: config),
+            rows: rows,
             testResult: testResult,
-            details: details
+            details: details,
+            pathIssues: pathIssues(in: rows, config: config)
         )
+    }
+
+    /// Validates the visible path fields that ask for it, against this Mac's filesystem.
+    static func pathIssues(in rows: [ConnectionFieldRow], config: TargetConnectionConfig,
+                           fileManager fm: FileManager = .default) -> [String: PathIssue] {
+        var issues: [String: PathIssue] = [:]
+        for field in rows.flatMap(\.fields) {
+            guard case .path(let spec) = field.kind, spec.validatesLocalDirectory else { continue }
+            issues[field.key] = PathValidator.directoryIssue(config.string(field), fileManager: fm)
+        }
+        return issues
     }
 
     /// The fields whose conditions hold, grouped into rows by `sharesRow`.
