@@ -105,4 +105,35 @@ final class DisassemblyPanePresentationTests: XCTestCase {
         store.handle(DisassemblyPaneAction.canvas(.highlightToken("x0")))
         XCTAssertEqual(store.disassembly.highlightedToken, "x0")
     }
+
+    @MainActor
+    func testSelectingInstructionLoadsItsSourceFileWhenNoneIsOpen() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("archer-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("main.c").path
+        try "int a;\nint b;\nint c;".write(toFile: file, atomically: true, encoding: .utf8)
+
+        let store = DebugStore(registry: BackendRegistry(), defaults: UserDefaults(suiteName: "archer-tests-\(UUID().uuidString)")!)
+        store.disassembly.items = [DisassemblyItem(instruction: DisassemblyInstruction(
+            address: Address(0x1000), opcodes: "90", fullText: "nop", sourceFile: file, sourceLine: 2))]
+        XCTAssertNil(store.source.activeFile)
+
+        store.handle(DisassemblyPaneAction.canvas(.select(Address(0x1000))))
+        let deadline = Date().addingTimeInterval(2)
+        while store.source.activeLines.isEmpty && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+        }
+        XCTAssertEqual(store.source.activeFile.map { ($0 as NSString).resolvingSymlinksInPath },
+                       (file as NSString).resolvingSymlinksInPath)
+        XCTAssertEqual(store.source.activeLines.count, 3)
+        XCTAssertEqual(store.source.highlightedLine, 2)
+    }
+
+    func testInstructionFileMatchesActiveFile() {
+        XCTAssertTrue(DebugStore.isShowing("/src/a.c", activeFile: "/src/a.c"))
+        XCTAssertTrue(DebugStore.isShowing("a.c", activeFile: "/src/a.c"))
+        XCTAssertFalse(DebugStore.isShowing("/src/b.c", activeFile: "/src/a.c"))
+        XCTAssertFalse(DebugStore.isShowing("/src/a.c", activeFile: nil))
+    }
 }

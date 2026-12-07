@@ -437,12 +437,23 @@ public final class DebugStore {
         }
     }
 
-    /// Selects the instruction at `address` and highlights its source line.
+    /// Selects the instruction at `address` and highlights its source line, loading the
+    /// instruction's source file into the source pane when it isn't the one showing.
     public func selectDisassemblyInstruction(at address: Address) {
         disassembly.selectedAddress = address
-        if let line = DisassemblyItemQueries.instruction(at: address, in: disassembly.items)?.sourceLine {
-            source.highlight(line: line)
+        guard let ins = DisassemblyItemQueries.instruction(at: address, in: disassembly.items),
+              let line = ins.sourceLine else { return }
+        source.highlight(line: line)
+        // Loading the file doesn't touch the highlight, so the line set above carries over.
+        if let file = ins.sourceFile, !Self.isShowing(file, activeFile: source.activeFile) {
+            Task { await source.load(location: SourceLocation(file: file, fullPath: file, line: line)) }
         }
+    }
+
+    /// Whether the source pane's `activeFile` is the file an instruction names as `file`.
+    nonisolated static func isShowing(_ file: String, activeFile: String?) -> Bool {
+        guard let activeFile else { return false }
+        return activeFile == file || SourceLocation(file: file, line: 1).matches(filePath: activeFile)
     }
 
     /// Highlights a source line and selects its first instruction, loading disassembly for the
