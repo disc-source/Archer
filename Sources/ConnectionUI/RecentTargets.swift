@@ -54,10 +54,17 @@ public enum RecentTargetState: Equatable, Sendable {
 public struct RecentTargetModel: Identifiable, Equatable, Sendable {
     public let id: String
     public let fileName: String
-    /// "~/src/hello · LLDB"
-    public let detail: String
+    /// The file's folder, with the home folder as "~" ("~/src/hello").
+    public let directory: String
+    /// The backend's display name ("LLDB").
+    public let backendName: String
+    /// The backend's SF Symbol.
+    public let backendIcon: String
     public let state: RecentTargetState
     public let isCurrent: Bool
+
+    /// "~/src/hello · LLDB"
+    public var detail: String { "\(directory) · \(backendName)" }
 
     public static func make(_ list: [RecentTarget], states: [String: RecentTargetState],
                             descriptors: [BackendDescriptor], draft: TargetConnectionConfig,
@@ -66,11 +73,13 @@ public struct RecentTargetModel: Identifiable, Equatable, Sendable {
         return list.map { entry in
             let dir = (entry.path as NSString).deletingLastPathComponent
             let shortDir = dir.hasPrefix(home) ? "~" + dir.dropFirst(home.count) : dir
-            let backend = descriptors.first { $0.id == entry.backendID }?.displayName ?? entry.backendID
+            let backend = descriptors.first { $0.id == entry.backendID }
             return RecentTargetModel(
                 id: entry.id,
                 fileName: (entry.path as NSString).lastPathComponent,
-                detail: "\(shortDir) · \(backend)",
+                directory: shortDir,
+                backendName: backend?.displayName ?? entry.backendID,
+                backendIcon: backend?.iconName ?? "questionmark.square.dashed",
                 state: states[entry.id] ?? .unchanged,
                 isCurrent: entry.backendID == draft.backendID && entry.path == draftPath
             )

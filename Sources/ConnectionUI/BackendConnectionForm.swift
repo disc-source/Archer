@@ -20,13 +20,9 @@ public struct BackendConnectionForm: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            // 1. Backend Picker Cards
-            VStack(alignment: .leading, spacing: 8) {
-                Text("1. Debugger Backend")
-                    .font(.headline)
-
-                HStack(alignment: .top, spacing: 12) {
+        VStack(alignment: .leading, spacing: 24) {
+            FormSection(title: "Debugger") {
+                HStack(alignment: .top, spacing: 10) {
                     ForEach(model.backends) { card in
                         Button {
                             config = ConnectionConfigEditor.selectingBackend(card.id, in: config)
@@ -34,55 +30,71 @@ public struct BackendConnectionForm: View {
                             BackendCard(card: card)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(card.isSelected ? .isSelected : [])
                     }
                 }
                 // Cards share the tallest card's height.
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            // 2. Backend-Specific Settings
-            VStack(alignment: .leading, spacing: 8) {
-                Text("2. Connection Configuration")
-                    .font(.headline)
-
-                Form {
+            FormSection(title: "Connection") {
+                SettingsGroup {
                     if model.rows.isEmpty {
-                        Text("No configuration options available for backend '\(model.backendID)'.")
-                            .font(.caption)
+                        Text("This backend needs no configuration.")
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
+                            .padding(.vertical, 4)
                     }
-                    ForEach(model.rows) { row in
-                        if row.fields.count == 1, let field = row.fields.first {
-                            control(for: field, inRow: false)
-                        } else {
-                            HStack {
-                                ForEach(row.fields) { field in
-                                    control(for: field, inRow: true)
-                                }
-                            }
-                        }
+                    ForEach(Array(model.rows.enumerated()), id: \.element.id) { index, row in
+                        if index > 0 { Divider() }
+                        settingsRow(row)
                     }
                 }
-                .formStyle(.grouped)
                 .onChange(of: config) { onAction(.clearTestResult) }
             }
 
-            // What the picked file gives a session, before connecting
-            if let insight = model.insight {
-                TargetInsightCard(insight: insight, config: $config, onAction: onAction)
-            }
-
-            // 3. Diagnostics: target details fetched by a refresh button, then Test Connection
-            if let details = model.details.result {
-                ConnectionTestResultCard(result: details)
-            }
-            if let result = model.testResult {
-                ConnectionTestResultCard(result: result)
+            // What the picked file gives a session, before connecting; then target details fetched
+            // by a refresh button, and the Test Connection report.
+            if model.insight != nil || model.details.result != nil || model.testResult != nil {
+                FormSection(title: "Target") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let insight = model.insight {
+                            TargetInsightCard(insight: insight, config: $config, onAction: onAction)
+                        }
+                        if let details = model.details.result {
+                            ConnectionTestResultCard(result: details)
+                        }
+                        if let result = model.testResult {
+                            ConnectionTestResultCard(result: result)
+                        }
+                    }
+                }
             }
         }
         .task(id: model.backendID) {
             detectPaths()
         }
+    }
+
+    /// One labelled line of settings: the first field's label on the left, its control (and any
+    /// fields sharing the row, each with its own short label) on the right.
+    private func settingsRow(_ row: ConnectionFieldRow) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            SettingsLabel(label: ConnectionFieldLabel(row.fields.first?.label ?? ""))
+                .frame(width: settingsLabelWidth, alignment: .leading)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                ForEach(Array(row.fields.enumerated()), id: \.element.id) { index, field in
+                    if index > 0 {
+                        Text(ConnectionFieldLabel(field.label).title)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                    }
+                    control(for: field, inRow: row.fields.count > 1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 7)
     }
 
     // MARK: - Backend settings
@@ -132,20 +144,29 @@ public struct BackendConnectionForm: View {
     private func baseControl(for field: ConnectionField, inRow: Bool) -> some View {
         switch field.kind {
         case .text:
-            TextField(field.label, text: stringBinding(field))
+            TextField(field.label, text: stringBinding(field), prompt: Text(""))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
                 .font(.system(size: 12, design: .monospaced))
         case .number:
             TextField(field.label, value: intBinding(field), format: .number.grouping(.never))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
                 .font(.system(size: 12, design: .monospaced))
-                .frame(width: inRow ? 100 : nil)
+                .frame(width: inRow ? 80 : 120)
         case .toggle:
             Toggle(field.label, isOn: boolBinding(field))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
         case .choice(let choices, let segmented):
             let picker = Picker(field.label, selection: stringBinding(field)) {
                 ForEach(choices) { choice in
                     Text(choice.title).tag(choice.value)
                 }
             }
+            .labelsHidden()
+            .fixedSize()
             if segmented {
                 picker.pickerStyle(.segmented)
             } else {
@@ -217,7 +238,7 @@ private struct PathField: View {
     }
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 3) {
+        VStack(alignment: .leading, spacing: 3) {
             fieldRow
             if let issue {
                 Label(issue.message, systemImage: PathIssueStyle.symbol(issue.severity))
@@ -230,7 +251,9 @@ private struct PathField: View {
 
     private var fieldRow: some View {
         HStack(spacing: 6) {
-            TextField(title, text: $path)
+            TextField(title, text: $path, prompt: Text(""))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
                 .font(.system(size: 12, design: .monospaced))
             if let issue {
                 Image(systemName: PathIssueStyle.symbol(issue.severity))
@@ -247,7 +270,7 @@ private struct PathField: View {
                         }
                     }
                 }
-                .frame(width: 96)
+                .fixedSize()
             }
             Button("Browse…") {
                 if let chosen = browse() {
@@ -323,25 +346,35 @@ private struct ChipFlow: Layout {
 
 private struct BackendCard: View {
     let card: BackendCardModel
+    @State private var isHovered = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
                 Image(systemName: card.iconName)
-                    .foregroundStyle(card.isSelected ? Color.accentColor : Color.secondary)
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(card.isSelected ? Color.white : Color.secondary)
+                    .frame(width: 30, height: 30)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7)
+                            .fill(card.isSelected ? Color.accentColor : Color.secondary.opacity(0.12))
+                    )
+                    .accessibilityHidden(true)
                 Text(card.displayName)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)
-                Spacer()
-                if card.isSelected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Color.accentColor)
-                }
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: card.isSelected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(card.isSelected ? Color.accentColor : Color.secondary.opacity(0.5))
+                    .accessibilityHidden(true)
             }
             Text(card.subtitle)
-                .font(.caption)
+                .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
             if !card.chips.isEmpty {
                 ChipFlow(spacing: 4) {
                     ForEach(card.chips, id: \.self) { chip in
@@ -349,23 +382,79 @@ private struct BackendCard: View {
                             .font(.system(size: 10, weight: .medium))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.secondary.opacity(0.14)))
+                            .background(Capsule().fill(Color.secondary.opacity(0.12)))
                             .foregroundStyle(.secondary)
                     }
                 }
-                .padding(.top, 2)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("Supports: \(card.chips.joined(separator: ", "))")
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(card.isSelected ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor))
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(card.isSelected ? Color.accentColor.opacity(0.08) : Color(nsColor: .controlBackgroundColor))
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .stroke(card.isSelected ? Color.accentColor : Color.secondary.opacity(0.25), lineWidth: card.isSelected ? 1.5 : 1)
+                .strokeBorder(card.isSelected ? Color.accentColor
+                              : Color.secondary.opacity(isHovered ? 0.45 : 0.2),
+                              lineWidth: card.isSelected ? 2 : 1)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .onHover { isHovered = $0 }
+    }
+}
+
+/// A setting's name, with its parenthetical (e.g. "optional") as a smaller hint beneath.
+private struct SettingsLabel: View {
+    let label: ConnectionFieldLabel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(label.title)
+                .font(.system(size: 12.5))
+            if let hint = label.hint {
+                Text(hint)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A titled block of the form.
+private struct FormSection<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+            content
+        }
+    }
+}
+
+/// Rows of settings in one rounded box, like a grouped form but aligned with the page.
+private struct SettingsGroup<Content: View>: View {
+
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.2)))
     }
 }
 
@@ -402,11 +491,11 @@ private struct ConnectionTestResultCard: View {
             }
         }
         .padding(12)
-        .background(tint.opacity(0.10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(tint.opacity(0.35))
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(tint.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(tint.opacity(0.3)))
     }
 }
+
+/// Width of the label column in the settings rows.
+private let settingsLabelWidth: CGFloat = 170

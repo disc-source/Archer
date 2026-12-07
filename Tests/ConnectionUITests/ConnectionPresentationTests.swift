@@ -29,6 +29,16 @@ final class ConnectionPresentationTests: XCTestCase {
         model.rows.map { $0.fields.map(\.key) }
     }
 
+    func testFieldLabelSplitsOffItsParenthetical() {
+        XCTAssertEqual(ConnectionFieldLabel("Working Directory (optional)"),
+                       ConnectionFieldLabel(title: "Working Directory", hint: "optional"))
+        XCTAssertEqual(ConnectionFieldLabel("Run to (blank: by language, e.g. main, /^app::main$/)").hint,
+                       "blank: by language, e.g. main, /^app::main$/")
+        XCTAssertEqual(ConnectionFieldLabel("Transport"), ConnectionFieldLabel(title: "Transport", hint: nil))
+        XCTAssertEqual(ConnectionFieldLabel("Architecture(x)").hint, nil, "needs a space before the parenthesis")
+        XCTAssertEqual(ConnectionFieldLabel("(optional)").title, "(optional)", "never leaves an empty title")
+    }
+
     func testBackendCards() {
         let cards = BackendCardModel.make(descriptors: [descriptor("mock", icon: "testtube.2"), descriptor("gdb")], selectedID: "gdb")
         XCTAssertEqual(cards.map(\.id), ["mock", "gdb"])

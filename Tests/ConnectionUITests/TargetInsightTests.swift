@@ -238,6 +238,8 @@ final class TargetInsightTests: XCTestCase {
                                           draft: lldbConfig("/Users/me/src/app"), home: "/Users/me")
         XCTAssertEqual(rows.map(\.fileName), ["app", "kernel.elf"])
         XCTAssertEqual(rows[0].detail, "~/src · LLDB")
+        XCTAssertEqual(rows[0].directory, "~/src")
+        XCTAssertEqual(rows[0].backendName, "LLDB")
         XCTAssertTrue(rows[0].isCurrent)
         XCTAssertEqual(rows[1].state, .missing)
         XCTAssertFalse(rows[1].isCurrent)

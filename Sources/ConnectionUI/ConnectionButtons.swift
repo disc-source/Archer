@@ -30,8 +30,7 @@ struct ConnectionErrorBanner: View {
             Spacer()
         }
         .padding(12)
-        .background(Color.red.opacity(0.14))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.red.opacity(0.4)))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.red.opacity(0.1)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.red.opacity(0.35)))
     }
 }

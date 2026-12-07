@@ -59,9 +59,8 @@ struct TargetInsightCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(tint.opacity(0.07))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(tint.opacity(0.3)))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .background(RoundedRectangle(cornerRadius: 10).fill(tint.opacity(0.07)))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(tint.opacity(0.3)))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("What you'll get")
         .onChange(of: insight.summary) { _, summary in

@@ -83,6 +83,30 @@ public struct ConnectionDetailsModel: Equatable, Sendable {
     }
 }
 
+/// A field label split for display: "Run to (blank: by language)" shows "Run to" with the
+/// parenthetical as a smaller hint beneath, so long labels do not crowd the label column.
+public struct ConnectionFieldLabel: Equatable, Sendable {
+    public let title: String
+    public let hint: String?
+
+    public init(title: String, hint: String?) {
+        self.title = title
+        self.hint = hint
+    }
+
+    public init(_ label: String) {
+        let trimmed = label.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasSuffix(")"), let open = trimmed.range(of: " ("), open.lowerBound > trimmed.startIndex {
+            title = String(trimmed[..<open.lowerBound])
+            let hint = trimmed[open.upperBound..<trimmed.index(before: trimmed.endIndex)]
+            self.hint = hint.isEmpty ? nil : String(hint)
+        } else {
+            title = trimmed
+            hint = nil
+        }
+    }
+}
+
 /// Settings fields laid out on one form row.
 public struct ConnectionFieldRow: Identifiable, Equatable, Sendable {
     public let fields: [ConnectionField]
