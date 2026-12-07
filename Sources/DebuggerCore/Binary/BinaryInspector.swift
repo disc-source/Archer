@@ -81,6 +81,7 @@ enum MachO {
         var hasEmbeddedDWARF: Bool
         var definedSymbols: Int
         var objectFiles: [String]
+        var language: ProgramLanguage? = nil
     }
 
     static func architecture(cpuType: UInt32) -> TargetArchitecture {
@@ -153,7 +154,8 @@ enum MachO {
             hasSymbolTable: slice.definedSymbols > 0,
             hasEmbeddedDWARF: slice.hasEmbeddedDWARF,
             dsym: slice.kind == .debugSymbols ? nil : findDSYM(for: path, explicit: dsymPath, uuid: slice.uuid, fileManager: fm),
-            debugMap: debugMapStatus(slice.objectFiles, fileManager: fm)
+            debugMap: debugMapStatus(slice.objectFiles, fileManager: fm),
+            language: slice.language
         )
     }
 
@@ -241,6 +243,7 @@ enum MachO {
         let strings = symtab.strsize <= 64 << 20
             ? file.bytes(at: base + UInt64(symtab.stroff), count: Int(symtab.strsize)).map { ByteView($0, littleEndian: true) }
             : nil
+        slice.language = strings.flatMap { ProgramLanguage.detect(stringTable: $0.data) }
         var seen = Set<String>()
         for i in 0..<count {
             let at = i * entrySize
@@ -372,8 +375,26 @@ enum ELF {
             isPIE: type == etDyn,
             hasSymbolTable: names.contains(".symtab"),
             hasEmbeddedDWARF: hasDebugInfo,
-            debugLink: debugLink(file, sections: sections, binaryPath: path, fileManager: fm)
+            debugLink: debugLink(file, sections: sections, binaryPath: path, fileManager: fm),
+            language: language(file, sections: sections)
         )
+    }
+
+    /// Most string-table bytes read to tell the language.
+    static let maxStringTableBytes: UInt64 = 64 << 20
+
+    /// The language, from Go's own sections or else the symbol names (`.symtab`'s, or the
+    /// dynamic ones a stripped binary keeps).
+    static func language(_ file: FileReader, sections: [Section]) -> ProgramLanguage? {
+        if sections.contains(where: { $0.name == ".gopclntab" || $0.name == ".go.buildinfo" }) { return .go }
+        for name in [".strtab", ".dynstr"] {
+            guard let table = sections.first(where: { $0.name == name && $0.type != shtNobits }),
+                  table.size > 0, table.size <= maxStringTableBytes,
+                  let data = file.bytes(at: table.offset, count: Int(table.size)),
+                  let language = ProgramLanguage.detect(stringTable: data) else { continue }
+            return language
+        }
+        return nil
     }
 
     static func sectionHeaders(_ file: FileReader, header h: ByteView, is64: Bool, littleEndian: Bool) -> [Section] {

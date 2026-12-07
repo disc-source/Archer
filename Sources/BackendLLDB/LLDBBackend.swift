@@ -34,6 +34,7 @@ public actor LLDBBackend: DebuggerBackend {
     private var eventPumpTask: Task<Void, Never>?
     private var isConnected = false
     private var isConnecting = false
+    private var isRunningToMain = false
     private var hasExited = false
     private var currentArch: TargetArchitecture = .aarch64
     private var currentThreadID: Int = 1
@@ -302,6 +303,10 @@ public actor LLDBBackend: DebuggerBackend {
         // 5. Wait briefly for initial stop when stopOnEntry is enabled
         if lldb.stopOnEntry, lastStopInfo == nil {
             _ = await waitForFirstStop(timeoutSeconds: 2.5)
+        }
+        if case .functions(let entries, _) = lldb.firstStop(language: binary?.language), lastStopInfo != nil {
+            await runToMain(commands: Self.mainBreakpointCommands(
+                entries: entries, language: binary?.language, executableName: (programPath as NSString).lastPathComponent))
         }
 
         let threads = await tolerate("Fetching the initial threads") { try await fetchThreads() } ?? []
@@ -1218,6 +1223,8 @@ public actor LLDBBackend: DebuggerBackend {
             }
 
         case "continued":
+            // Running from the entry stop to main is part of connecting, not a resume to show.
+            guard !isRunningToMain else { return }
             let tid = event.body["threadId"]?.intValue.map(String.init)
             eventContinuation.yield(.running(threadID: tid))
 
@@ -1324,6 +1331,69 @@ public actor LLDBBackend: DebuggerBackend {
             initializedWaiter = nil
             waiter.resume()
         }
+    }
+
+    /// From the entry stop (in the loader, which has no source), runs to the program's own
+    /// `main` on a one-shot breakpoint. Stays put when none resolves, e.g. in a stripped binary.
+    private func runToMain(commands: [String]) async {
+        guard await setMainBreakpoint(commands: commands) else { return }
+        isRunningToMain = true
+        defer { isRunningToMain = false }
+        lastStopInfo = nil
+        let resp = await tolerate("Running to main") {
+            try await transport.sendRequest("continue", arguments: ["threadId": .int(currentThreadID)])
+        }
+        guard let resp, resp.success else { return }
+        if await waitForFirstStop(timeoutSeconds: 10) == nil {
+            ArcherLog.lldb.notice("Did not reach main in time; the program is running")
+        }
+    }
+
+    /// Sets the first of `commands` that resolves; false when none does.
+    private func setMainBreakpoint(commands: [String]) async -> Bool {
+        for command in commands {
+            guard let reply = await tolerate("Setting a breakpoint on main", { try await executeConsoleCommand(command) })
+            else { return false }
+            switch Self.parseBreakpointSet(reply) {
+            case .resolved:
+                return true
+            case .pending(let id):
+                _ = await tolerate("Removing an unresolved main breakpoint") { try await executeConsoleCommand("breakpoint delete \(id)") }
+            case nil:
+                return false
+            }
+        }
+        return false
+    }
+
+    /// One-shot `breakpoint set` commands for "Run to" `entries` (see
+    /// `ProgramLanguage.entryFunctions`): a name, or a `/regex/` over demangled names in the
+    /// executable. In Rust the prologue isn't skipped: the first line after it is often std
+    /// code inlined into `main` (`Box::new` and the like), which reads as stopping in a library.
+    static func mainBreakpointCommands(entries: [String], language: ProgramLanguage?, executableName: String) -> [String] {
+        let prologue = language == .rust ? " --skip-prologue false" : ""
+        return entries.map { entry in
+            if entry.count > 2, entry.hasPrefix("/"), entry.hasSuffix("/") {
+                let pattern = String(entry.dropFirst().dropLast())
+                return "breakpoint set --func-regex \"\(quoted(pattern))\" --shlib \"\(quoted(executableName))\"\(prologue) --one-shot true"
+            }
+            return "breakpoint set --name \"\(quoted(entry))\"\(prologue) --one-shot true"
+        }
+    }
+
+    enum BreakpointSetResult: Equatable {
+        case resolved(id: Int)
+        case pending(id: Int)
+    }
+
+    /// Reads LLDB's reply to `breakpoint set`: "Breakpoint 2: where = …" or "Breakpoint 2: 3
+    /// locations." when it resolved, "Breakpoint 2: no locations (pending)." when it didn't.
+    static func parseBreakpointSet(_ reply: String) -> BreakpointSetResult? {
+        guard let range = reply.range(of: "Breakpoint ") else { return nil }
+        let rest = reply[range.upperBound...]
+        guard let colon = rest.firstIndex(of: ":"), let id = Int(rest[..<colon]) else { return nil }
+        let detail = rest[colon...].prefix { $0 != "\n" }
+        return detail.contains("no locations") ? .pending(id: id) : .resolved(id: id)
     }
 
     private func waitForFirstStop(timeoutSeconds: Double) async -> StopInfo? {

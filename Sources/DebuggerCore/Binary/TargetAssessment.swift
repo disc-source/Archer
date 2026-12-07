@@ -13,19 +13,24 @@ public struct TargetFileSupport: Sendable {
     public let architectureSliceKey: String?
     /// What to say while the program setting is empty; nil says nothing.
     public let emptyProgramNote: TargetNote?
+    /// Where a session with these settings first pauses, for a program in the given language;
+    /// nil when the backend has nothing to say.
+    public let firstStop: (@Sendable (TargetConnectionConfig, ProgramLanguage?) -> FirstStop)?
 
     public init(
         formats: Set<BinaryFormat>,
         programFieldKey: String,
         debugSymbolsFieldKey: String? = nil,
         architectureSliceKey: String? = nil,
-        emptyProgramNote: TargetNote? = nil
+        emptyProgramNote: TargetNote? = nil,
+        firstStop: (@Sendable (TargetConnectionConfig, ProgramLanguage?) -> FirstStop)? = nil
     ) {
         self.formats = formats
         self.programFieldKey = programFieldKey
         self.debugSymbolsFieldKey = debugSymbolsFieldKey
         self.architectureSliceKey = architectureSliceKey
         self.emptyProgramNote = emptyProgramNote
+        self.firstStop = firstStop
     }
 
     public func accepts(_ format: BinaryFormat) -> Bool {
@@ -64,6 +69,17 @@ public struct TargetInspectionRequest: Hashable, Sendable {
         return BinaryInspector.inspect(path: path, dsymPath: dsymPath.isEmpty ? nil : dsymPath,
                                        preferring: preferredSlice, fileManager: fm)
     }
+}
+
+/// Where a launched program first pauses.
+public enum FirstStop: Hashable, Sendable {
+    /// It runs until a breakpoint or the end.
+    case none
+    /// At the loader's entry point, before any of the program's code.
+    case entryPoint
+    /// At the first of `functions` that exists (names, or `/regex/`), else the entry point.
+    /// `fromSetting` when the user listed them, rather than the defaults for the language.
+    case functions([String], fromSetting: Bool)
 }
 
 /// A remark about the target: what is missing and, when there is one, how to fix it.
@@ -187,7 +203,8 @@ public struct TargetAssessment: Hashable, Sendable {
         }
 
         let source = info.debugInfo.isAvailable
-        let summary = info.summary + " · " + debugInfoSummary(info)
+        let summary = ([info.summary] + [info.language?.displayName].compactMap { $0 } + [debugInfoSummary(info)])
+            .joined(separator: " · ")
         // This backend can't open the file at all, so promising features would mislead.
         let fits = suggested == nil && support.accepts(info.format)
         return TargetAssessment(

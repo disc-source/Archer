@@ -133,6 +133,8 @@ public struct BinaryInfo: Hashable, Sendable {
     public let dsym: DSYMMatch?
     public let debugMap: DebugMapStatus?
     public let debugLink: DebugLinkStatus?
+    /// The language its symbol names point to; nil when there are none to go by.
+    public let language: ProgramLanguage?
 
     public init(
         path: String,
@@ -146,7 +148,8 @@ public struct BinaryInfo: Hashable, Sendable {
         hasEmbeddedDWARF: Bool = false,
         dsym: DSYMMatch? = nil,
         debugMap: DebugMapStatus? = nil,
-        debugLink: DebugLinkStatus? = nil
+        debugLink: DebugLinkStatus? = nil,
+        language: ProgramLanguage? = nil
     ) {
         self.path = path
         self.format = format
@@ -160,6 +163,7 @@ public struct BinaryInfo: Hashable, Sendable {
         self.dsym = dsym
         self.debugMap = debugMap
         self.debugLink = debugLink
+        self.language = language
     }
 
     /// The debug info a debugger will pick, best first: embedded DWARF, a matching dSYM, the

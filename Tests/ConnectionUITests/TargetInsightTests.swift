@@ -19,7 +19,11 @@ private enum Fixtures {
         id: "lldb", displayName: "LLDB", subtitle: "", capabilities: [.debugSymbolLoading, .symbolTable],
         connectionFields: [exe, dsym],
         targetFiles: TargetFileSupport(formats: [.machO], programFieldKey: "exe", debugSymbolsFieldKey: "dsym",
-                                       architectureSliceKey: "slice"),
+                                       architectureSliceKey: "slice",
+                                       firstStop: { config, language in
+                                           config["runTo"]?.string.map { .functions([$0], fromSetting: true) }
+                                               ?? .functions(language?.entryFunctions ?? ["main"], fromSetting: false)
+                                       }),
         factory: { fatalError("unused") })
     static let gdb = BackendDescriptor(
         id: "gdb", displayName: "GDB", subtitle: "", capabilities: [.monitorCommands, .physicalMemoryRead],
@@ -71,6 +75,38 @@ final class TargetInsightTests: XCTestCase {
         XCTAssertEqual(insight.perspective?.resolvedTitle, "Low-Level")
         XCTAssertEqual(insight.perspective?.reason, "no source info")
         XCTAssertEqual(insight.perspective?.selectedID, "")
+    }
+
+    func testSaysTheLanguageAndWhereItFirstStops() throws {
+        let rust = BinaryInfo(path: "/bin/app", format: .machO, kind: .executable, hasSymbolTable: true,
+                              hasEmbeddedDWARF: true, language: .rust)
+        let config = lldbConfig()
+        let insight = try XCTUnwrap(make(config, inspection(for: config, rust)))
+        XCTAssertEqual(insight.language, .rust)
+        XCTAssertEqual(insight.firstStop,
+                       "Stops first at `/^[A-Za-z_][A-Za-z0-9_]*::main$/`, else `main` (the defaults for Rust)")
+
+        let custom = lldbConfig("/bin/app", ["runTo": .string("app::start")])
+        XCTAssertEqual(try XCTUnwrap(make(custom, inspection(for: custom, rust))).firstStop,
+                       "Stops first at `app::start` (from Run to)")
+
+        let unknown = BinaryInfo(path: "/bin/app", format: .machO, kind: .executable)
+        let plain = try XCTUnwrap(make(config, inspection(for: config, unknown)))
+        XCTAssertNil(plain.language)
+        XCTAssertEqual(plain.firstStop, "Stops first at `main` (the defaults)")
+
+        let gdb = TargetConnectionConfig(backendID: "gdb", settings: ["symbolFile": .string("/k.elf")])
+        let elf = BinaryInfo(path: "/k.elf", format: .elf, kind: .executable, language: .rust)
+        let gdbInsight = try XCTUnwrap(make(gdb, TargetInspection(request: Fixtures.gdb.targetFiles!.request(for: gdb), info: elf)))
+        XCTAssertEqual(gdbInsight.language, .rust)
+        XCTAssertNil(gdbInsight.firstStop, "the backend doesn't say")
+    }
+
+    func testFirstStopLines() {
+        XCTAssertEqual(TargetInsightModel.firstStopLine(.none, language: .c), "Runs without stopping, until a breakpoint")
+        XCTAssertEqual(TargetInsightModel.firstStopLine(.entryPoint, language: .c), "Stops first at the entry point, in the loader")
+        XCTAssertEqual(TargetInsightModel.firstStopLine(.functions(["main.main", "main"], fromSetting: false), language: .go),
+                       "Stops first at `main.main`, else `main` (the defaults for Go)")
     }
 
     func testPerspectiveFollowsSourceAndTheChoice() throws {

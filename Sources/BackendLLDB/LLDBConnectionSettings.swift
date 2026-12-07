@@ -51,6 +51,18 @@ public struct LLDBConnectionSettings: Equatable, Sendable {
         public static let stopOnEntry = ConnectionField(
             key: "stopOnEntry", label: "Stop on entry (pause before running)", kind: .toggle, defaultValue: .bool(true)
         )
+        /// With `stopOnEntry`, carries on from the loader's entry point to `main`, where the
+        /// program's own source starts; stays at the entry point when there is no `main`.
+        public static let stopAtMain = ConnectionField(
+            key: "stopAtMain", label: "Run to main first (when stopping on entry)", kind: .toggle, defaultValue: .bool(true)
+        )
+        /// Functions to run to instead, comma-separated and tried in order; `/regex/` matches
+        /// demangled names in the executable. Blank: chosen by the program's language.
+        public static let runTo = ConnectionField(
+            key: "runTo", label: "Run to (blank: by language, e.g. main, sort::main, /^app::main$/)",
+            kind: .text, defaultValue: .string(""),
+            visibleWhen: ConnectionCondition("stopAtMain", isOneOf: [.bool(true)])
+        )
         /// The slice of a universal executable to debug (a `TargetArchitecture` raw value; empty
         /// for this Mac's own). Set from the connection form's slice picker; not a form row.
         public static let architectureSlice = ConnectionField(
@@ -66,7 +78,7 @@ public struct LLDBConnectionSettings: Equatable, Sendable {
     /// The form, in display order.
     public static let fields: [ConnectionField] = [
         Field.executablePath, Field.executableArgs, Field.dsymPath, .workingDirectory(), Field.lldbBinaryPath,
-        Field.stopOnEntry,
+        Field.stopOnEntry, Field.stopAtMain, Field.runTo,
     ]
 
     public var executablePath: String
@@ -75,6 +87,9 @@ public struct LLDBConnectionSettings: Equatable, Sendable {
     public var dsymPath: String
     public var lldbBinaryPath: String
     public var stopOnEntry: Bool
+    public var stopAtMain: Bool
+    /// The "Run to" functions as entered; empty means choose by language.
+    public var runTo: [String]
     public var symbolFilePath: String
     /// The universal-binary slice asked for, if any.
     public var architectureSlice: TargetArchitecture?
@@ -85,6 +100,10 @@ public struct LLDBConnectionSettings: Equatable, Sendable {
         dsymPath = config.string(Field.dsymPath).trimmingCharacters(in: .whitespacesAndNewlines)
         lldbBinaryPath = config.string(Field.lldbBinaryPath)
         stopOnEntry = config.bool(Field.stopOnEntry)
+        stopAtMain = config.bool(Field.stopAtMain)
+        runTo = config.string(Field.runTo).split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
         symbolFilePath = config.string(Field.symbolFilePath)
         architectureSlice = TargetArchitecture(rawValue: config.string(Field.architectureSlice))
     }
@@ -94,8 +113,18 @@ public struct LLDBConnectionSettings: Equatable, Sendable {
         formats: [.machO],
         programFieldKey: Field.executablePath.key,
         debugSymbolsFieldKey: Field.dsymPath.key,
-        architectureSliceKey: Field.architectureSlice.key
+        architectureSliceKey: Field.architectureSlice.key,
+        firstStop: { config, language in LLDBConnectionSettings(config).firstStop(language: language) }
     )
+
+    /// Where the session first pauses: nowhere without "Stop on entry", the entry point without
+    /// "Run to main first", else the "Run to" functions or, when that is blank, the language's.
+    public func firstStop(language: ProgramLanguage?) -> FirstStop {
+        guard stopOnEntry else { return .none }
+        guard stopAtMain else { return .entryPoint }
+        if !runTo.isEmpty { return .functions(runTo, fromSetting: true) }
+        return .functions((language ?? .c).entryFunctions, fromSetting: false)
+    }
 
     /// The LLDB target triple for `arch`, when it names a slice LLDB can pick.
     public static func targetTriple(for arch: TargetArchitecture) -> String? {

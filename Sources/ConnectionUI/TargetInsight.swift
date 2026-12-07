@@ -71,6 +71,10 @@ public struct TargetInsightModel: Equatable, Sendable {
     /// The slice picker of a universal binary; nil for a single-architecture file.
     public let slicePicker: SlicePicker?
     public let perspective: StartPerspectiveModel?
+    /// The language read from the file's symbols, when it could be told.
+    public let language: ProgramLanguage?
+    /// Where the session first pauses, as a line of Markdown; nil when the backend doesn't say.
+    public let firstStop: String?
 
     public struct BackendSuggestion: Equatable, Sendable {
         public let backendID: String
@@ -85,13 +89,16 @@ public struct TargetInsightModel: Equatable, Sendable {
     }
 
     public init(summary: String, features: [TargetFeature], notes: [TargetNote], suggestion: BackendSuggestion?,
-                slicePicker: SlicePicker?, perspective: StartPerspectiveModel?) {
+                slicePicker: SlicePicker?, perspective: StartPerspectiveModel?,
+                language: ProgramLanguage? = nil, firstStop: String? = nil) {
         self.summary = summary
         self.features = features
         self.notes = notes
         self.suggestion = suggestion
         self.slicePicker = slicePicker
         self.perspective = perspective
+        self.language = language
+        self.firstStop = firstStop
     }
 
     /// The card for the draft `config`. `inspection` is used only when it answers the draft's
@@ -108,6 +115,7 @@ public struct TargetInsightModel: Equatable, Sendable {
         if !request.path.isEmpty, inspection?.request != request { return nil }
         guard let assessment = TargetAssessment.make(info: request.path.isEmpty ? nil : inspection?.info,
                                                      request: request, backend: backend, all: descriptors) else { return nil }
+        let language = request.path.isEmpty ? nil : inspection?.info?.language
 
         let suggestion = assessment.suggestedBackendID.flatMap { id in
             descriptors.first { $0.id == id }.map { BackendSuggestion(backendID: id, displayName: $0.displayName) }
@@ -123,8 +131,24 @@ public struct TargetInsightModel: Equatable, Sendable {
             notes: assessment.notes,
             suggestion: suggestion,
             slicePicker: slicePicker,
-            perspective: suggestion == nil ? perspectiveModel(perspectives, config: config, hasSource: assessment.hasSource) : nil
+            perspective: suggestion == nil ? perspectiveModel(perspectives, config: config, hasSource: assessment.hasSource) : nil,
+            language: language,
+            firstStop: suggestion == nil ? support.firstStop.map { firstStopLine($0(config, language), language: language) } : nil
         )
+    }
+
+    /// "Stops first at `sort::main`, else `main` (the defaults for Rust)".
+    static func firstStopLine(_ stop: FirstStop, language: ProgramLanguage?) -> String {
+        switch stop {
+        case .none:
+            return "Runs without stopping, until a breakpoint"
+        case .entryPoint:
+            return "Stops first at the entry point, in the loader"
+        case .functions(let functions, let fromSetting):
+            let list = functions.map { "`\($0)`" }.joined(separator: ", else ")
+            let why = fromSetting ? "from Run to" : language.map { "the defaults for \($0.displayName)" } ?? "the defaults"
+            return "Stops first at \(list) (\(why))"
+        }
     }
 
     static func perspectiveModel(_ perspectives: StartPerspectiveOptions, config: TargetConnectionConfig,

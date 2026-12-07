@@ -6,6 +6,7 @@ final class LLDBConnectionSettingsTests: XCTestCase {
     func testDefaults() {
         let lldb = LLDBConnectionSettings(TargetConnectionConfig(backendID: "lldb-dap"))
         XCTAssertTrue(lldb.stopOnEntry)
+        XCTAssertTrue(lldb.stopAtMain)
         XCTAssertEqual(lldb.lldbBinaryPath, LLDBPathDetector.defaultPath())
         XCTAssertEqual(lldb.programPath, "")
     }
@@ -19,7 +20,7 @@ final class LLDBConnectionSettingsTests: XCTestCase {
 
     func testFormFields() {
         XCTAssertEqual(LLDBConnectionSettings.fields.map(\.key),
-                       ["executablePath", "executableArgs", "dsymPath", "workingDirectory", "lldbBinaryPath", "stopOnEntry"])
+                       ["executablePath", "executableArgs", "dsymPath", "workingDirectory", "lldbBinaryPath", "stopOnEntry", "stopAtMain", "runTo"])
         guard case .path(let dsym) = LLDBConnectionSettings.fields[2].kind else { return XCTFail("not a path") }
         XCTAssertEqual(dsym.selects, .fileOrBundle)
         guard case .path(let spec) = LLDBConnectionSettings.fields[3].kind else { return XCTFail("not a path") }
@@ -32,6 +33,56 @@ final class LLDBConnectionSettingsTests: XCTestCase {
             .parentDirectory(into: TargetConnectionConfig.CommonKey.workingDirectory),
             .adjacentDSYM(into: LLDBConnectionSettings.Field.dsymPath.key),
         ])
+    }
+
+    func testStopAtMainCanBeTurnedOff() {
+        let config = TargetConnectionConfig(settings: ["stopAtMain": .bool(false)])
+        XCTAssertFalse(LLDBConnectionSettings(config).stopAtMain)
+    }
+
+    func testRustRunsToTheCrateMainWithoutSkippingThePrologue() {
+        XCTAssertEqual(LLDBBackend.mainBreakpointCommands(
+            entries: ProgramLanguage.rust.entryFunctions, language: .rust, executableName: "my sort"), [
+            "breakpoint set --func-regex \"^[A-Za-z_][A-Za-z0-9_]*::main$\" --shlib \"my sort\" --skip-prologue false --one-shot true",
+            "breakpoint set --name \"main\" --skip-prologue false --one-shot true",
+        ])
+    }
+
+    func testOtherLanguagesRunToTheirMain() {
+        XCTAssertEqual(LLDBBackend.mainBreakpointCommands(entries: ProgramLanguage.c.entryFunctions, language: .c, executableName: "p"),
+                       ["breakpoint set --name \"main\" --one-shot true"])
+        XCTAssertEqual(LLDBBackend.mainBreakpointCommands(entries: ProgramLanguage.go.entryFunctions, language: .go, executableName: "p"),
+                       ["breakpoint set --name \"main.main\" --one-shot true", "breakpoint set --name \"main\" --one-shot true"])
+    }
+
+    func testFirstStopFollowsTheToggles() {
+        func stop(_ settings: [String: ConnectionValue], _ language: ProgramLanguage?) -> FirstStop {
+            LLDBConnectionSettings(TargetConnectionConfig(settings: settings)).firstStop(language: language)
+        }
+        XCTAssertEqual(stop([:], .rust), .functions(ProgramLanguage.rust.entryFunctions, fromSetting: false))
+        XCTAssertEqual(stop([:], nil), .functions(["main"], fromSetting: false))
+        XCTAssertEqual(stop(["runTo": .string("a, b")], .rust), .functions(["a", "b"], fromSetting: true))
+        XCTAssertEqual(stop(["stopAtMain": .bool(false)], .rust), .entryPoint)
+        XCTAssertEqual(stop(["stopOnEntry": .bool(false)], .rust), .none)
+        XCTAssertEqual(LLDBConnectionSettings.targetFiles.firstStop?(TargetConnectionConfig(settings: [:]), .go),
+                       .functions(["main.main", "main"], fromSetting: false))
+    }
+
+    func testRunToListIsSplitAndTrimmed() {
+        let config = TargetConnectionConfig(settings: ["runTo": .string(" app::start , ,/^x::main$/ ")])
+        XCTAssertEqual(LLDBConnectionSettings(config).runTo, ["app::start", "/^x::main$/"])
+        XCTAssertEqual(LLDBConnectionSettings(TargetConnectionConfig(backendID: "lldb-dap")).runTo, [])
+    }
+
+    /// Replies as lldb-dap's `breakpoint set` gives them.
+    func testParsesBreakpointSetReply() {
+        XCTAssertEqual(LLDBBackend.parseBreakpointSet(
+            "Breakpoint 1: where = prog`main + 24 at main.c:6:13, address = 0x0000000100000498\n"), .resolved(id: 1))
+        XCTAssertEqual(LLDBBackend.parseBreakpointSet("Breakpoint 4: 3 locations.\n"), .resolved(id: 4))
+        XCTAssertEqual(LLDBBackend.parseBreakpointSet(
+            "Breakpoint 2: no locations (pending).\nWARNING:  Unable to resolve breakpoint to any actual locations.\n"),
+            .pending(id: 2))
+        XCTAssertNil(LLDBBackend.parseBreakpointSet("error: invalid command"))
     }
 
     func testDsymPathIsTrimmed() {

@@ -387,4 +387,35 @@ final class TargetAssessmentTests: XCTestCase {
         XCTAssertTrue(support.accepts(.machOUniversal))
         XCTAssertFalse(support.accepts(.elf))
     }
+
+    // MARK: - Program language
+
+    private func table(_ names: String...) -> Data {
+        Data(("\0" + names.joined(separator: "\0") + "\0").utf8)
+    }
+
+    func testDetectsLanguageFromSymbolNames() {
+        XCTAssertEqual(ProgramLanguage.detect(stringTable: table("_main", "__RNvCsl28HU4nYgSl_4sort4main",
+                                                                 "__RNvNtCs_3std2rt10lang_start", "_rust_begin_unwind")), .rust)
+        XCTAssertEqual(ProgramLanguage.detect(stringTable: table("_ZN3std2rt10lang_start17h0123456789abcdefE", "__Z3foov")), .rust)
+        XCTAssertEqual(ProgramLanguage.detect(stringTable: table("main.main", "runtime.main", "runtime.goexit")), .go)
+        XCTAssertEqual(ProgramLanguage.detect(stringTable: table("_main", "_$s4main3AppV", "_swift_retain", "_objc_msgSend")), .swift)
+        XCTAssertEqual(ProgramLanguage.detect(stringTable: table("_main", "_objc_msgSend", "_OBJC_CLASS_$_NSString")), .objectiveC)
+        XCTAssertEqual(ProgramLanguage.detect(stringTable: table("_main", "__ZNSt3__112basic_stringIcEC1Ev")), .cpp)
+        XCTAssertEqual(ProgramLanguage.detect(stringTable: table("main", "_ZNSt6vectorIiE9push_backEv")), .cpp)
+        XCTAssertEqual(ProgramLanguage.detect(stringTable: table("_main", "_printf")), .c)
+        XCTAssertNil(ProgramLanguage.detect(stringTable: Data([0, 0])))
+    }
+
+    func testRustAndGoRunPastTheirRuntimeToTheProgramsMain() {
+        XCTAssertEqual(ProgramLanguage.rust.entryFunctions, ["/^[A-Za-z_][A-Za-z0-9_]*::main$/", "main"])
+        XCTAssertEqual(ProgramLanguage.go.entryFunctions, ["main.main", "main"])
+        XCTAssertEqual(ProgramLanguage.swift.entryFunctions, ["main"])
+    }
+
+    func testSummaryNamesTheLanguage() throws {
+        let info = BinaryInfo(path: "/bin/app", format: .machO, kind: .executable, architecture: .aarch64,
+                              slices: [.aarch64], hasSymbolTable: true, hasEmbeddedDWARF: true, language: .rust)
+        XCTAssertEqual(try XCTUnwrap(assess(info)).summary, "Mach-O arm64 executable · Rust · debug info embedded")
+    }
 }

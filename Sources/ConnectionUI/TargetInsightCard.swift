@@ -44,6 +44,15 @@ struct TargetInsightCard: View {
                 slicePicker(picker)
             }
 
+            if let language = insight.language {
+                infoRow(icon: "chevron.left.forwardslash.chevron.right",
+                        "Written in **\(language.displayName)** (detected from its symbols)")
+            }
+
+            if let firstStop = insight.firstStop {
+                infoRow(icon: "flag", firstStop)
+            }
+
             if let perspective = insight.perspective {
                 perspectiveRow(perspective)
             }
@@ -83,6 +92,18 @@ struct TargetInsightCard: View {
         }
         .pickerStyle(.segmented)
         .fixedSize()
+    }
+
+    private func infoRow(icon: String, _ markdown: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(LocalizedStringKey(markdown))
+                .font(.system(size: 12))
+                .textSelection(.enabled)
+            Spacer()
+        }
     }
 
     private func perspectiveRow(_ perspective: StartPerspectiveModel) -> some View {
