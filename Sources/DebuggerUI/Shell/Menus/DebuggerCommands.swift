@@ -22,7 +22,10 @@ extension DebugStore {
             canGoForward: navigationHistory.canGoForward,
             perspectives: perspectives.choices,
             perspectiveID: workspace.perspectiveID,
-            visibleColumns: disassembly.visibleColumns
+            visibleColumns: disassembly.visibleColumns,
+            sourceTabs: source.tabs.map(\.path),
+            activeSourceFile: source.activeFile,
+            isSourceVisible: perspectives.visibleComponents(workspace, capabilities: capabilities).contains(.source)
         )
     }
 
@@ -31,6 +34,9 @@ extension DebugStore {
         switch action {
         case .toolbar(let toolbarAction): handle(toolbarAction)
         case .disassembly(let paneAction): handle(paneAction)
+        case .sourceTab(.closeActive): source.closeActiveTab()
+        case .sourceTab(.next): source.selectAdjacentTab(offset: 1)
+        case .sourceTab(.previous): source.selectAdjacentTab(offset: -1)
         }
     }
 }

@@ -94,6 +94,18 @@ public final class SourceStore {
         }
     }
 
+    /// Closes the tab being shown, if it is one.
+    public func closeActiveTab() {
+        guard let activeFile, tabs.contains(where: { $0.path == activeFile }) else { return }
+        closeTab(path: activeFile)
+    }
+
+    /// Shows the tab `offset` places from the active one, wrapping around.
+    public func selectAdjacentTab(offset: Int) {
+        guard let path = Self.adjacentTabPath(tabs.map(\.path), active: activeFile, offset: offset) else { return }
+        selectTab(path: path)
+    }
+
     public func highlight(line: Int?) {
         highlightedLine = line
     }
@@ -186,6 +198,17 @@ public final class SourceStore {
     /// Index of the tab to activate after closing `index`; nil when no tabs remain.
     static func nextTabIndex(afterClosing index: Int, remaining: Int) -> Int? {
         remaining == 0 ? nil : min(index, remaining - 1)
+    }
+
+    /// The tab `offset` places from `active`, wrapping around; the first (or, going back, the
+    /// last) when `active` isn't a tab. Nil when that is `active` itself or there are no tabs.
+    nonisolated static func adjacentTabPath(_ paths: [String], active: String?, offset: Int) -> String? {
+        guard !paths.isEmpty else { return nil }
+        guard let index = active.flatMap({ paths.firstIndex(of: $0) }) else {
+            return offset < 0 ? paths.last : paths.first
+        }
+        let next = ((index + offset) % paths.count + paths.count) % paths.count
+        return next == index ? nil : paths[next]
     }
 
     /// Source files under `roots` (at most 400 per root), skipping build output folders.

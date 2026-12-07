@@ -283,6 +283,36 @@ final class FeatureStoresTests: XCTestCase {
         XCTAssertEqual(SourceStore.nextTabIndex(afterClosing: 2, remaining: 2), 1)
         XCTAssertEqual(SourceStore.nextTabIndex(afterClosing: 0, remaining: 2), 0)
         XCTAssertNil(SourceStore.nextTabIndex(afterClosing: 0, remaining: 0))
+
+        let paths = ["/a.c", "/b.c", "/c.c"]
+        XCTAssertEqual(SourceStore.adjacentTabPath(paths, active: "/b.c", offset: 1), "/c.c")
+        XCTAssertEqual(SourceStore.adjacentTabPath(paths, active: "/c.c", offset: 1), "/a.c")
+        XCTAssertEqual(SourceStore.adjacentTabPath(paths, active: "/a.c", offset: -1), "/c.c")
+        XCTAssertEqual(SourceStore.adjacentTabPath(paths, active: "/missing.c", offset: 1), "/a.c")
+        XCTAssertEqual(SourceStore.adjacentTabPath(paths, active: nil, offset: -1), "/c.c")
+        XCTAssertNil(SourceStore.adjacentTabPath(["/a.c"], active: "/a.c", offset: 1))
+        XCTAssertNil(SourceStore.adjacentTabPath([], active: nil, offset: 1))
+    }
+
+    @MainActor
+    func testSourceTabKeyboardCommands() {
+        let source = SourceStore()
+        source.session = FakeSession()
+        source.tabs = [OpenSourceTab(path: "/a.c", lines: ["a"]), OpenSourceTab(path: "/b.c", lines: ["b"])]
+        source.selectTab(path: "/a.c")
+
+        source.selectAdjacentTab(offset: 1)
+        XCTAssertEqual(source.activeFile, "/b.c")
+        source.selectAdjacentTab(offset: 1)
+        XCTAssertEqual(source.activeFile, "/a.c")
+
+        source.closeActiveTab()
+        XCTAssertEqual(source.tabs.map(\.path), ["/b.c"])
+        XCTAssertEqual(source.activeFile, "/b.c")
+        source.closeActiveTab()
+        XCTAssertTrue(source.tabs.isEmpty)
+        XCTAssertNil(source.activeFile)
+        source.closeActiveTab()   // nothing open: no-op
     }
 
     @MainActor

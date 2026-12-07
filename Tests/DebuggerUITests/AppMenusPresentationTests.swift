@@ -45,4 +45,30 @@ final class AppMenusPresentationTests: XCTestCase {
         ])
         XCTAssertEqual(m.perspectives.map(\.shortcut), [1, 2, 3])   // ⌘1–3 shortcuts
     }
+
+    func testSourceTabCommandsNeedTheSourcePaneOnScreen() {
+        func menus(_ tabs: [String], active: String?, visible: Bool = true) -> AppMenusModel {
+            .make(status: .disconnected, canGoBack: false, canGoForward: false, perspectives: [], perspectiveID: "",
+                  visibleColumns: [], sourceTabs: tabs, activeSourceFile: active, isSourceVisible: visible)
+        }
+        let two = menus(["/a.c", "/b.c"], active: "/a.c")
+        XCTAssertTrue(two.canCloseSourceTab)
+        XCTAssertTrue(two.canSwitchSourceTabs)
+
+        let hidden = menus(["/a.c", "/b.c"], active: "/a.c", visible: false)
+        XCTAssertFalse(hidden.canCloseSourceTab)
+        XCTAssertFalse(hidden.canSwitchSourceTabs)
+
+        let one = menus(["/a.c"], active: "/a.c")
+        XCTAssertTrue(one.canCloseSourceTab)
+        XCTAssertFalse(one.canSwitchSourceTabs)
+
+        // Showing a file that couldn't be loaded: nothing to close, but the tabs can be reached.
+        let missing = menus(["/a.c"], active: "/gone.c")
+        XCTAssertFalse(missing.canCloseSourceTab)
+        XCTAssertTrue(missing.canSwitchSourceTabs)
+
+        XCTAssertFalse(AppMenusModel.noSession.canCloseSourceTab)
+        XCTAssertFalse(AppMenusModel.noSession.canSwitchSourceTabs)
+    }
 }

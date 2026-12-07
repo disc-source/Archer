@@ -5,15 +5,25 @@ struct SourceTabBar: View {
     let tabs: [SourceTabModel]
     let onAction: (SourcePaneAction) -> Void
 
+    private var activePath: String? { tabs.first(where: \.isActive)?.path }
+
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
-                ForEach(tabs) { tab in
-                    SourceTabChip(tab: tab, onAction: onAction)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    ForEach(tabs) { tab in
+                        SourceTabChip(tab: tab, onAction: onAction)
+                            .id(tab.path)
+                    }
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            // Keeps a tab chosen from the menu or keyboard in view.
+            .onChange(of: activePath) { _, path in
+                guard let path else { return }
+                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(path) }
+            }
         }
         .background(Color(nsColor: NSColor(calibratedRed: 0.12, green: 0.13, blue: 0.15, alpha: 1.0)))
     }

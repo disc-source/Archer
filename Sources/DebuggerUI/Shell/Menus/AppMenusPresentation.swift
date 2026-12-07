@@ -11,6 +11,10 @@ public struct AppMenusModel: Hashable, Sendable {
     public let columns: [DisassemblyColumnMenuItem]
     /// False while no debug session is open: the session commands are disabled.
     public let isSessionOpen: Bool
+    /// The source pane is on screen and shows an open tab.
+    public let canCloseSourceTab: Bool
+    /// The source pane is on screen with another tab to go to.
+    public let canSwitchSourceTabs: Bool
 
     public init(
         execution: ExecutionControlsModel,
@@ -19,7 +23,9 @@ public struct AppMenusModel: Hashable, Sendable {
         perspectives: [PerspectiveChoice],
         perspectiveID: String,
         columns: [DisassemblyColumnMenuItem],
-        isSessionOpen: Bool = true
+        isSessionOpen: Bool = true,
+        canCloseSourceTab: Bool = false,
+        canSwitchSourceTabs: Bool = false
     ) {
         self.execution = execution
         self.canGoBack = canGoBack
@@ -28,6 +34,8 @@ public struct AppMenusModel: Hashable, Sendable {
         self.perspectiveID = perspectiveID
         self.columns = columns
         self.isSessionOpen = isSessionOpen
+        self.canCloseSourceTab = canCloseSourceTab
+        self.canSwitchSourceTabs = canSwitchSourceTabs
     }
 
     /// The menus while the connection screen shows: every session command disabled.
@@ -47,15 +55,22 @@ public struct AppMenusModel: Hashable, Sendable {
         canGoForward: Bool,
         perspectives: [PerspectiveChoice],
         perspectiveID: String,
-        visibleColumns: Set<DisassemblyColumn>
+        visibleColumns: Set<DisassemblyColumn>,
+        sourceTabs: [String] = [],
+        activeSourceFile: String? = nil,
+        isSourceVisible: Bool = false
     ) -> AppMenusModel {
-        AppMenusModel(
+        let showsTab = isSourceVisible && activeSourceFile.map(sourceTabs.contains) == true
+        return AppMenusModel(
             execution: ExecutionControlsModel(status: status),
             canGoBack: canGoBack,
             canGoForward: canGoForward,
             perspectives: perspectives,
             perspectiveID: perspectiveID,
-            columns: DisassemblyColumnMenuItem.items(visibleColumns: visibleColumns)
+            columns: DisassemblyColumnMenuItem.items(visibleColumns: visibleColumns),
+            canCloseSourceTab: showsTab,
+            canSwitchSourceTabs: isSourceVisible
+                && SourceStore.adjacentTabPath(sourceTabs, active: activeSourceFile, offset: 1) != nil
         )
     }
 
@@ -69,4 +84,12 @@ public struct AppMenusModel: Hashable, Sendable {
 public enum AppMenuAction: Hashable, Sendable {
     case toolbar(ToolbarAction)
     case disassembly(DisassemblyPaneAction)
+    case sourceTab(SourceTabMenuAction)
+}
+
+/// The source pane's tab commands, which act on the active tab.
+public enum SourceTabMenuAction: Hashable, Sendable {
+    case closeActive
+    case next
+    case previous
 }

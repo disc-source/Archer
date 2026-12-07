@@ -7,6 +7,14 @@ struct AppMenus: Commands {
     let onAction: (AppMenuAction) -> Void
 
     var body: some Commands {
+        // Ahead of the window's Close (⌘W) in the File menu, so it takes ⌘W while enabled and
+        // leaves it to Close otherwise.
+        CommandGroup(after: .newItem) {
+            Button("Close Source Tab") { onAction(.sourceTab(.closeActive)) }
+                .keyboardShortcut("w", modifiers: [.command])
+                .disabled(!model.canCloseSourceTab)
+        }
+
         CommandMenu("Debug") {
             Button("Disconnect & Switch Backend") { onAction(.toolbar(.switchBackend)) }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
@@ -75,6 +83,15 @@ struct AppMenus: Commands {
             Button("Navigate Forward") { onAction(.toolbar(.forward)) }
                 .keyboardShortcut("]", modifiers: [.command])
                 .disabled(!model.canGoForward)
+
+            Divider()
+
+            Button("Show Previous Source Tab") { onAction(.sourceTab(.previous)) }
+                .keyboardShortcut("[", modifiers: [.command, .shift])
+                .disabled(!model.canSwitchSourceTabs)
+            Button("Show Next Source Tab") { onAction(.sourceTab(.next)) }
+                .keyboardShortcut("]", modifiers: [.command, .shift])
+                .disabled(!model.canSwitchSourceTabs)
         }
     }
 
