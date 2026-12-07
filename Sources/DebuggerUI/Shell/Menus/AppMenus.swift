@@ -22,7 +22,7 @@ struct AppMenus: Commands {
                 .keyboardShortcut(".", modifiers: [.command])
                 .disabled(!model.execution.isRunning)
 
-            Button("Stop Debugging") { onAction(.toolbar(.stop)) }
+            Button("Stop Target") { onAction(.toolbar(.stop)) }
                 .disabled(!model.execution.canStop)
 
             Divider()

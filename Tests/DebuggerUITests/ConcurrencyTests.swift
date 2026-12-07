@@ -16,14 +16,19 @@ private actor ScriptedBackend: DebuggerBackend {
     private let delays: [Duration]
     private let connectDelay: Duration
     private let connectFails: Bool
+    private let isRemote: Bool
+    private let onDisconnect: @Sendable (_ killTarget: Bool) -> Void
     private var disassembleCalls = 0
     private var readCalls = 0
     private var symbolResult: Result<[SymbolInfo], BackendError> = .success([])
     private(set) var symbolCalls = 0
 
     init(id: String = "scripted", delays: [Duration] = [], connectDelay: Duration = .zero, connectFails: Bool = false,
-         details: ConnectionDetailsResult? = nil, events: AsyncStream<DebugEvent> = AsyncStream { _ in }) {
+         details: ConnectionDetailsResult? = nil, events: AsyncStream<DebugEvent> = AsyncStream { _ in },
+         isRemote: Bool = false, onDisconnect: @escaping @Sendable (_ killTarget: Bool) -> Void = { _ in }) {
         self.id = id
+        self.isRemote = isRemote
+        self.onDisconnect = onDisconnect
         self.events = events
         self.details = details
         self.delays = delays
@@ -53,7 +58,7 @@ private actor ScriptedBackend: DebuggerBackend {
     func connect(config: TargetConnectionConfig) async throws -> SessionInfo {
         try? await Task.sleep(for: connectDelay)
         if connectFails { throw BackendError.launchFailed("scripted failure") }
-        return SessionInfo(backendID: id, targetTitle: id, architecture: .x86_64, initialPC: Address(0x1000), isRemote: false)
+        return SessionInfo(backendID: id, targetTitle: id, architecture: .x86_64, initialPC: Address(0x1000), isRemote: isRemote)
     }
 
     func disassemble(range: DisassemblyRange, mode: DisassemblyMode) async throws -> [DisassemblyItem] {
@@ -77,7 +82,7 @@ private actor ScriptedBackend: DebuggerBackend {
         return MemoryChunk(address: address, space: space, bytes: Data([0]))
     }
 
-    func disconnect(killTarget: Bool) async throws {}
+    func disconnect(killTarget: Bool) async throws { onDisconnect(killTarget) }
     func loadSymbols(path: String, textOffset: Address?) async throws {}
     func setArchitecture(_ arch: TargetArchitecture) async throws {}
     func continueExecution() async throws {}
@@ -352,12 +357,14 @@ final class ConcurrencyTests: XCTestCase {
 
     @MainActor
     private func lifecycleStore(connectFails: Bool = false, events: AsyncStream<DebugEvent> = AsyncStream { _ in },
-                                made: Counter? = nil) -> DebugStore {
+                                made: Counter? = nil, isRemote: Bool = false,
+                                onDisconnect: @escaping @Sendable (_ killTarget: Bool) -> Void = { _ in }) -> DebugStore {
         let made = made ?? Counter()
         let registry = BackendRegistry()
         registry.register(BackendDescriptor(id: "life", displayName: "Life", subtitle: "", capabilities: []) {
             made.value += 1
-            return ScriptedBackend(id: "life", connectFails: connectFails, events: events)
+            return ScriptedBackend(id: "life", connectFails: connectFails, events: events,
+                                   isRemote: isRemote, onDisconnect: onDisconnect)
         })
         return DebugStore(registry: registry, config: TargetConnectionConfig(backendID: "life"),
                           defaults: UserDefaults(suiteName: "archer-tests-\(UUID().uuidString)")!)
@@ -431,6 +438,79 @@ final class ConcurrencyTests: XCTestCase {
         XCTAssertEqual(store.sessionInfo?.backendID, "life")
         XCTAssertEqual(closed, 0, "a restart keeps the session open")
     }
+
+    /// Stop ends the target but keeps the session: the backend's trailing `.disconnected`
+    /// must not close the window, and Continue then restarts with the same config.
+    @MainActor
+    func testStopKeepsTheSessionOpenAndRestartReconnects() {
+        let (events, continuation) = AsyncStream<DebugEvent>.makeStream()
+        let made = Counter()
+        let kills = Recorder()
+        let store = lifecycleStore(events: events, made: made) { kill in
+            kills.append(kill)
+            continuation.yield(.disconnected(reason: "Disconnected"))
+        }
+        var closed = 0
+        store.onClose = { closed += 1 }
+        Task { await store.connect(config: store.config) }
+        spin { store.status.isPaused }
+
+        store.handle(ToolbarAction.stop)
+        spin { store.status.isExited }
+        spin(for: 0.1)
+
+        XCTAssertTrue(store.status.isExited)
+        XCTAssertEqual(closed, 0, "Stop keeps the workspace open")
+        XCTAssertEqual(kills.values, [true], "a local target is killed")
+        XCTAssertNil(store.backend)
+        XCTAssertEqual(store.sessionInfo?.backendID, "life", "the badge keeps the session title")
+        XCTAssertFalse(ExecutionControlsModel(status: store.status).canStop)
+
+        store.continueExecution()
+        spin { made.value == 2 && store.status.isPaused }
+        XCTAssertEqual(made.value, 2, "Restart makes a new backend")
+        XCTAssertEqual(closed, 0)
+    }
+
+    @MainActor
+    func testStopDetachesARemoteTargetInsteadOfKillingIt() {
+        let kills = Recorder()
+        let store = lifecycleStore(isRemote: true) { kills.append($0) }
+        Task { await store.connect(config: store.config) }
+        spin { store.status.isPaused }
+
+        Task { await store.stop() }
+        spin { store.status.isExited }
+        XCTAssertEqual(kills.values, [false], "the gdbstub must survive so Restart can reconnect")
+    }
+
+    @MainActor
+    func testStopWhileConnectingReturnsToTheConnectionScreen() {
+        let registry = BackendRegistry()
+        registry.register(BackendDescriptor(id: "slow", displayName: "Slow", subtitle: "", capabilities: []) {
+            ScriptedBackend(id: "slow", connectDelay: .milliseconds(200))
+        })
+        let store = DebugStore(registry: registry, config: TargetConnectionConfig(backendID: "slow"),
+                               defaults: UserDefaults(suiteName: "archer-tests-\(UUID().uuidString)")!)
+        var closed = 0
+        store.onClose = { closed += 1 }
+        Task { await store.connect(config: store.config) }
+        spin(for: 0.05)
+        XCTAssertEqual(store.status, .connecting)
+        Task { await store.stop() }
+        spin(for: 0.5)
+
+        XCTAssertEqual(store.status, .disconnected)
+        XCTAssertEqual(closed, 1)
+    }
+}
+
+/// Records values from a Sendable closure.
+private final class Recorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [Bool] = []
+    var values: [Bool] { lock.withLock { items } }
+    func append(_ value: Bool) { lock.withLock { items.append(value) } }
 }
 
 /// Counts backend instances; the registry's factory is a Sendable closure.

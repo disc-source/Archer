@@ -35,7 +35,8 @@ public final class DebugStore {
     public private(set) var status: SessionStatus = .disconnected
     /// The config of the current (or last) connect; a restart after the target exits reuses it.
     public private(set) var config: TargetConnectionConfig
-    /// Called once when a live session ends: a disconnect or stop, or the backend going away.
+    /// Called once when a live session ends: a disconnect, or the backend going away.
+    /// Not called by `stop()`, which keeps the session open for a restart.
     /// Not called when a connect fails; the status then holds the error.
     public var onClose: (() -> Void)?
     public private(set) var sessionInfo: SessionInfo?
@@ -182,6 +183,30 @@ public final class DebugStore {
         connectGeneration += 1
         await tearDownSession(killTarget: killTarget)
         sessionClosed()
+    }
+
+    /// Ends the debugged target but keeps the session open, showing the "Exited" state so
+    /// Continue becomes Restart (a reconnect with the same config).
+    ///
+    /// A local target is killed. A remote target (e.g. a QEMU gdbstub) is detached instead:
+    /// killing it would end the stub, and Restart could not reconnect.
+    /// While still connecting there is nothing to keep, so this falls back to `disconnect`.
+    public func stop() async {
+        guard status.isConnected else {
+            if status == .connecting { await disconnect(killTarget: true) }
+            return
+        }
+        guard !status.isExited else { return }
+        connectGeneration += 1
+        let info = sessionInfo
+        let keptCapabilities = capabilities
+        let killTarget = !(info?.isRemote ?? false)
+        await tearDownSession(killTarget: killTarget)
+        // Keep the title and capabilities so the workspace keeps its panes and badge.
+        sessionInfo = info
+        capabilities = keptCapabilities
+        status = .paused(StopInfo(reason: .exited, address: activePC))
+        log(.log, killTarget ? "Target terminated.\n" : "Detached from remote target.\n")
     }
 
     private func sessionClosed() {
@@ -633,7 +658,9 @@ public final class DebugStore {
         eventPumpTask?.cancel()
         eventPumpTask = Task { [weak self] in
             for await event in backend.events {
-                guard let self else { break }
+                // A torn-down session must not see its backend's last events (e.g. `.disconnected`
+                // after a Stop, which would close the window).
+                guard let self, !Task.isCancelled else { break }
                 self.handleEvent(event)
             }
         }

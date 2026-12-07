@@ -34,7 +34,7 @@ extension DebugStore {
         case .forward: navigateForward()
         case .interrupt: interrupt()
         case .continue: continueExecution()
-        case .stop: Task { await disconnect(killTarget: true) }
+        case .stop: Task { await stop() }
         case .stepOver(let granularity): stepOver(granularity: granularity)
         case .stepInto(let granularity): stepInto(granularity: granularity)
         case .stepOut: stepOut()

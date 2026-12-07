@@ -27,7 +27,7 @@ struct ExecutionControls: View {
                     .foregroundStyle(model.canStop ? Color.red : Color.secondary)
             }
             .disabled(!model.canStop)
-            .help("Stop Debugging & Return to Connection Page")
+            .help("Stop Target (Restart with Continue)")
 
             Divider().frame(height: 16)
 

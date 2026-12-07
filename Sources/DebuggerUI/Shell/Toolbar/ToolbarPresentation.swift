@@ -15,7 +15,7 @@ public struct ExecutionControlsModel: Hashable, Sendable {
         isRunning = status == .running
         canContinue = status.isConnected
         continueIsRestart = status.isExited
-        canStop = status.isConnected || status == .connecting
+        canStop = (status.isConnected && !status.isExited) || status == .connecting
         canStep = status.isPaused
     }
 }

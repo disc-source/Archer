@@ -22,6 +22,7 @@ final class ToolbarPresentationTests: XCTestCase {
         let exited = ExecutionControlsModel(status: paused(.exited))
         XCTAssertTrue(exited.continueIsRestart)
         XCTAssertFalse(exited.canStep)
+        XCTAssertFalse(exited.canStop, "an exited target has nothing to stop")
 
         let connecting = ExecutionControlsModel(status: .connecting)
         XCTAssertTrue(connecting.canStop)
