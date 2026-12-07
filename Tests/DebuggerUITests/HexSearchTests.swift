@@ -63,19 +63,19 @@ final class HexSearchTests: XCTestCase {
     }
 
     func testGridHighlight() {
-        let model = HexGridModel(chunk: chunk("xxabxxab"), searchMatches: [2, 6], searchLength: 2, currentMatchOffset: 6)
-        XCTAssertEqual(model.searchHighlight(at: 1), .none)
-        XCTAssertEqual(model.searchHighlight(at: 3), .match)
-        XCTAssertEqual(model.searchHighlight(at: 6), .current)
-        XCTAssertEqual(model.searchHighlight(at: 7), .current)
-        XCTAssertEqual(model.currentMatchRow, 0)
-        XCTAssertEqual(HexGridModel(chunk: nil, searchMatches: [40], searchLength: 1, currentMatchOffset: 40).currentMatchRow, 2)
+        let model = HexGridViewModel(chunk: chunk("xxabxxab"), searchMatches: [2, 6], searchLength: 2, currentMatchOffset: 6)
+        XCTAssertEqual(model.row(at: 0).bytes.map(\.search), [.none, .none, .match, .match, .none, .none, .current, .current])
+        XCTAssertEqual(model.revealTarget, HexRevealTarget(matchOffset: 6, firstRow: 0, lastRow: 0))
+        XCTAssertEqual(HexGridViewModel(chunk: nil, searchMatches: [30], searchLength: 4, currentMatchOffset: 30).revealTarget,
+                       HexRevealTarget(matchOffset: 30, firstRow: 1, lastRow: 2))
+        XCTAssertNil(HexGridViewModel(chunk: nil).revealTarget)
     }
 
     func testPaneModelSearchState() {
         func make(_ q: HexSearchQuery, _ count: Int, _ index: Int?) -> HexPaneModel {
             HexPaneModel.make(baseAddress: Address(0x1000), memorySpace: .virtual, capabilities: [], isPaused: false,
-                              inspectorLabel: "", searchQuery: q, searchMatchCount: count, searchIndex: index)
+                              inspectorLabel: "", searchQuery: q, searchMatches: Array(0..<count), searchIndex: index,
+                              chunk: chunk("xx"))
         }
         let none = make(HexSearchQuery(), 0, nil)
         XCTAssertNil(none.searchStatusText)

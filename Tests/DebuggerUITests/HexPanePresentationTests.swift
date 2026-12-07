@@ -42,5 +42,42 @@ final class HexPanePresentationTests: XCTestCase {
         XCTAssertTrue(all.showsPatchButton)
         XCTAssertTrue(all.canPatch)
         XCTAssertEqual(all.defaultPatchAddress, "0x1010")
+        XCTAssertEqual(all.memorySpacePicker?.options.map(\.title), ["Virtual", "Physical"])
+        XCTAssertEqual(all.memorySpacePicker?.selectedID, MemorySpace.virtual.rawValue)
+        XCTAssertEqual(all.memorySpacePicker?.action(for: "Physical"), .setMemorySpace(.physical))
+    }
+
+    func testMakeBuildsGridFromSearchState() {
+        let chunk = MemoryChunk(address: Address(0x1000), bytes: Data("abab".utf8))
+        let model = HexPaneModel.make(baseAddress: Address(0x1000), memorySpace: .virtual, capabilities: [], isPaused: true,
+                                      inspectorLabel: "", searchQuery: HexSearchQuery(text: "ab"), searchMatches: [0, 2],
+                                      searchIndex: 1, chunk: chunk, selectedOffset: 0, architecture: .x86_64)
+        XCTAssertEqual(model.grid.byteCount, 4)
+        XCTAssertEqual(model.grid.addressWidth, TargetArchitecture.x86_64.hexAddressWidth)
+        XCTAssertEqual(model.grid.revealTarget?.matchOffset, 2)
+        XCTAssertEqual(model.grid.row(at: 0).bytes.map(\.search), [.match, .match, .current, .current])
+        XCTAssertTrue(model.grid.row(at: 0).bytes[0].isSelected)
+    }
+
+    @MainActor
+    func testPaneActionsParseAndRouteThroughStore() {
+        let store = DebugStore(registry: BackendRegistry(), defaults: UserDefaults(suiteName: "archer-tests-\(UUID().uuidString)")!)
+        store.memory.hexChunk = MemoryChunk(address: Address(0x4000), bytes: Data(0..<16))
+
+        store.handle(HexPaneAction.grid(.selectByte(offset: 2)))
+        XCTAssertEqual(store.memory.hexSelectedOffset, 2)
+        XCTAssertEqual(store.memory.inspectorBytes, Data(2..<10))
+        XCTAssertEqual(store.memory.inspectorLabel, Address(0x4002).shortHex)
+
+        store.handle(HexPaneAction.grid(.selectByte(offset: 99)))   // outside the chunk: ignored
+        XCTAssertEqual(store.memory.hexSelectedOffset, 2)
+
+        store.handle(HexPaneAction.navigate(input: "$sp + 8"))      // not an address: locks the expression
+        XCTAssertEqual(store.memory.hexLockExpression, "$sp + 8")
+        XCTAssertNil(store.memory.hexSelectedOffset, "navigating clears the selection")
+
+        store.handle(HexPaneAction.navigate(input: "0x5000"))
+        XCTAssertEqual(store.memory.hexBaseAddress, Address(0x5000))
+        XCTAssertEqual(store.memory.hexLockExpression, "")
     }
 }

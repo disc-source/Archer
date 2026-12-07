@@ -1,10 +1,10 @@
 import SwiftUI
-import DebuggerCore
 
 /// "Patch Memory Bytes" form.
 struct MemoryPatchPopover: View {
     @Binding var draft: MemoryPatchDraft
-    let onWrite: (_ address: Address, _ bytes: Data) -> Void
+    /// Called when the draft is valid; the caller sends it on.
+    let onWrite: () -> Void
     let onCancel: () -> Void
 
     var body: some View {
@@ -23,9 +23,7 @@ struct MemoryPatchPopover: View {
                 Spacer()
                 Button("Cancel", action: onCancel)
                 Button("Write") {
-                    if let address = draft.parsedAddress, let bytes = draft.parsedBytes {
-                        onWrite(address, bytes)
-                    }
+                    if draft.isValid { onWrite() }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(!draft.isValid)

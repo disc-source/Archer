@@ -51,7 +51,7 @@ public struct SourcePaneHeaderModel: Hashable, Sendable {
     }
 
     public static func make(activeFile: String?, pcFile: String?, activeLine: Int?) -> SourcePaneHeaderModel {
-        let isViewingPCFile = SourceCanvasModel.isViewingPCFile(activeFile: activeFile, pcFile: pcFile)
+        let isViewingPCFile = SourceCanvasViewModel.isViewingPCFile(activeFile: activeFile, pcFile: pcFile)
         return SourcePaneHeaderModel(
             title: activeFile ?? "No Source Loaded",
             pcLineText: isViewingPCFile ? activeLine.map { "Line \($0)" } : nil
@@ -61,13 +61,14 @@ public struct SourcePaneHeaderModel: Hashable, Sendable {
 
 /// What fills the area below the tabs.
 public enum SourcePaneContent: Hashable, Sendable {
-    case canvas
+    case canvas(SourceCanvasViewModel)
     /// Debug info names a file that could not be found locally.
     case missing(path: String)
     case noFile
 
-    public static func make(hasLines: Bool, missingPath: String?) -> SourcePaneContent {
-        if hasLines { return .canvas }
+    /// The canvas when the file has text, else why there is nothing to show.
+    public static func make(canvas: SourceCanvasViewModel, missingPath: String?) -> SourcePaneContent {
+        if !canvas.document.lines.isEmpty { return .canvas(canvas) }
         if let missingPath { return .missing(path: missingPath) }
         return .noFile
     }
@@ -94,7 +95,7 @@ public struct SourceFileBrowserRow: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Complete input for the source pane chrome (the canvas itself has its own model).
+/// Everything the source pane renders: header, tabs, files browser, and the canvas or an empty state.
 public struct SourcePaneModel: Hashable, Sendable {
     public let header: SourcePaneHeaderModel
     public let tabs: [SourceTabModel]
@@ -118,23 +119,35 @@ public struct SourcePaneModel: Hashable, Sendable {
         missingPath: String?,
         openTabs: [OpenSourceTab],
         breakpoints: [Breakpoint],
-        availableFiles: [String]
+        availableFiles: [String],
+        highlightedLine: Int? = nil,
+        disassembly: [DisassemblyItem] = [],
+        locals: [VariableNode] = [],
+        isPaused: Bool = false,
+        activePC: Address? = nil,
+        frameIndex: Int = 0,
+        threadID: String? = nil
     ) -> SourcePaneModel {
-        SourcePaneModel(
+        let canvas = SourceCanvasViewModel.make(
+            activeFile: activeFile, pcFile: pcFile, lines: activeLines, pcLine: activeLine,
+            highlightedLine: highlightedLine, breakpoints: breakpoints, disassembly: disassembly, locals: locals,
+            isPaused: isPaused, activePC: activePC, frameIndex: frameIndex, threadID: threadID)
+        return SourcePaneModel(
             header: .make(activeFile: activeFile, pcFile: pcFile, activeLine: activeLine),
             tabs: SourceTabModel.make(tabs: openTabs, activeFile: activeFile, pcFile: pcFile, breakpoints: breakpoints),
-            content: .make(hasLines: !activeLines.isEmpty, missingPath: missingPath),
+            content: .make(canvas: canvas, missingPath: missingPath),
             availableFiles: availableFiles,
             openPaths: Set(openTabs.map(\.path))
         )
     }
 }
 
-/// User intents emitted by the source pane chrome.
+/// User intents emitted by the source pane: its chrome, and its canvas wrapped in `.canvas`.
 public enum SourcePaneAction: Hashable, Sendable {
     case refreshFiles
     case openFile(path: String)
     case selectTab(path: String)
     case closeTab(path: String)
     case addSearchRoot(path: String)
+    case canvas(SourceCanvasAction)
 }

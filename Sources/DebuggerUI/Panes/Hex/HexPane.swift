@@ -1,18 +1,17 @@
 import SwiftUI
 import DebuggerCore
 
-/// Hex pane chrome: header above a caller-supplied grid.
+/// Hex pane: header and search bar above the grid.
 ///
-/// Pure view: renders a `HexPaneModel` and reports `HexPaneAction`s.
-public struct HexPane<Grid: View>: View {
+/// Pure view: renders a `HexPaneModel` and reports `HexPaneAction`s; grid intents arrive
+/// wrapped in `.grid`.
+public struct HexPane: View {
     public let model: HexPaneModel
     public let onAction: (HexPaneAction) -> Void
-    private let grid: () -> Grid
 
-    public init(model: HexPaneModel, onAction: @escaping (HexPaneAction) -> Void, @ViewBuilder grid: @escaping () -> Grid) {
+    public init(model: HexPaneModel, onAction: @escaping (HexPaneAction) -> Void) {
         self.model = model
         self.onAction = onAction
-        self.grid = grid
     }
 
     public var body: some View {
@@ -21,7 +20,7 @@ public struct HexPane<Grid: View>: View {
             Divider()
             HexSearchBar(model: model, onAction: onAction)
             Divider()
-            grid()
+            HexGridView(model: model.grid, onAction: { onAction(.grid($0)) })
         }
     }
 }
@@ -31,9 +30,10 @@ struct HexPane_Previews: PreviewProvider {
     static var previews: some View {
         HexPane(
             model: .make(baseAddress: Address(0x1000), memorySpace: .virtual,
-                         capabilities: [.physicalMemoryRead, .memoryWrite], isPaused: true, inspectorLabel: ""),
-            onAction: { _ in },
-            grid: { Color.black }
+                         capabilities: [.physicalMemoryRead, .memoryWrite], isPaused: true, inspectorLabel: "",
+                         chunk: MemoryChunk(address: Address(0x1000), bytes: Data((0..<64).map { UInt8($0) })),
+                         architecture: .x86_64),
+            onAction: { _ in }
         )
         .frame(width: 720, height: 260)
     }

@@ -1,64 +1,129 @@
 import Foundation
 import DebuggerCore
 
-/// Complete input for the hex dump canvas.
-public struct HexGridModel: Equatable, Sendable {
-    /// Memory to display; nil shows "No memory loaded".
-    public let chunk: MemoryChunk?
-    /// Byte offsets (from `chunk.address`) that changed since the previous stop.
-    public let changedOffsets: Set<Int>
+/// Everything the hex dump canvas renders, already decided. The view never sees the memory
+/// chunk, changed offsets, search matches or the selection rules: it asks for rows by index
+/// (only visible rows are built, so large reads stay cheap) and reports clicked offsets.
+public struct HexGridViewModel: Hashable, Sendable {
     /// Hex digits in the row address column.
     public let addressWidth: Int
-    /// Start offsets of search matches, ascending; each `searchLength` bytes long.
-    public let searchMatches: [Int]
-    public let searchLength: Int
-    /// Start offset of the match being shown; the canvas scrolls to it when it changes.
-    public let currentMatchOffset: Int?
+    public let byteCount: Int
+    /// The search match to bring on screen; changes identity when another match is chosen.
+    public let revealTarget: HexRevealTarget?
 
-    public static let empty = HexGridModel(chunk: nil, changedOffsets: [], addressWidth: 16)
+    private let chunk: MemoryChunk?
+    private let changedOffsets: Set<Int>
+    private let searchMatches: [Int]
+    private let searchLength: Int
+    private let currentMatchOffset: Int?
+    private let selectedOffset: Int?
 
     public init(chunk: MemoryChunk?, changedOffsets: Set<Int> = [], addressWidth: Int = 16,
-                searchMatches: [Int] = [], searchLength: Int = 0, currentMatchOffset: Int? = nil) {
+                searchMatches: [Int] = [], searchLength: Int = 0, currentMatchOffset: Int? = nil,
+                selectedOffset: Int? = nil) {
         self.chunk = chunk
         self.changedOffsets = changedOffsets
         self.addressWidth = addressWidth
         self.searchMatches = searchMatches
         self.searchLength = searchLength
         self.currentMatchOffset = currentMatchOffset
+        self.selectedOffset = selectedOffset
+        self.byteCount = chunk?.bytes.count ?? 0
+        self.revealTarget = currentMatchOffset.map {
+            HexRevealTarget(matchOffset: $0,
+                            firstRow: $0 / HexGridLayout.bytesPerRow,
+                            lastRow: ($0 + max(1, searchLength) - 1) / HexGridLayout.bytesPerRow)
+        }
     }
 
+    public static let empty = HexGridViewModel(chunk: nil)
+
     public static func make(chunk: MemoryChunk?, changedOffsets: Set<Int>, architecture: TargetArchitecture,
-                            searchMatches: [Int] = [], searchLength: Int = 0, currentMatchOffset: Int? = nil) -> HexGridModel {
-        HexGridModel(chunk: chunk, changedOffsets: changedOffsets, addressWidth: architecture.hexAddressWidth,
-                     searchMatches: searchMatches, searchLength: searchLength, currentMatchOffset: currentMatchOffset)
+                            searchMatches: [Int] = [], searchLength: Int = 0, currentMatchOffset: Int? = nil,
+                            selectedOffset: Int? = nil) -> HexGridViewModel {
+        HexGridViewModel(chunk: chunk, changedOffsets: changedOffsets, addressWidth: architecture.hexAddressWidth,
+                         searchMatches: searchMatches, searchLength: searchLength,
+                         currentMatchOffset: currentMatchOffset, selectedOffset: selectedOffset)
+    }
+
+    public var rowCount: Int { HexGridLayout.rowCount(byteCount: byteCount) }
+
+    /// Shown instead of rows when nothing is loaded.
+    public var emptyText: String? { byteCount == 0 ? "No memory loaded" : nil }
+
+    /// The 0-based row: its address and up to 16 bytes.
+    public func row(at row: Int) -> HexRowViewModel {
+        guard let chunk, row >= 0, row < rowCount else { return HexRowViewModel(addressText: "", bytes: []) }
+        let first = row * HexGridLayout.bytesPerRow
+        let last = min(first + HexGridLayout.bytesPerRow, byteCount)
+        let bytes = (first..<last).map { offset -> HexByteViewModel in
+            let unreadable = chunk.unreadableOffsets.contains(offset)
+            let byte = chunk.bytes[chunk.bytes.startIndex + offset]
+            return HexByteViewModel(
+                hex: unreadable ? "??" : HexByteCell.hex(byte),
+                ascii: unreadable ? "" : HexByteCell.ascii(byte),
+                isUnreadable: unreadable,
+                isZero: !unreadable && byte == 0,
+                isPrintable: !unreadable && HexByteCell.isPrintable(byte),
+                isChanged: changedOffsets.contains(offset),
+                isSelected: HexGridSelection.contains(offset, selectedOffset: selectedOffset),
+                search: searchHighlight(at: offset)
+            )
+        }
+        return HexRowViewModel(
+            addressText: chunk.address.adding(Int64(first)).formattedHex(width: addressWidth, prefix: true),
+            bytes: bytes)
     }
 
     /// How a byte takes part in the search.
-    public enum SearchHighlight: Equatable, Sendable {
+    public enum SearchHighlight: Hashable, Sendable {
         case none
         case match
         /// Inside the match being shown.
         case current
     }
 
-    public func searchHighlight(at offset: Int) -> SearchHighlight {
+    func searchHighlight(at offset: Int) -> SearchHighlight {
         guard HexSearch.matchIndex(covering: offset, matches: searchMatches, length: searchLength) != nil else {
             return .none
         }
         if let current = currentMatchOffset, offset >= current, offset < current + searchLength { return .current }
         return .match
     }
+}
 
-    /// Row holding the current match, to scroll to.
-    public var currentMatchRow: Int? {
-        currentMatchOffset.map { $0 / HexGridLayout.bytesPerRow }
-    }
+public struct HexRowViewModel: Equatable, Sendable {
+    public let addressText: String
+    public let bytes: [HexByteViewModel]
+}
+
+/// One byte: its text in the hex and ASCII columns and how it is marked.
+public struct HexByteViewModel: Equatable, Sendable {
+    /// "0a", or "??" when unreadable.
+    public let hex: String
+    /// The printable character or ".", empty when unreadable.
+    public let ascii: String
+    public let isUnreadable: Bool
+    public let isZero: Bool
+    public let isPrintable: Bool
+    /// Changed since the previous stop.
+    public let isChanged: Bool
+    /// Inside the clicked 8-byte selection.
+    public let isSelected: Bool
+    public let search: HexGridViewModel.SearchHighlight
+}
+
+/// Rows spanned by the search match to scroll into view.
+public struct HexRevealTarget: Hashable, Sendable {
+    public let matchOffset: Int
+    public let firstRow: Int
+    public let lastRow: Int
 }
 
 /// User intents emitted by the hex dump canvas.
 public enum HexGridAction: Hashable, Sendable {
-    /// Send up to 8 bytes at a clicked offset to the value inspector, labelled with their address.
-    case inspect(bytes: Data, label: String)
+    /// Select the 8 bytes starting at a clicked offset and send them to the value inspector.
+    case selectByte(offset: Int)
 }
 
 // MARK: - Pure helpers used by HexNSView

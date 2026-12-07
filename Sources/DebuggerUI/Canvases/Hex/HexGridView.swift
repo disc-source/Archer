@@ -1,15 +1,13 @@
 import SwiftUI
-import DebuggerCore
 
 /// AppKit-backed virtualized 16-byte Hex & ASCII dump view with diff glow and byte selection.
 ///
-/// Pure view: renders a `HexGridModel` and reports `HexGridAction`s. The clicked byte
-/// selection is view-local UI state.
+/// Pure view: renders a `HexGridViewModel` and reports `HexGridAction`s.
 public struct HexGridView: NSViewRepresentable {
-    public let model: HexGridModel
+    public let model: HexGridViewModel
     public let onAction: (HexGridAction) -> Void
 
-    public init(model: HexGridModel, onAction: @escaping (HexGridAction) -> Void) {
+    public init(model: HexGridViewModel, onAction: @escaping (HexGridAction) -> Void) {
         self.model = model
         self.onAction = onAction
     }
@@ -31,20 +29,19 @@ public struct HexGridView: NSViewRepresentable {
         canvas.model = model
         canvas.onAction = onAction
 
-        let rowCount = max(1, HexGridLayout.rowCount(byteCount: model.chunk?.bytes.count ?? 0))
+        let rowCount = max(1, model.rowCount)
         let width = max(scrollView.contentSize.width, HexGridLayout.minContentWidth)
         let height = max(scrollView.contentSize.height, CGFloat(rowCount) * HexGridLayout.rowHeight + 16)
         canvas.frame = NSRect(x: 0, y: 0, width: width, height: height)
         canvas.needsDisplay = true
 
         // Bring a newly chosen search match on screen.
-        if model.currentMatchOffset != canvas.revealedMatchOffset {
-            canvas.revealedMatchOffset = model.currentMatchOffset
-            if let row = model.currentMatchRow {
+        if model.revealTarget?.matchOffset != canvas.revealedMatchOffset {
+            canvas.revealedMatchOffset = model.revealTarget?.matchOffset
+            if let target = model.revealTarget {
                 let rowHeight = HexGridLayout.rowHeight
-                let lastRow = (model.currentMatchOffset! + max(1, model.searchLength) - 1) / HexGridLayout.bytesPerRow
-                let rect = NSRect(x: 0, y: CGFloat(row) * rowHeight - rowHeight * 2,
-                                  width: 1, height: CGFloat(lastRow - row + 5) * rowHeight)
+                let rect = NSRect(x: 0, y: CGFloat(target.firstRow) * rowHeight - rowHeight * 2,
+                                  width: 1, height: CGFloat(target.lastRow - target.firstRow + 5) * rowHeight)
                 canvas.scrollToVisible(rect)
             }
         }
@@ -52,10 +49,8 @@ public struct HexGridView: NSViewRepresentable {
 }
 
 final class HexNSView: NSView {
-    var model = HexGridModel.empty
+    var model = HexGridViewModel.empty
     var onAction: ((HexGridAction) -> Void)?
-    /// First byte of the clicked 8-byte selection.
-    var selectedOffset: Int?
     /// Search match last scrolled into view, so it is scrolled to only once.
     var revealedMatchOffset: Int?
 
@@ -67,7 +62,7 @@ final class HexNSView: NSView {
 
     override var isFlipped: Bool { true }
 
-    private func searchFill(_ highlight: HexGridModel.SearchHighlight) -> NSColor {
+    private func searchFill(_ highlight: HexGridViewModel.SearchHighlight) -> NSColor {
         switch highlight {
         case .current: NSColor.systemYellow.withAlphaComponent(0.55)
         case .match: NSColor.systemYellow.withAlphaComponent(0.22)
@@ -76,23 +71,17 @@ final class HexNSView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard let chunk = model.chunk else { return }
         let pt = convert(event.locationInWindow, from: nil)
-        guard let offset = layout.offset(atX: pt.x, y: pt.y, byteCount: chunk.bytes.count),
-              let inspection = HexGridSelection.inspection(of: chunk, at: offset)
-        else { return }
-
-        selectedOffset = offset
-        needsDisplay = true
-        onAction?(.inspect(bytes: inspection.bytes, label: inspection.label))
+        guard let offset = layout.offset(atX: pt.x, y: pt.y, byteCount: model.byteCount) else { return }
+        onAction?(.selectByte(offset: offset))
     }
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor(calibratedRed: 0.09, green: 0.10, blue: 0.12, alpha: 1.0).setFill()
         dirtyRect.fill()
 
-        guard let chunk = model.chunk, !chunk.bytes.isEmpty else {
-            ("No memory loaded" as NSString).draw(at: NSPoint(x: 16, y: 12), withAttributes: [
+        if let emptyText = model.emptyText {
+            (emptyText as NSString).draw(at: NSPoint(x: 16, y: 12), withAttributes: [
                 .font: monoFont,
                 .foregroundColor: NSColor(white: 0.5, alpha: 1.0)
             ])
@@ -100,15 +89,14 @@ final class HexNSView: NSView {
         }
 
         let layout = self.layout
-        let bytes = chunk.bytes
-        let totalRows = HexGridLayout.rowCount(byteCount: bytes.count)
+        let totalRows = model.rowCount
         let startRow = max(0, Int(floor(dirtyRect.minY / rowHeight)))
         let endRow = min(totalRows - 1, Int(ceil(dirtyRect.maxY / rowHeight)))
         guard startRow <= endRow else { return }
 
         for row in startRow...endRow {
             let y = CGFloat(row) * rowHeight + 4
-            let rowAddr = chunk.address.adding(Int64(row * HexGridLayout.bytesPerRow))
+            let rowModel = model.row(at: row)
 
             if row % 2 == 1 {
                 NSColor(white: 1.0, alpha: 0.025).setFill()
@@ -116,7 +104,7 @@ final class HexNSView: NSView {
             }
 
             // Address column
-            (rowAddr.formattedHex(width: model.addressWidth, prefix: true) as NSString).draw(
+            (rowModel.addressText as NSString).draw(
                 at: NSPoint(x: 10, y: y),
                 withAttributes: [
                     .font: monoFont,
@@ -125,14 +113,11 @@ final class HexNSView: NSView {
             )
 
             // 16 Hex bytes + ASCII preview
-            for col in 0..<HexGridLayout.bytesPerRow {
-                let offset = row * HexGridLayout.bytesPerRow + col
-                guard offset < bytes.count else { break }
-
+            for (col, cell) in rowModel.bytes.enumerated() {
                 let bx = layout.byteX(col: col)
-                let isChanged = model.changedOffsets.contains(offset)
-                let isSelected = HexGridSelection.contains(offset, selectedOffset: selectedOffset)
-                let search = model.searchHighlight(at: offset)
+                let isChanged = cell.isChanged
+                let isSelected = cell.isSelected
+                let search = cell.search
 
                 if isSelected {
                     NSColor.systemBlue.withAlphaComponent(0.30).setFill()
@@ -149,22 +134,21 @@ final class HexNSView: NSView {
                     NSRect(x: layout.asciiX(col: col) - 0.5, y: y - 1, width: 8.2, height: rowHeight - 2).fill()
                 }
 
-                if chunk.unreadableOffsets.contains(offset) {
-                    ("??" as NSString).draw(at: NSPoint(x: bx, y: y), withAttributes: [
+                if cell.isUnreadable {
+                    (cell.hex as NSString).draw(at: NSPoint(x: bx, y: y), withAttributes: [
                         .font: monoFont,
                         .foregroundColor: NSColor(white: 0.35, alpha: 1.0)
                     ])
                 } else {
-                    let b = bytes[bytes.startIndex + offset]
-                    let fg: NSColor = isChanged ? .systemOrange : (b == 0 ? NSColor(white: 0.42, alpha: 1.0) : NSColor(white: 0.90, alpha: 1.0))
-                    (HexByteCell.hex(b) as NSString).draw(at: NSPoint(x: bx, y: y), withAttributes: [
+                    let fg: NSColor = isChanged ? .systemOrange : (cell.isZero ? NSColor(white: 0.42, alpha: 1.0) : NSColor(white: 0.90, alpha: 1.0))
+                    (cell.hex as NSString).draw(at: NSPoint(x: bx, y: y), withAttributes: [
                         .font: isChanged ? boldMonoFont : monoFont,
                         .foregroundColor: fg
                     ])
 
-                    (HexByteCell.ascii(b) as NSString).draw(at: NSPoint(x: layout.asciiX(col: col), y: y), withAttributes: [
+                    (cell.ascii as NSString).draw(at: NSPoint(x: layout.asciiX(col: col), y: y), withAttributes: [
                         .font: monoFont,
-                        .foregroundColor: HexByteCell.isPrintable(b)
+                        .foregroundColor: cell.isPrintable
                             ? NSColor(calibratedRed: 0.62, green: 0.84, blue: 0.66, alpha: 1.0)
                             : NSColor(white: 0.35, alpha: 1.0)
                     ])

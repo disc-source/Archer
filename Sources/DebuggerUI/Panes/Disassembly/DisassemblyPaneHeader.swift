@@ -1,9 +1,8 @@
 import SwiftUI
-import DebuggerCore
 
 /// Title, function badge, Context / PC buttons, syntax & mode pickers, and Columns popover.
 struct DisassemblyPaneHeader: View {
-    let model: DisassemblyPaneModel
+    let model: DisassemblyHeaderViewModel
     let onAction: (DisassemblyPaneAction) -> Void
 
     @State private var isColumnsPopoverPresented = false
@@ -35,7 +34,7 @@ struct DisassemblyPaneHeader: View {
                 .background(Color.accentColor.opacity(0.16))
                 .clipShape(RoundedRectangle(cornerRadius: 4))
                 .lineLimit(1)
-                .help("Disassembling all of \(section.name) (\(section.rangeText))")
+                .help(section.help)
             }
             if let fn = model.functionName {
                 Text(fn)
@@ -60,42 +59,26 @@ struct DisassemblyPaneHeader: View {
             .controlSize(.small)
             .help("Load all branch and call related instructions in current context")
 
-            if let pc = model.pc {
+            if let jump = model.jumpToPC {
                 Button {
-                    onAction(.jumpTo(pc))
+                    onAction(jump.action)
                 } label: {
                     Label("PC", systemImage: "scope")
                         .font(.caption)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .help("Jump back to active Program Counter (\(pc.shortHex))")
+                .help(jump.help)
             }
 
-            if model.showsSyntaxPicker {
-                Picker("", selection: Binding(
-                    get: { model.syntax },
-                    set: { onAction(.setSyntax($0)) }
-                )) {
-                    ForEach(DisassemblySyntax.allCases) { syn in
-                        Text(syn.displayName).tag(syn)
-                    }
-                }
-                .pickerStyle(.segmented)
+            if let syntax = model.syntaxPicker {
+                segmented(syntax)
                 .frame(width: 110)
                 .help("Switch x86 Disassembly Syntax (Intel / AT&T)")
             }
 
-            Picker("", selection: Binding(
-                get: { model.mode },
-                set: { onAction(.setMode($0)) }
-            )) {
-                ForEach(DisassemblyMode.allCases) { m in
-                    Text(m.rawValue).tag(m)
-                }
-            }
-            .pickerStyle(.segmented)
-            .frame(width: 150)
+            segmented(model.modePicker)
+                .frame(width: 150)
 
             Button {
                 isColumnsPopoverPresented.toggle()
@@ -113,5 +96,17 @@ struct DisassemblyPaneHeader: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func segmented(_ choice: DisassemblyHeaderViewModel.Choice) -> some View {
+        Picker("", selection: Binding(
+            get: { choice.selectedID },
+            set: { id in choice.action(for: id).map(onAction) }
+        )) {
+            ForEach(choice.options) { option in
+                Text(option.title).tag(option.id)
+            }
+        }
+        .pickerStyle(.segmented)
     }
 }

@@ -4,10 +4,45 @@ import DebuggerCore
 
 final class HexGridPresentationTests: XCTestCase {
     func testMakeUsesArchitectureAddressWidth() {
-        let model = HexGridModel.make(chunk: nil, changedOffsets: [3], architecture: .x86_32)
-        XCTAssertNil(model.chunk)
-        XCTAssertEqual(model.changedOffsets, [3])
+        let model = HexGridViewModel.make(chunk: nil, changedOffsets: [3], architecture: .x86_32)
+        XCTAssertEqual(model.byteCount, 0)
+        XCTAssertEqual(model.rowCount, 0)
+        XCTAssertEqual(model.emptyText, "No memory loaded")
         XCTAssertEqual(model.addressWidth, TargetArchitecture.x86_32.hexAddressWidth)
+    }
+
+    func testRowsDescribeEveryByte() {
+        let bytes = Data([0x41, 0x00, 0x7f, 0x20] + Array(repeating: 0x90, count: 14))   // 18 bytes: two rows
+        let chunk = MemoryChunk(address: Address(0x1000), bytes: bytes, unreadableOffsets: [3])
+        let model = HexGridViewModel.make(chunk: chunk, changedOffsets: [2], architecture: .x86_32, selectedOffset: 1)
+        XCTAssertNil(model.emptyText)
+        XCTAssertEqual(model.rowCount, 2)
+
+        let first = model.row(at: 0)
+        XCTAssertEqual(first.addressText, Address(0x1000).formattedHex(width: TargetArchitecture.x86_32.hexAddressWidth, prefix: true))
+        XCTAssertEqual(first.bytes.count, 16)
+        XCTAssertEqual(first.bytes[0], HexByteViewModel(hex: "41", ascii: "A", isUnreadable: false, isZero: false, isPrintable: true,
+                                                        isChanged: false, isSelected: false, search: .none))
+        XCTAssertTrue(first.bytes[1].isZero)
+        XCTAssertEqual(first.bytes[1].ascii, ".")
+        XCTAssertTrue(first.bytes[1].isSelected)                     // the 8-byte selection starts at 1
+        XCTAssertTrue(first.bytes[8].isSelected)
+        XCTAssertFalse(first.bytes[9].isSelected)
+        XCTAssertTrue(first.bytes[2].isChanged)
+        XCTAssertFalse(first.bytes[2].isPrintable)
+        XCTAssertEqual(first.bytes[3].hex, "??")                     // unreadable
+        XCTAssertEqual(first.bytes[3].ascii, "")
+        XCTAssertFalse(first.bytes[3].isPrintable)
+
+        let second = model.row(at: 1)
+        XCTAssertEqual(second.bytes.count, 2)
+        XCTAssertEqual(second.addressText, Address(0x1010).formattedHex(width: TargetArchitecture.x86_32.hexAddressWidth, prefix: true))
+        XCTAssertEqual(model.row(at: 2).bytes, [])
+    }
+
+    func testRowsWorkOnSlicedData() {
+        let chunk = MemoryChunk(address: Address(0x2000), bytes: Data(0..<20).dropFirst(4))
+        XCTAssertEqual(HexGridViewModel(chunk: chunk).row(at: 0).bytes.first?.hex, "04")
     }
 
     func testLayoutColumnsAndHalfGap() {

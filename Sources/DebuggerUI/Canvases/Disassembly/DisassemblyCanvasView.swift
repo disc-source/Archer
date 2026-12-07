@@ -4,13 +4,13 @@ import DebuggerCore
 /// AppKit-backed OllyDbg/x64dbg-style Disassembly canvas with sticky resizable column headers,
 /// Bezier jump arrows, taken/not-taken badges, instruction documentation, and token highlighting.
 ///
-/// Pure view: renders a `DisassemblyCanvasModel` and reports `DisassemblyCanvasAction`s.
+/// Pure view: renders a `DisassemblyViewModel` and reports `DisassemblyAction`s.
 /// Column widths are view-local state kept by the AppKit views.
 public struct DisassemblyCanvasView: NSViewRepresentable {
-    public let model: DisassemblyCanvasModel
-    public let onAction: (DisassemblyCanvasAction) -> Void
+    public let model: DisassemblyViewModel
+    public let onAction: (DisassemblyAction) -> Void
 
-    public init(model: DisassemblyCanvasModel, onAction: @escaping (DisassemblyCanvasAction) -> Void) {
+    public init(model: DisassemblyViewModel, onAction: @escaping (DisassemblyAction) -> Void) {
         self.model = model
         self.onAction = onAction
     }
@@ -32,10 +32,6 @@ public final class DisassemblyContainerView: NSView {
     private let headerView: DisassemblyHeaderNSView
     private let scrollView: NSScrollView
     private let canvas: DisassemblyNSView
-
-    private var cachedDocArch: TargetArchitecture?
-    private var cachedDocSyntax: DisassemblySyntax?
-    private var cachedDocItems: [DisassemblyItem] = []
 
     override public var isFlipped: Bool { true }
 
@@ -105,45 +101,39 @@ public final class DisassemblyContainerView: NSView {
         updateCanvasGeometry()
     }
 
-    func update(model: DisassemblyCanvasModel, onAction: @escaping (DisassemblyCanvasAction) -> Void) {
-        let pcChanged = canvas.activePC != model.activePC
-        let selectionMoved = canvas.model.selectedAddress != model.selectedAddress || cachedDocItems != model.items
-
-        if cachedDocArch != model.architecture || cachedDocSyntax != model.syntax || cachedDocItems != model.items {
-            canvas.documentationByAddress = DisassemblyDocumentation.map(
-                items: model.items, architecture: model.architecture, syntax: model.syntax)
-            cachedDocArch = model.architecture
-            cachedDocSyntax = model.syntax
-            cachedDocItems = model.items
-        }
+    func update(model: DisassemblyViewModel, onAction: @escaping (DisassemblyAction) -> Void) {
+        let old = canvas.model
+        let pcChanged = old.activeAddress != model.activeAddress
+        let listingChanged = old.rows != model.rows
+        let selectionMoved = old.selectedRow != model.selectedRow || listingChanged
 
         canvas.model = model
         canvas.onAction = onAction
 
         headerView.visibleColumns = model.visibleColumns
+        headerView.columnMenu = model.columnMenu
         headerView.onAction = onAction
 
-        columnLayout.updateAutoWidths(
-            items: model.items,
-            documentationByAddress: canvas.documentationByAddress,
-            addressWidth: model.addressWidth,
-            monoFont: canvas.monoFont,
-            boldMonoFont: canvas.boldMonoFont,
-            smallMonoFont: canvas.smallMonoFont,
-            docSummaryFont: canvas.docSummaryFont
-        )
+        if listingChanged || old.addressWidth != model.addressWidth {
+            columnLayout.updateAutoWidths(
+                rows: model.rows,
+                addressWidth: model.addressWidth,
+                monoFont: canvas.monoFont,
+                boldMonoFont: canvas.boldMonoFont,
+                smallMonoFont: canvas.smallMonoFont,
+                docSummaryFont: canvas.docSummaryFont
+            )
+        }
 
         updateCanvasGeometry()
 
-        if pcChanged, let pc = model.activePC,
-           let row = DisassemblyCanvasModel.row(ofInstructionAt: pc, in: model.items) {
+        if pcChanged, let row = model.activeRow {
             let targetY = CGFloat(row) * canvas.rowHeight
             let visible = scrollView.documentVisibleRect
             if targetY < visible.minY + 40 || targetY > visible.maxY - 60 {
                 canvas.scrollToVisible(NSRect(x: 0, y: max(0, targetY - 100), width: 10, height: 220))
             }
-        } else if selectionMoved, let selected = model.selectedAddress,
-                  let row = DisassemblyCanvasModel.row(ofInstructionAt: selected, in: model.items) {
+        } else if selectionMoved, let row = model.selectedRow {
             // A jump or a new listing (e.g. a whole section) whose selection is off screen.
             let targetY = CGFloat(row) * canvas.rowHeight
             let visible = scrollView.documentVisibleRect
@@ -155,7 +145,7 @@ public final class DisassemblyContainerView: NSView {
 
     private func updateCanvasGeometry() {
         let minWidth = max(scrollView.contentSize.width, columnLayout.totalWidth(visibleColumns: canvas.visibleColumns) + 24)
-        let height = max(scrollView.contentSize.height, CGFloat(max(canvas.items.count, 1)) * canvas.rowHeight + 24)
+        let height = max(scrollView.contentSize.height, CGFloat(max(canvas.rows.count, 1)) * canvas.rowHeight + 24)
         if canvas.frame.width != minWidth || canvas.frame.height != height {
             canvas.frame = NSRect(x: 0, y: 0, width: minWidth, height: height)
         }

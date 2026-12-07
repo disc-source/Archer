@@ -30,9 +30,11 @@ final class SourcePanePresentationTests: XCTestCase {
     }
 
     func testContentState() {
-        XCTAssertEqual(SourcePaneContent.make(hasLines: true, missingPath: "/x.c"), .canvas)
-        XCTAssertEqual(SourcePaneContent.make(hasLines: false, missingPath: "/x.c"), .missing(path: "/x.c"))
-        XCTAssertEqual(SourcePaneContent.make(hasLines: false, missingPath: nil), .noFile)
+        let withText = SourceCanvasViewModel(document: SourceDocumentViewModel(path: "/x.c", lines: ["int x;"]))
+        let empty = SourceCanvasViewModel(document: SourceDocumentViewModel(path: "/x.c", lines: []))
+        XCTAssertEqual(SourcePaneContent.make(canvas: withText, missingPath: "/x.c"), .canvas(withText))
+        XCTAssertEqual(SourcePaneContent.make(canvas: empty, missingPath: "/x.c"), .missing(path: "/x.c"))
+        XCTAssertEqual(SourcePaneContent.make(canvas: empty, missingPath: nil), .noFile)
     }
 
     func testBrowserFilter() {
@@ -51,6 +53,25 @@ final class SourcePanePresentationTests: XCTestCase {
         let model = SourcePaneModel.make(activeFile: nil, activeLine: nil, pcFile: nil, activeLines: ["x"], missingPath: nil,
                                          openTabs: tabs, breakpoints: [], availableFiles: [])
         XCTAssertEqual(model.openPaths, Set(tabs.map(\.path)))
-        XCTAssertEqual(model.content, .canvas)
+        guard case .canvas(let canvas) = model.content else { return XCTFail("expected the canvas") }
+        XCTAssertEqual(canvas.document.lines, ["x"])
+    }
+
+    func testMakeBuildsCanvasFromSessionState() {
+        let model = SourcePaneModel.make(
+            activeFile: "/src/main.c", activeLine: 2, pcFile: "/src/main.c", activeLines: ["a", "b"], missingPath: nil,
+            openTabs: [], breakpoints: [], availableFiles: [], highlightedLine: 1, isPaused: true)
+        guard case .canvas(let canvas) = model.content else { return XCTFail("expected the canvas") }
+        XCTAssertEqual(canvas.activeLine, 2)
+        XCTAssertEqual(canvas.highlightedLine, 1)
+        XCTAssertTrue(canvas.isHoverEnabled)
+        XCTAssertEqual(canvas.document.path, "/src/main.c")
+    }
+
+    @MainActor
+    func testCanvasActionsRouteThroughPaneHandler() {
+        let store = DebugStore(registry: BackendRegistry(), defaults: UserDefaults(suiteName: "archer-tests-\(UUID().uuidString)")!)
+        store.handle(SourcePaneAction.canvas(.selectLine(line: 7)))
+        XCTAssertEqual(store.source.highlightedLine, 7)
     }
 }

@@ -72,8 +72,7 @@ final class DisassemblyColumnLayout {
     }
 
     func updateAutoWidths(
-        items: [DisassemblyItem],
-        documentationByAddress: [Address: InstructionDocumentation],
+        rows: [DisassemblyRowViewModel],
         addressWidth: Int,
         monoFont: NSFont,
         boldMonoFont: NSFont,
@@ -93,8 +92,8 @@ final class DisassemblyColumnLayout {
         let summaryAttrs: [NSAttributedString.Key: Any] = [.font: docSummaryFont]
         let sepWidth = ("  —  " as NSString).size(withAttributes: summaryAttrs).width
 
-        for item in items {
-            if case .instruction(let ins) = item.kind {
+        for item in rows {
+            if let ins = item.instruction {
                 if !ins.opcodes.isEmpty {
                     let w = (ins.opcodes as NSString).size(withAttributes: smallAttrs).width
                     if w > maxOpcodeW { maxOpcodeW = w }
@@ -103,11 +102,12 @@ final class DisassemblyColumnLayout {
                     let w = (ins.mnemonic as NSString).size(withAttributes: boldAttrs).width
                     if w > maxMnemonicW { maxMnemonicW = w }
                 }
-                if !ins.operands.isEmpty {
-                    let w = (ins.operands as NSString).size(withAttributes: monoAttrs).width
+                let operands = ins.operandsText
+                if !operands.isEmpty {
+                    let w = (operands as NSString).size(withAttributes: monoAttrs).width
                     if w > maxOperandsW { maxOperandsW = w }
                 }
-                if let doc = documentationByAddress[ins.address] {
+                if let doc = ins.documentation {
                     let synW = (doc.syntax as NSString).size(withAttributes: smallAttrs).width
                     let sumW = (doc.summary as NSString).size(withAttributes: summaryAttrs).width
                     let totalW = synW + sepWidth + sumW

@@ -1,5 +1,4 @@
 import SwiftUI
-import DebuggerCore
 
 /// Find text or byte sequences in the loaded memory; Return / ⌘G step to the next match.
 struct HexSearchBar: View {

@@ -1,146 +1,7 @@
 import Foundation
 import DebuggerCore
 
-/// Complete input for the disassembly canvas.
-public struct DisassemblyCanvasModel: Equatable, Sendable {
-    public let items: [DisassemblyItem]
-    public let branchArrows: [BranchArrow]
-    public let activePC: Address?
-    public let selectedAddress: Address?
-    public let highlightedSourceLine: Int?
-    /// Operand token highlighted across all rows (case-insensitive).
-    public let highlightedToken: String?
-    public let breakpointAddresses: Set<Address>
-    /// Live register values for operand hover tooltips.
-    public let registers: [RegisterValue]
-    public let visibleColumns: Set<DisassemblyColumn>
-    public let architecture: TargetArchitecture
-    public let syntax: DisassemblySyntax
-    /// Hex digits shown in the Address column.
-    public let addressWidth: Int
-    /// Which optional context-menu actions the backend supports.
-    public let canRunToCursor: Bool
-    public let canSetProgramCounter: Bool
-    public let canFollowInHex: Bool
-
-    public init(
-        items: [DisassemblyItem],
-        branchArrows: [BranchArrow] = [],
-        activePC: Address? = nil,
-        selectedAddress: Address? = nil,
-        highlightedSourceLine: Int? = nil,
-        highlightedToken: String? = nil,
-        breakpointAddresses: Set<Address> = [],
-        registers: [RegisterValue] = [],
-        visibleColumns: Set<DisassemblyColumn> = DisassemblyColumn.defaultVisible,
-        architecture: TargetArchitecture = .aarch64,
-        syntax: DisassemblySyntax = .intel,
-        addressWidth: Int = 16,
-        canRunToCursor: Bool = true,
-        canSetProgramCounter: Bool = false,
-        canFollowInHex: Bool = true
-    ) {
-        self.items = items
-        self.branchArrows = branchArrows
-        self.activePC = activePC
-        self.selectedAddress = selectedAddress
-        self.highlightedSourceLine = highlightedSourceLine
-        self.highlightedToken = highlightedToken
-        self.breakpointAddresses = breakpointAddresses
-        self.registers = registers
-        self.visibleColumns = visibleColumns
-        self.architecture = architecture
-        self.syntax = syntax
-        self.addressWidth = addressWidth
-        self.canRunToCursor = canRunToCursor
-        self.canSetProgramCounter = canSetProgramCounter
-        self.canFollowInHex = canFollowInHex
-    }
-
-    public static let empty = DisassemblyCanvasModel(items: [])
-
-    public static func make(
-        items: [DisassemblyItem],
-        branchArrows: [BranchArrow],
-        activePC: Address?,
-        selectedAddress: Address?,
-        highlightedSourceLine: Int?,
-        highlightedToken: String?,
-        breakpoints: [Breakpoint],
-        registers: [RegisterValue],
-        visibleColumns: Set<DisassemblyColumn>,
-        architecture: TargetArchitecture,
-        syntax: DisassemblySyntax,
-        capabilities: BackendCapabilities
-    ) -> DisassemblyCanvasModel {
-        DisassemblyCanvasModel(
-            items: items,
-            branchArrows: branchArrows,
-            activePC: activePC,
-            selectedAddress: selectedAddress,
-            highlightedSourceLine: highlightedSourceLine,
-            highlightedToken: highlightedToken,
-            breakpointAddresses: Set(breakpoints.compactMap(\.address)),
-            registers: registers,
-            visibleColumns: visibleColumns,
-            architecture: architecture,
-            syntax: syntax,
-            addressWidth: architecture.hexAddressWidth,
-            canRunToCursor: true,
-            canSetProgramCounter: capabilities.contains(.setNextStatement),
-            canFollowInHex: true
-        )
-    }
-
-    /// Row index of the instruction at `pc`, used to auto-scroll when the PC moves.
-    public static func row(ofInstructionAt pc: Address, in items: [DisassemblyItem]) -> Int? {
-        items.firstIndex {
-            if case .instruction(let ins) = $0.kind { return ins.address == pc }
-            return false
-        }
-    }
-}
-
-/// User intents emitted by the disassembly canvas.
-public enum DisassemblyCanvasAction: Hashable, Sendable {
-    case selectInstruction(DisassemblyInstruction)
-    case toggleBreakpoint(Address)
-    /// nil clears the highlight.
-    case highlightToken(String?)
-    case followAddress(Address)
-    case runToAddress(Address)
-    case setProgramCounter(Address)
-    case followInHex(Address)
-    case toggleColumn(DisassemblyColumn)
-    case resetColumns
-}
-
-// MARK: - Pure helpers used by the AppKit views
-
-enum DisassemblyCanvasLayout {
-    /// 0-based row under a vertical position, or nil when outside the listing.
-    static func row(atY y: CGFloat, rowHeight: CGFloat, rowCount: Int) -> Int? {
-        let row = Int(y / rowHeight)
-        return (row >= 0 && row < rowCount) ? row : nil
-    }
-}
-
-/// Instruction documentation for every instruction, keyed by address.
-enum DisassemblyDocumentation {
-    static func map(
-        items: [DisassemblyItem], architecture: TargetArchitecture, syntax: DisassemblySyntax
-    ) -> [Address: InstructionDocumentation] {
-        var docMap: [Address: InstructionDocumentation] = [:]
-        docMap.reserveCapacity(items.count)
-        for item in items {
-            if case .instruction(let ins) = item.kind,
-               let doc = InstructionDocumentationProvider.lookup(instruction: ins, architecture: architecture, syntax: syntax) {
-                docMap[ins.address] = doc
-            }
-        }
-        return docMap
-    }
-}
+// MARK: - Pure helpers used by DisassemblyViewModel.make
 
 /// Maps an operand token to the live register it names, following common aliases.
 struct DisassemblyRegisterResolver {
@@ -203,7 +64,7 @@ enum DisassemblyTooltip {
 }
 
 /// Visual class of an operand token.
-enum OperandTokenKind: Equatable {
+public enum OperandTokenKind: Equatable, Sendable {
     case immediate      // 0x…, #…, $…
     case punctuation    // single non-alphanumeric character
     case identifier     // registers, symbols
@@ -221,7 +82,7 @@ enum OperandTokenKind: Equatable {
 }
 
 /// Visual class of a mnemonic.
-enum MnemonicKind: Equatable {
+public enum MnemonicKind: Equatable, Sendable {
     case `return`, call, branch, compare, system, other
 
     init(_ mnemonic: String) {
@@ -282,28 +143,6 @@ enum DisassemblyRowText {
             }
         }
         return false
-    }
-}
-
-/// Items shown by the instruction right-click menu.
-struct DisassemblyContextMenuModel: Equatable {
-    let breakpointTitle: String
-    let showsRunToCursor: Bool
-    let showsSetProgramCounter: Bool
-    /// Branch/call target to follow, if the instruction has one.
-    let followTarget: Address?
-    let followTitle: String?
-    let hexTitle: String?
-
-    init(instruction ins: DisassemblyInstruction, model: DisassemblyCanvasModel) {
-        let addr = ins.address.shortHex
-        breakpointTitle = model.breakpointAddresses.contains(ins.address)
-            ? "Remove Breakpoint (\(addr))" : "Add Breakpoint (\(addr))"
-        showsRunToCursor = model.canRunToCursor
-        showsSetProgramCounter = model.canSetProgramCounter
-        followTarget = model.branchArrows.first { $0.sourceAddress == ins.address }?.targetAddress
-        followTitle = followTarget.map { "Follow Target (\($0.shortHex))" }
-        hexTitle = model.canFollowInHex ? "Inspect in Hex Dump (\(addr))" : nil
     }
 }
 

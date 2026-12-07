@@ -9,40 +9,12 @@ final class DisassemblyCanvasPresentationTests: XCTestCase {
 
     private func item(_ i: DisassemblyInstruction) -> DisassemblyItem { DisassemblyItem(instruction: i) }
 
-    // MARK: - Model
-
-    func testMakeDerivesBreakpointsWidthAndCapabilities() {
-        let model = DisassemblyCanvasModel.make(
-            items: [], branchArrows: [], activePC: nil, selectedAddress: nil, highlightedSourceLine: nil,
-            highlightedToken: nil,
-            breakpoints: [
-                Breakpoint(id: "1", kind: .hardware, address: Address(0x1000), originalLocation: "*0x1000"),
-                Breakpoint(id: "2", kind: .software, location: SourceLocation(file: "a.c", line: 1), originalLocation: "a.c:1")
-            ],
-            registers: [], visibleColumns: [.address], architecture: .x86_32, syntax: .att, capabilities: [])
-        XCTAssertEqual(model.breakpointAddresses, [Address(0x1000)])
-        XCTAssertEqual(model.addressWidth, TargetArchitecture.x86_32.hexAddressWidth)
-        XCTAssertFalse(model.canSetProgramCounter)
-        XCTAssertTrue(model.canRunToCursor)
-        XCTAssertTrue(model.canFollowInHex)
-
-        let withSetPC = DisassemblyCanvasModel.make(
-            items: [], branchArrows: [], activePC: nil, selectedAddress: nil, highlightedSourceLine: nil,
-            highlightedToken: nil, breakpoints: [], registers: [], visibleColumns: [], architecture: .aarch64,
-            syntax: .intel, capabilities: [.setNextStatement])
-        XCTAssertTrue(withSetPC.canSetProgramCounter)
-    }
-
-    func testRowOfInstructionSkipsSourceHeaders() {
-        let items = [DisassemblyItem(sourceFile: "a.c", line: 1), item(ins(0x10)), item(ins(0x14))]
-        XCTAssertEqual(DisassemblyCanvasModel.row(ofInstructionAt: Address(0x14), in: items), 2)
-        XCTAssertNil(DisassemblyCanvasModel.row(ofInstructionAt: Address(0x99), in: items))
-    }
+    // MARK: - Hit testing
 
     func testRowHitTesting() {
-        XCTAssertEqual(DisassemblyCanvasLayout.row(atY: 39.9, rowHeight: 20, rowCount: 2), 1)
-        XCTAssertNil(DisassemblyCanvasLayout.row(atY: 40, rowHeight: 20, rowCount: 2))
-        XCTAssertNil(DisassemblyCanvasLayout.row(atY: -21, rowHeight: 20, rowCount: 2))
+        XCTAssertEqual(DisassemblyNSView.row(atY: 39.9, rowHeight: 20, rowCount: 2), 1)
+        XCTAssertNil(DisassemblyNSView.row(atY: 40, rowHeight: 20, rowCount: 2))
+        XCTAssertNil(DisassemblyNSView.row(atY: -21, rowHeight: 20, rowCount: 2))
     }
 
     // MARK: - Registers & tooltips
@@ -143,28 +115,6 @@ final class DisassemblyCanvasPresentationTests: XCTestCase {
     }
 
     // MARK: - Menus
-
-    func testContextMenuModel() {
-        let i = ins(0x10, "b 0x40")
-        let model = DisassemblyCanvasModel(
-            items: [item(i)],
-            branchArrows: [BranchArrow(sourceAddress: Address(0x10), targetAddress: Address(0x40), sourceRow: 0, targetRow: nil, lane: 0, kind: .unconditional, evaluation: .unknown)],
-            breakpointAddresses: [Address(0x10)],
-            canSetProgramCounter: true, canFollowInHex: false)
-        let menu = DisassemblyContextMenuModel(instruction: i, model: model)
-        XCTAssertEqual(menu.breakpointTitle, "Remove Breakpoint (\(Address(0x10).shortHex))")
-        XCTAssertTrue(menu.showsRunToCursor)
-        XCTAssertTrue(menu.showsSetProgramCounter)
-        XCTAssertEqual(menu.followTarget, Address(0x40))
-        XCTAssertEqual(menu.followTitle, "Follow Target (\(Address(0x40).shortHex))")
-        XCTAssertNil(menu.hexTitle)
-
-        let plain = DisassemblyContextMenuModel(instruction: ins(0x20), model: DisassemblyCanvasModel(items: []))
-        XCTAssertEqual(plain.breakpointTitle, "Add Breakpoint (\(Address(0x20).shortHex))")
-        XCTAssertNil(plain.followTitle)
-        XCTAssertFalse(plain.showsSetProgramCounter)
-        XCTAssertEqual(plain.hexTitle, "Inspect in Hex Dump (\(Address(0x20).shortHex))")
-    }
 
     func testColumnMenuKeepsLastVisibleColumn() {
         let single = DisassemblyColumnMenuItem.items(visibleColumns: [.mnemonic])

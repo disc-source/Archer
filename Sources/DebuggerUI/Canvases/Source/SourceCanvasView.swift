@@ -1,29 +1,24 @@
 import SwiftUI
-import DebuggerCore
 
 /// AppKit-backed virtualized source code canvas with gutter breakpoints, synced highlight,
 /// inline ghost values, and variable hover inspection.
 ///
-/// Pure view: renders a `SourceCanvasModel` and reports `SourceCanvasAction`s. Hover values are
+/// Pure view: renders a `SourceCanvasViewModel` and reports `SourceCanvasAction`s. Hover cards are
 /// fetched through `evaluateHover`, an async request/response that the canvas debounces and caches
 /// per `hoverContextKey`.
 public struct SourceCanvasView: NSViewRepresentable {
-    public let model: SourceCanvasModel
+    public let model: SourceCanvasViewModel
     public let onAction: (SourceCanvasAction) -> Void
-    public let evaluateHover: ((String) async -> EvalResult?)?
-    /// Whether the context menu offers "Add Watch".
-    public let canAddWatch: Bool
+    public let evaluateHover: ((String) async -> SourceHoverCardViewModel?)?
 
     public init(
-        model: SourceCanvasModel,
+        model: SourceCanvasViewModel,
         onAction: @escaping (SourceCanvasAction) -> Void,
-        evaluateHover: ((String) async -> EvalResult?)? = nil,
-        canAddWatch: Bool = true
+        evaluateHover: ((String) async -> SourceHoverCardViewModel?)? = nil
     ) {
         self.model = model
         self.onAction = onAction
         self.evaluateHover = evaluateHover
-        self.canAddWatch = canAddWatch
     }
 
     public func makeNSView(context: Context) -> NSScrollView {
@@ -36,27 +31,19 @@ public struct SourceCanvasView: NSViewRepresentable {
         let canvas = SourceNSView()
         canvas.onAction = onAction
         canvas.evaluateHover = evaluateHover
-        canvas.canAddWatch = canAddWatch
         scrollView.documentView = canvas
         return scrollView
     }
 
     public func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let canvas = scrollView.documentView as? SourceNSView else { return }
-        let lineChanged = canvas.activeLine != model.activeLine
-        canvas.updateFile(path: model.filePath, lines: model.lines)
-        canvas.activeLine = model.activeLine
-        canvas.highlightedLine = model.highlightedLine
-        canvas.breakpointLines = model.breakpointLines
-        canvas.inlineValues = model.inlineValues
-        canvas.isHoverEnabled = model.isHoverEnabled
-        canvas.updateHoverContextKey(model.hoverContextKey)
+        let lineChanged = canvas.model.activeLine != model.activeLine
+        canvas.update(model: model)
         canvas.onAction = onAction
         canvas.evaluateHover = evaluateHover
-        canvas.canAddWatch = canAddWatch
 
         let minWidth = max(scrollView.contentSize.width, canvas.preferredContentWidth)
-        let height = max(scrollView.contentSize.height, CGFloat(max(model.lines.count, 1)) * canvas.rowHeight + 24)
+        let height = max(scrollView.contentSize.height, CGFloat(max(model.document.lines.count, 1)) * canvas.rowHeight + 24)
         canvas.frame = NSRect(x: 0, y: 0, width: minWidth, height: height)
         canvas.needsDisplay = true
 
@@ -70,17 +57,13 @@ public struct SourceCanvasView: NSViewRepresentable {
     }
 }
 
+/// Draws a `SourceCanvasViewModel`. Local state is limited to pointer hover, the hover card
+/// request in flight, cards already fetched for the current stop, and rendered line images.
 final class SourceNSView: NSView {
-    private struct HoverTarget: Equatable {
-        let row: Int
-        let range: NSRange
-        let expression: String
-    }
-
     private struct ActiveHover {
-        let target: HoverTarget
+        let target: SourceHoverTarget
         let tokenRect: NSRect
-        let result: EvalResult
+        let card: SourceHoverCardViewModel
     }
 
     let rowHeight: CGFloat = 20.0
@@ -88,27 +71,16 @@ final class SourceNSView: NSView {
     private(set) var preferredContentWidth: CGFloat = 900.0
     private let codeLeftPadding: CGFloat = 12.0
 
-    var lines: [String] = []
-    var activeLine: Int?
-    var highlightedLine: Int?
-    var breakpointLines: Set<Int> = []
-    var inlineValues: [Int: String] = [:]
-    var isHoverEnabled: Bool = false {
-        didSet {
-            if !isHoverEnabled {
-                clearHover()
-            }
-        }
-    }
+    private(set) var model = SourceCanvasViewModel.empty
     var onAction: ((SourceCanvasAction) -> Void)?
-    var evaluateHover: ((String) async -> EvalResult?)?
-    var canAddWatch: Bool = true
+    var evaluateHover: ((String) async -> SourceHoverCardViewModel?)?
+
+    private var lines: [String] { model.document.lines }
 
     private var hoveredRow: Int?
     private var hoveredGutterRow: Int?
-    private var highlightedCache: [Int: NSAttributedString] = [:]
-    private var contextMenu: SourceContextMenuModel?
-    private var contextMenuExpression: String?
+    private var renderedLines: [Int: NSAttributedString] = [:]
+    private var contextMenuEntries: [SourceMenuEntry] = []
 
     private let codeFont = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
     private let gutterFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
@@ -118,39 +90,38 @@ final class SourceNSView: NSView {
     private let hoverTypeFont = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
 
     private var hoverTrackingArea: NSTrackingArea?
-    private var hoverContextKey: String = ""
-    private var hoverCache: [String: EvalResult?] = [:]
-    private var pendingTarget: HoverTarget?
+    private var hoverCache: [String: SourceHoverCardViewModel?] = [:]
+    private var pendingTarget: SourceHoverTarget?
     private var activeHover: ActiveHover?
     private var hoverTask: Task<Void, Never>?
 
     override var isFlipped: Bool { true }
 
-    private var language: SourceLanguage = .c
+    func update(model newModel: SourceCanvasViewModel) {
+        let old = model
+        model = newModel
 
-    func updateFile(path: String, lines newLines: [String]) {
-        let detected = SourceLanguage.detect(fromPath: path)
-        guard newLines != lines || detected != language else { return }
-        language = detected
-        lines = newLines
-        highlightedCache.removeAll(keepingCapacity: true)
+        if newModel.document != old.document {
+            renderedLines.removeAll(keepingCapacity: true)
 
-        // Scale gutter dynamically for 4+/5+ digit source files so line numbers never collide with PC arrow
-        let digits = SourceCanvasLayout.gutterDigitCount(lineCount: newLines.count)
-        let digitWidth = ("8" as NSString).size(withAttributes: [.font: gutterFont]).width
-        gutterWidth = ceil(22 + CGFloat(digits) * digitWidth + 16)
+            // Scale gutter dynamically for 4+/5+ digit source files so line numbers never collide with PC arrow
+            let digits = SourceCanvasLayout.gutterDigitCount(lineCount: lines.count)
+            let digitWidth = ("8" as NSString).size(withAttributes: [.font: gutterFont]).width
+            gutterWidth = ceil(22 + CGFloat(digits) * digitWidth + 16)
 
-        // Compute horizontal scroll width from the longest line (capped reasonably for huge minified files)
-        let maxChars = SourceCanvasLayout.maxLineLength(newLines)
-        let charWidth = ("M" as NSString).size(withAttributes: [.font: codeFont]).width
-        preferredContentWidth = max(900, gutterWidth + codeLeftPadding + CGFloat(maxChars) * charWidth + 240)
-    }
+            // Compute horizontal scroll width from the longest line (capped reasonably for huge minified files)
+            let maxChars = SourceCanvasLayout.maxLineLength(lines)
+            let charWidth = ("M" as NSString).size(withAttributes: [.font: codeFont]).width
+            preferredContentWidth = max(900, gutterWidth + codeLeftPadding + CGFloat(maxChars) * charWidth + 240)
+        }
 
-    func updateHoverContextKey(_ newKey: String) {
-        guard newKey != hoverContextKey else { return }
-        hoverContextKey = newKey
-        hoverCache.removeAll()
-        clearHover()
+        if newModel.hoverContextKey != old.hoverContextKey {
+            hoverCache.removeAll()
+            clearHover()
+        }
+        if !newModel.isHoverEnabled {
+            clearHover()
+        }
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -186,7 +157,7 @@ final class SourceNSView: NSView {
             needsDisplay = true
         }
 
-        guard isHoverEnabled, evaluateHover != nil else {
+        guard model.isHoverEnabled, evaluateHover != nil else {
             clearHover()
             return
         }
@@ -199,13 +170,12 @@ final class SourceNSView: NSView {
 
         let line = lines[row]
         guard let utf16Offset = utf16Offset(in: line, atX: point.x - codeOriginX),
-              let match = SourceHoverExpression.match(in: line, atUTF16Offset: utf16Offset, language: language)
+              let target = model.document.hoverTarget(atRow: row, utf16Offset: utf16Offset)
         else {
             clearHover()
             return
         }
 
-        let target = HoverTarget(row: row, range: match.range, expression: match.expression)
         if activeHover?.target == target || pendingTarget == target {
             return
         }
@@ -214,13 +184,13 @@ final class SourceNSView: NSView {
         hoverTask = nil
         pendingTarget = target
 
-        let rect = tokenRect(for: match.range, in: line, row: row)
+        let rect = tokenRect(for: target.range, in: line, row: row)
 
-        // Reuse cached value for the current stop/frame immediately.
-        if let cached = hoverCache[match.expression] {
+        // Reuse the card fetched for the current stop/frame immediately.
+        if let cached = hoverCache[target.expression] {
             pendingTarget = nil
-            if let result = cached {
-                activeHover = ActiveHover(target: target, tokenRect: rect, result: result)
+            if let card = cached {
+                activeHover = ActiveHover(target: target, tokenRect: rect, card: card)
             } else {
                 activeHover = nil
             }
@@ -228,27 +198,27 @@ final class SourceNSView: NSView {
             return
         }
 
-        let capturedContextKey = hoverContextKey
+        let capturedContextKey = model.hoverContextKey
         let evaluator = evaluateHover
         hoverTask = Task { @MainActor [weak self] in
             // Debounce fast cursor sweeps across code.
             try? await Task.sleep(nanoseconds: 160_000_000)
             guard let self, !Task.isCancelled else { return }
-            guard self.isHoverEnabled,
-                  self.hoverContextKey == capturedContextKey,
+            guard self.model.isHoverEnabled,
+                  self.model.hoverContextKey == capturedContextKey,
                   self.pendingTarget == target,
                   let evaluator
             else { return }
 
-            let result = await evaluator(target.expression)
-            guard !Task.isCancelled, self.hoverContextKey == capturedContextKey else { return }
+            let card = await evaluator(target.expression)
+            guard !Task.isCancelled, self.model.hoverContextKey == capturedContextKey else { return }
 
-            self.hoverCache[target.expression] = result
+            self.hoverCache[target.expression] = card
             guard self.pendingTarget == target else { return }
             self.pendingTarget = nil
 
-            if let result {
-                self.activeHover = ActiveHover(target: target, tokenRect: rect, result: result)
+            if let card {
+                self.activeHover = ActiveHover(target: target, tokenRect: rect, card: card)
             } else {
                 self.activeHover = nil
             }
@@ -270,60 +240,33 @@ final class SourceNSView: NSView {
         guard let row = SourceCanvasLayout.row(atY: point.y, rowHeight: rowHeight, lineCount: lines.count) else {
             return nil
         }
-        let lineNum = row + 1
 
         let codeOriginX = gutterWidth + codeLeftPadding
-        if point.x >= codeOriginX,
-           let offset = utf16Offset(in: lines[row], atX: point.x - codeOriginX),
-           let match = SourceHoverExpression.match(in: lines[row], atUTF16Offset: offset, language: language) {
-            contextMenuExpression = match.expression
-        } else {
-            contextMenuExpression = nil
-        }
+        let target = point.x >= codeOriginX
+            ? utf16Offset(in: lines[row], atX: point.x - codeOriginX).flatMap { model.document.hoverTarget(atRow: row, utf16Offset: $0) }
+            : nil
 
-        let model = SourceContextMenuModel(
-            line: lineNum,
-            hasBreakpoint: breakpointLines.contains(lineNum),
-            expression: contextMenuExpression,
-            canAddWatch: canAddWatch
-        )
-        contextMenu = model
-
+        contextMenuEntries = model.contextMenu(line: row + 1, target: target)
         let menu = NSMenu(title: "Source")
-        let bpItem = NSMenuItem(title: model.breakpointTitle, action: #selector(contextToggleBreakpoint), keyEquivalent: "")
-        bpItem.target = self
-        menu.addItem(bpItem)
-
-        if let watchTitle = model.watchTitle {
-            let watchItem = NSMenuItem(title: watchTitle, action: #selector(contextAddWatch), keyEquivalent: "")
-            watchItem.target = self
-            menu.addItem(watchItem)
+        for (index, entry) in contextMenuEntries.enumerated() {
+            switch entry {
+            case .separator:
+                menu.addItem(.separator())
+            case .item(let title, _):
+                let item = NSMenuItem(title: title, action: #selector(contextMenuItemChosen(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = index
+                menu.addItem(item)
+            }
         }
-
-        menu.addItem(.separator())
-
-        let copyItem = NSMenuItem(title: "Copy Line", action: #selector(contextCopyLine), keyEquivalent: "")
-        copyItem.target = self
-        menu.addItem(copyItem)
         return menu
     }
 
-    @objc private func contextToggleBreakpoint() {
-        if let line = contextMenu?.line {
-            onAction?(.toggleBreakpoint(line: line))
-        }
-    }
-
-    @objc private func contextAddWatch() {
-        if let expr = contextMenuExpression {
-            onAction?(.addWatch(expression: expr))
-        }
-    }
-
-    @objc private func contextCopyLine() {
-        guard let line = contextMenu?.line, line >= 1, line <= lines.count else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(lines[line - 1], forType: .string)
+    @objc private func contextMenuItemChosen(_ sender: NSMenuItem) {
+        guard contextMenuEntries.indices.contains(sender.tag),
+              case .item(_, let action) = contextMenuEntries[sender.tag]
+        else { return }
+        onAction?(action)
     }
 
     private func clearHover() {
@@ -410,10 +353,10 @@ final class SourceNSView: NSView {
             let rowRect = NSRect(x: gutterWidth, y: y, width: bounds.width - gutterWidth, height: rowHeight)
 
             // Active PC / highlighted / hovered line tint
-            if lineNum == activeLine {
+            if lineNum == model.activeLine {
                 NSColor(calibratedRed: 0.16, green: 0.34, blue: 0.56, alpha: 0.45).setFill()
                 rowRect.fill()
-            } else if lineNum == highlightedLine {
+            } else if lineNum == model.highlightedLine {
                 NSColor(calibratedRed: 0.90, green: 0.72, blue: 0.25, alpha: 0.16).setFill()
                 rowRect.fill()
             } else if hoveredRow == row {
@@ -437,7 +380,7 @@ final class SourceNSView: NSView {
 
             // Breakpoint dot (or faint ghost dot when hovering gutter)
             let dotRect = NSRect(x: 8, y: y + 5, width: 10, height: 10)
-            if breakpointLines.contains(lineNum) {
+            if model.breakpointLines.contains(lineNum) {
                 NSColor.systemRed.setFill()
                 NSBezierPath(ovalIn: dotRect).fill()
             } else if hoveredGutterRow == row {
@@ -446,7 +389,7 @@ final class SourceNSView: NSView {
             }
 
             // Active PC arrow in gutter
-            if lineNum == activeLine {
+            if lineNum == model.activeLine {
                 let arrow = NSBezierPath()
                 arrow.move(to: NSPoint(x: gutterWidth - 11, y: y + 5))
                 arrow.line(to: NSPoint(x: gutterWidth - 3, y: y + rowHeight / 2))
@@ -460,25 +403,25 @@ final class SourceNSView: NSView {
             let numStr = "\(lineNum)" as NSString
             let numAttrs: [NSAttributedString.Key: Any] = [
                 .font: gutterFont,
-                .foregroundColor: lineNum == activeLine ? NSColor.white : NSColor(white: 0.55, alpha: 1.0)
+                .foregroundColor: lineNum == model.activeLine ? NSColor.white : NSColor(white: 0.55, alpha: 1.0)
             ]
             let numWidth = numStr.size(withAttributes: numAttrs).width
             let numX = max(20, gutterWidth - 15 - numWidth)
             numStr.draw(at: NSPoint(x: numX, y: y + 3), withAttributes: numAttrs)
 
             // Cached single-pass syntax-highlighted code line
-            let attributed = cachedHighlightedLine(at: row)
+            let attributed = renderedLine(at: row)
             let codePoint = NSPoint(x: gutterWidth + codeLeftPadding, y: y + 2)
             attributed.draw(at: codePoint)
 
             // Inline ghost variable annotation (JetBrains-style)
-            if let ghost = inlineValues[lineNum] {
+            if let ghost = model.inlineAnnotations[lineNum] {
                 let textWidth = attributed.size().width
                 let ghostAttr: [NSAttributedString.Key: Any] = [
                     .font: ghostFont,
                     .foregroundColor: NSColor(calibratedRed: 0.52, green: 0.78, blue: 0.68, alpha: 0.85)
                 ]
-                ("   // " + ghost as NSString).draw(at: NSPoint(x: codePoint.x + textWidth + 16, y: y + 3), withAttributes: ghostAttr)
+                (ghost as NSString).draw(at: NSPoint(x: codePoint.x + textWidth + 16, y: y + 3), withAttributes: ghostAttr)
             }
         }
 
@@ -489,7 +432,7 @@ final class SourceNSView: NSView {
     }
 
     private func drawHoverBubble(for hover: ActiveHover) {
-        let card = SourceHoverCardContent(result: hover.result)
+        let card = hover.card
         let content = NSMutableAttributedString()
         content.append(NSAttributedString(string: card.expression, attributes: [
             .font: hoverBoldMonoFont,
@@ -592,32 +535,26 @@ final class SourceNSView: NSView {
         content.draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
     }
 
-    private func cachedHighlightedLine(at row: Int) -> NSAttributedString {
-        if let cached = highlightedCache[row] {
+    private func renderedLine(at row: Int) -> NSAttributedString {
+        if let cached = renderedLines[row] {
             return cached
         }
-        let highlighted = renderHighlightedLine(lines[row])
-        highlightedCache[row] = highlighted
-        return highlighted
-    }
-
-    private func renderHighlightedLine(_ line: String) -> NSAttributedString {
-        let result = NSMutableAttributedString(
-            string: line,
+        let rendered = NSMutableAttributedString(
+            string: lines[row],
             attributes: [
                 .font: codeFont,
-                .foregroundColor: NSColor(white: 0.90, alpha: 1.0)
+                .foregroundColor: Self.color(for: .plain)
             ]
         )
-        let tokens = SourceSyntaxHighlighter.tokenize(line: line, language: language)
-        for token in tokens {
-            result.addAttribute(.foregroundColor, value: color(for: token.kind), range: token.range)
+        for span in model.document.spans(atRow: row) {
+            rendered.addAttribute(.foregroundColor, value: Self.color(for: span.style), range: span.range)
         }
-        return result
+        renderedLines[row] = rendered
+        return rendered
     }
 
-    private func color(for kind: SyntaxTokenKind) -> NSColor {
-        switch kind {
+    private static func color(for style: SourceTokenStyle) -> NSColor {
+        switch style {
         case .plain:        return NSColor(white: 0.90, alpha: 1.0)
         case .keyword:      return NSColor(calibratedRed: 0.96, green: 0.50, blue: 0.62, alpha: 1.0)
         case .type:         return NSColor(calibratedRed: 0.44, green: 0.80, blue: 0.90, alpha: 1.0)

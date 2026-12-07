@@ -18,6 +18,8 @@ public final class MemoryStore {
         didSet { updateHexSearchMatches(keepingCurrent: true) }
     }
     public internal(set) var changedHexOffsets: Set<Int> = []
+    /// First byte of the clicked 8-byte selection (from `hexChunk.address`); cleared on navigation.
+    public private(set) var hexSelectedOffset: Int?
     // Hex search (over the loaded chunk)
     public private(set) var hexSearch = HexSearchQuery()
     /// Start offsets (from `hexChunk.address`) of the matches, ascending.
@@ -52,6 +54,7 @@ public final class MemoryStore {
         hexByteCount = max(1, count ?? Self.defaultHexByteCount)
         hasAnchoredHex = true
         hexLockExpression = ""
+        hexSelectedOffset = nil
         if let space { hexMemorySpace = space }
     }
 
@@ -59,11 +62,13 @@ public final class MemoryStore {
     public func lockHex(expression: String) {
         hexLockExpression = expression
         hexByteCount = Self.defaultHexByteCount
+        hexSelectedOffset = nil
         requestHexRefresh()
     }
 
     public func setHexSpace(_ space: MemorySpace) {
         hexMemorySpace = space
+        hexSelectedOffset = nil
         requestHexRefresh()
     }
 
@@ -111,6 +116,13 @@ public final class MemoryStore {
         } else {
             hexSearchIndex = 0
         }
+    }
+
+    /// Selects the 8 bytes at `offset` in the hex dump and sends them to the value inspector.
+    public func selectHexByte(at offset: Int) {
+        guard let chunk = hexChunk, let inspection = HexGridSelection.inspection(of: chunk, at: offset) else { return }
+        hexSelectedOffset = offset
+        inspect(bytes: inspection.bytes, label: inspection.label)
     }
 
     public func inspect(bytes: Data, label: String) {
@@ -208,6 +220,7 @@ public final class MemoryStore {
         cancelLoads()
         regions = []
         hexChunk = nil
+        hexSelectedOffset = nil
         changedHexOffsets = []
         hexLockExpression = ""
         hexByteCount = Self.defaultHexByteCount

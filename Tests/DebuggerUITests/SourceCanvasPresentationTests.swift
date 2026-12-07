@@ -13,9 +13,9 @@ final class SourceCanvasPresentationTests: XCTestCase {
     // MARK: - Model
 
     func testIsViewingPCFile() {
-        XCTAssertTrue(SourceCanvasModel.isViewingPCFile(activeFile: file, pcFile: file))
-        XCTAssertFalse(SourceCanvasModel.isViewingPCFile(activeFile: file, pcFile: "/other.c"))
-        XCTAssertFalse(SourceCanvasModel.isViewingPCFile(activeFile: nil, pcFile: nil))
+        XCTAssertTrue(SourceCanvasViewModel.isViewingPCFile(activeFile: file, pcFile: file))
+        XCTAssertFalse(SourceCanvasViewModel.isViewingPCFile(activeFile: file, pcFile: "/other.c"))
+        XCTAssertFalse(SourceCanvasViewModel.isViewingPCFile(activeFile: nil, pcFile: nil))
     }
 
     func testBreakpointLinesFromSourceAndAddressBreakpoints() {
@@ -30,50 +30,59 @@ final class SourceCanvasPresentationTests: XCTestCase {
             instruction(0x3000, file: "other.c", line: 30)          // different file: ignored
         ]
         XCTAssertEqual(
-            SourceCanvasModel.breakpointLines(activeFile: file, breakpoints: breakpoints, disassembly: disassembly),
+            SourceCanvasViewModel.breakpointLines(activeFile: file, breakpoints: breakpoints, disassembly: disassembly),
             [10, 20]
         )
-        XCTAssertEqual(SourceCanvasModel.breakpointLines(activeFile: nil, breakpoints: breakpoints, disassembly: disassembly), [])
+        XCTAssertEqual(SourceCanvasViewModel.breakpointLines(activeFile: nil, breakpoints: breakpoints, disassembly: disassembly), [])
     }
 
     func testInlineValuesSummariseFirstThreeLocalsOnPCLine() {
         let locals = (1...4).map { VariableNode(id: "v\($0)", name: "v\($0)", typeName: "int", value: "\($0)") }
-        XCTAssertEqual(SourceCanvasModel.inlineValues(viewingPCFile: true, pcLine: 42, locals: locals),
+        XCTAssertEqual(SourceCanvasViewModel.inlineValues(viewingPCFile: true, pcLine: 42, locals: locals),
                        [42: "v1=1, v2=2, v3=3"])
-        XCTAssertEqual(SourceCanvasModel.inlineValues(viewingPCFile: false, pcLine: 42, locals: locals), [:])
-        XCTAssertEqual(SourceCanvasModel.inlineValues(viewingPCFile: true, pcLine: nil, locals: locals), [:])
-        XCTAssertEqual(SourceCanvasModel.inlineValues(viewingPCFile: true, pcLine: 42, locals: []), [:])
+        XCTAssertEqual(SourceCanvasViewModel.inlineValues(viewingPCFile: false, pcLine: 42, locals: locals), [:])
+        XCTAssertEqual(SourceCanvasViewModel.inlineValues(viewingPCFile: true, pcLine: nil, locals: locals), [:])
+        XCTAssertEqual(SourceCanvasViewModel.inlineValues(viewingPCFile: true, pcLine: 42, locals: []), [:])
     }
 
     func testHoverContextKeyChangesWithStopContext() {
-        let base = SourceCanvasModel.hoverContextKey(activePC: Address(0x10), frameIndex: 0, threadID: "1", activeFile: file, locals: [])
-        XCTAssertEqual(base, SourceCanvasModel.hoverContextKey(activePC: Address(0x10), frameIndex: 0, threadID: "1", activeFile: file, locals: []))
-        XCTAssertNotEqual(base, SourceCanvasModel.hoverContextKey(activePC: Address(0x14), frameIndex: 0, threadID: "1", activeFile: file, locals: []))
-        XCTAssertNotEqual(base, SourceCanvasModel.hoverContextKey(activePC: Address(0x10), frameIndex: 1, threadID: "1", activeFile: file, locals: []))
-        XCTAssertNotEqual(base, SourceCanvasModel.hoverContextKey(activePC: Address(0x10), frameIndex: 0, threadID: "2", activeFile: file, locals: []))
+        let base = SourceCanvasViewModel.hoverContextKey(activePC: Address(0x10), frameIndex: 0, threadID: "1", activeFile: file, locals: [])
+        XCTAssertEqual(base, SourceCanvasViewModel.hoverContextKey(activePC: Address(0x10), frameIndex: 0, threadID: "1", activeFile: file, locals: []))
+        XCTAssertNotEqual(base, SourceCanvasViewModel.hoverContextKey(activePC: Address(0x14), frameIndex: 0, threadID: "1", activeFile: file, locals: []))
+        XCTAssertNotEqual(base, SourceCanvasViewModel.hoverContextKey(activePC: Address(0x10), frameIndex: 1, threadID: "1", activeFile: file, locals: []))
+        XCTAssertNotEqual(base, SourceCanvasViewModel.hoverContextKey(activePC: Address(0x10), frameIndex: 0, threadID: "2", activeFile: file, locals: []))
     }
 
     func testMakeHidesPCLineOutsidePCFileAndMapsPausedToHover() {
         let lines = ["int main() {", "  return 0;", "}"]
-        let elsewhere = SourceCanvasModel.make(
+        let elsewhere = SourceCanvasViewModel.make(
             activeFile: file, pcFile: "/other.c", lines: lines, pcLine: 2, highlightedLine: 3,
             breakpoints: [], disassembly: [], locals: [VariableNode(id: "x", name: "x", typeName: "int", value: "1")],
             isPaused: true, activePC: nil, frameIndex: 0, threadID: nil)
         XCTAssertNil(elsewhere.activeLine)
-        XCTAssertEqual(elsewhere.inlineValues, [:])
+        XCTAssertEqual(elsewhere.inlineAnnotations, [:])
         XCTAssertEqual(elsewhere.highlightedLine, 3)
         XCTAssertTrue(elsewhere.isHoverEnabled)
-        XCTAssertEqual(elsewhere.filePath, file)
+        XCTAssertEqual(elsewhere.document.path, file)
 
-        let atPC = SourceCanvasModel.make(
+        let atPC = SourceCanvasViewModel.make(
             activeFile: file, pcFile: file, lines: lines, pcLine: 2, highlightedLine: nil,
             breakpoints: [], disassembly: [], locals: [], isPaused: false, activePC: nil, frameIndex: 0, threadID: nil)
         XCTAssertEqual(atPC.activeLine, 2)
         XCTAssertFalse(atPC.isHoverEnabled)
+        XCTAssertTrue(atPC.canAddWatch)
 
-        XCTAssertEqual(SourceCanvasModel.make(
+        XCTAssertEqual(SourceCanvasViewModel.make(
             activeFile: nil, pcFile: nil, lines: [], pcLine: nil, highlightedLine: nil, breakpoints: [],
-            disassembly: [], locals: [], isPaused: false, activePC: nil, frameIndex: 0, threadID: nil).filePath, "")
+            disassembly: [], locals: [], isPaused: false, activePC: nil, frameIndex: 0, threadID: nil).document.path, "")
+    }
+
+    func testInlineAnnotationIsFormattedForTheGhostText() {
+        let model = SourceCanvasViewModel.make(
+            activeFile: file, pcFile: file, lines: ["a", "b"], pcLine: 2, highlightedLine: nil, breakpoints: [],
+            disassembly: [], locals: [VariableNode(id: "i", name: "i", typeName: "int", value: "1")],
+            isPaused: true, activePC: nil, frameIndex: 0, threadID: nil)
+        XCTAssertEqual(model.inlineAnnotations, [2: "   // i=1"])
     }
 
     // MARK: - Canvas helpers
@@ -92,28 +101,67 @@ final class SourceCanvasPresentationTests: XCTestCase {
         XCTAssertNil(SourceCanvasLayout.row(atY: -25, rowHeight: 20, lineCount: 3))
     }
 
-    func testContextMenuModel() {
-        let add = SourceContextMenuModel(line: 7, hasBreakpoint: false, expression: "ptr->next", canAddWatch: true)
-        XCTAssertEqual(add.breakpointTitle, "Add Breakpoint (Line 7)")
-        XCTAssertEqual(add.watchTitle, "Add Watch for \"ptr->next\"")
+    func testContextMenu() {
+        let doc = SourceDocumentViewModel(path: file, lines: ["int x;", "p->next = 0;"])
+        let target = SourceHoverTarget(row: 1, range: NSRange(location: 3, length: 4), expression: "p->next")
 
-        let remove = SourceContextMenuModel(line: 7, hasBreakpoint: true, expression: nil, canAddWatch: true)
-        XCTAssertEqual(remove.breakpointTitle, "Remove Breakpoint (Line 7)")
-        XCTAssertNil(remove.watchTitle)
+        let add = SourceCanvasViewModel(document: doc).contextMenu(line: 2, target: target)
+        XCTAssertEqual(add, [
+            .item(title: "Add Breakpoint (Line 2)", action: .toggleBreakpoint(line: 2)),
+            .item(title: "Add Watch for \"p->next\"", action: .addWatch(expression: "p->next")),
+            .separator,
+            .item(title: "Copy Line", action: .copyToPasteboard("p->next = 0;"))
+        ])
 
-        XCTAssertNil(SourceContextMenuModel(line: 1, hasBreakpoint: false, expression: "x", canAddWatch: false).watchTitle)
+        let remove = SourceCanvasViewModel(document: doc, breakpointLines: [1]).contextMenu(line: 1, target: nil)
+        XCTAssertEqual(remove.first, .item(title: "Remove Breakpoint (Line 1)", action: .toggleBreakpoint(line: 1)))
+        XCTAssertEqual(remove.count, 3)                       // no watch without an expression
+
+        let noWatch = SourceCanvasViewModel(document: doc, canAddWatch: false).contextMenu(line: 2, target: target)
+        XCTAssertFalse(noWatch.contains { if case .item(_, .addWatch) = $0 { return true }; return false })
+        XCTAssertFalse(SourceCanvasViewModel(document: doc).contextMenu(line: 9, target: nil)
+            .contains { if case .item(_, .copyToPasteboard) = $0 { return true }; return false })
+    }
+
+    // MARK: - Document
+
+    func testDocumentSpansUseLanguageFromPath() {
+        let line = "int x = 42; // note"
+        let doc = SourceDocumentViewModel(path: "/a/b.c", lines: [line])
+        let expected = SourceSyntaxHighlighter.tokenize(line: line, language: .c)
+        XCTAssertEqual(doc.spans(atRow: 0).map(\.range), expected.map(\.range))
+        XCTAssertEqual(doc.spans(atRow: 0).map(\.style), expected.map { SourceTokenStyle($0.kind) })
+        XCTAssertTrue(doc.spans(atRow: 0).contains { $0.style == .comment })
+        XCTAssertEqual(doc.spans(atRow: 0), doc.spans(atRow: 0))   // remembered result is stable
+        XCTAssertEqual(doc.spans(atRow: 5), [])
+    }
+
+    func testDocumentHoverTargets() {
+        let doc = SourceDocumentViewModel(path: "/a/b.c", lines: ["ctx->stats.count++;", "foo(1);"])
+        let target = doc.hoverTarget(atRow: 0, utf16Offset: 13)          // inside "count"
+        XCTAssertEqual(target?.expression, "ctx->stats.count")
+        XCTAssertEqual(target?.range, NSRange(location: 11, length: 5))
+        XCTAssertEqual(target?.row, 0)
+        XCTAssertNil(doc.hoverTarget(atRow: 1, utf16Offset: 1))          // function call
+        XCTAssertNil(doc.hoverTarget(atRow: 4, utf16Offset: 0))
+    }
+
+    func testDocumentEquality() {
+        XCTAssertEqual(SourceDocumentViewModel(path: "/a.c", lines: ["x"]), SourceDocumentViewModel(path: "/a.c", lines: ["x"]))
+        XCTAssertNotEqual(SourceDocumentViewModel(path: "/a.c", lines: ["x"]), SourceDocumentViewModel(path: "/a.c", lines: ["y"]))
+        XCTAssertNotEqual(SourceDocumentViewModel(path: "/a.c", lines: ["x"]), SourceDocumentViewModel(path: "/b.c", lines: ["x"]))
     }
 
     func testHoverCardContent() {
         let long = String(repeating: "a", count: 300)
-        let card = SourceHoverCardContent(result: EvalResult(
+        let card = SourceHoverCardViewModel(result: EvalResult(
             expression: "p", value: long, typeName: "", address: "0x1000", dereferencedValue: ""))
         XCTAssertEqual(card.value, String(repeating: "a", count: 240) + "…")
         XCTAssertNil(card.dereferenced)
         XCTAssertNil(card.typeName)
         XCTAssertEqual(card.address, "0x1000")
 
-        let short = SourceHoverCardContent(result: EvalResult(expression: "i", value: "5", typeName: "int", dereferencedValue: "7"))
+        let short = SourceHoverCardViewModel(result: EvalResult(expression: "i", value: "5", typeName: "int", dereferencedValue: "7"))
         XCTAssertEqual(short.value, "5")
         XCTAssertEqual(short.dereferenced, "7")
         XCTAssertEqual(short.typeName, "int")

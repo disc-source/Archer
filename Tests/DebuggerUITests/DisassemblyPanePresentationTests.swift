@@ -10,46 +10,46 @@ final class DisassemblyPanePresentationTests: XCTestCase {
 
     func testActiveFunctionPrefersInstructionAtPC() {
         let items = [item(0x1000, fn: "other"), item(0x1004, fn: "kmain")]
-        XCTAssertEqual(DisassemblyPaneModel.activeFunctionName(pc: Address(0x1004), items: items, frames: frames), "kmain")
+        XCTAssertEqual(DisassemblyHeaderViewModel.activeFunctionName(pc: Address(0x1004), items: items, frames: frames), "kmain")
     }
 
     func testActiveFunctionFallsBackToTopFrame() {
         let items = [item(0x1000, fn: nil), item(0x1004, fn: "")]
-        XCTAssertEqual(DisassemblyPaneModel.activeFunctionName(pc: Address(0x1004), items: items, frames: frames), "frame_fn")
-        XCTAssertEqual(DisassemblyPaneModel.activeFunctionName(pc: nil, items: items, frames: frames), "frame_fn")
-        XCTAssertNil(DisassemblyPaneModel.activeFunctionName(pc: nil, items: [], frames: []))
+        XCTAssertEqual(DisassemblyHeaderViewModel.activeFunctionName(pc: Address(0x1004), items: items, frames: frames), "frame_fn")
+        XCTAssertEqual(DisassemblyHeaderViewModel.activeFunctionName(pc: nil, items: items, frames: frames), "frame_fn")
+        XCTAssertNil(DisassemblyHeaderViewModel.activeFunctionName(pc: nil, items: [], frames: []))
     }
 
     func testUnknownFunctionIsHidden() {
-        XCTAssertNil(DisassemblyPaneModel.activeFunctionName(pc: Address(0x1000), items: [item(0x1000, fn: "??")], frames: frames))
+        XCTAssertNil(DisassemblyHeaderViewModel.activeFunctionName(pc: Address(0x1000), items: [item(0x1000, fn: "??")], frames: frames))
         let unknownFrame = [StackFrame(level: 0, address: Address(0x9000), functionName: "??")]
-        XCTAssertNil(DisassemblyPaneModel.activeFunctionName(pc: nil, items: [], frames: unknownFrame))
+        XCTAssertNil(DisassemblyHeaderViewModel.activeFunctionName(pc: nil, items: [], frames: unknownFrame))
     }
 
     func testSyntaxPickerOnlyOnX86() {
-        XCTAssertTrue(DisassemblyPaneModel.showsSyntaxPicker(for: .x86_64))
-        XCTAssertTrue(DisassemblyPaneModel.showsSyntaxPicker(for: .x86_32))
-        XCTAssertTrue(DisassemblyPaneModel.showsSyntaxPicker(for: .x86_16))
-        XCTAssertFalse(DisassemblyPaneModel.showsSyntaxPicker(for: .aarch64))
-        XCTAssertFalse(DisassemblyPaneModel.showsSyntaxPicker(for: .riscv64))
+        XCTAssertTrue(DisassemblyHeaderViewModel.showsSyntaxPicker(for: .x86_64))
+        XCTAssertTrue(DisassemblyHeaderViewModel.showsSyntaxPicker(for: .x86_32))
+        XCTAssertTrue(DisassemblyHeaderViewModel.showsSyntaxPicker(for: .x86_16))
+        XCTAssertFalse(DisassemblyHeaderViewModel.showsSyntaxPicker(for: .aarch64))
+        XCTAssertFalse(DisassemblyHeaderViewModel.showsSyntaxPicker(for: .riscv64))
     }
 
     func testMakeColumnItemsKeepLastColumn() {
         let only: Set<DisassemblyColumn> = [.mnemonic]
-        let model = DisassemblyPaneModel.make(pc: nil, items: [], frames: [], includeRelated: false, architecture: .aarch64,
+        let model = DisassemblyHeaderViewModel.make(pc: nil, items: [], frames: [], includeRelated: false, architecture: .aarch64,
                                               syntax: .intel, mode: .assemblyOnly, visibleColumns: only)
         XCTAssertEqual(model.columnItems.count, DisassemblyColumn.allCases.count)
         let mnemonic = model.columnItems.first { $0.column == .mnemonic }
         XCTAssertEqual(mnemonic?.isVisible, true)
         XCTAssertEqual(mnemonic?.isEnabled, false)
-        XCTAssertFalse(model.showsSyntaxPicker)
-        XCTAssertNil(model.pc)
+        XCTAssertNil(model.syntaxPicker)
+        XCTAssertNil(model.jumpToPC)
         XCTAssertNil(model.section)
     }
 
     func testSectionBadgeShowsNameAndRange() {
-        func make(_ section: DisassemblySection?) -> DisassemblyPaneModel {
-            DisassemblyPaneModel.make(pc: nil, items: [], frames: [], section: section, includeRelated: true,
+        func make(_ section: DisassemblySection?) -> DisassemblyHeaderViewModel {
+            DisassemblyHeaderViewModel.make(pc: nil, items: [], frames: [], section: section, includeRelated: true,
                                       architecture: .x86_64, syntax: .intel, mode: .assemblyOnly,
                                       visibleColumns: DisassemblyColumn.defaultVisible)
         }
@@ -57,6 +57,52 @@ final class DisassemblyPanePresentationTests: XCTestCase {
         XCTAssertEqual(make(text).section?.name, ".text")
         XCTAssertEqual(make(text).section?.rangeText, text.rangeText)
         XCTAssertEqual(make(DisassemblySection(name: "", start: Address(0x1000), end: Address(0x2000))).section?.name, "Section")
+        XCTAssertEqual(make(text).section?.help, "Disassembling all of .text (\(text.rangeText))")
         XCTAssertNil(make(nil).section)
+    }
+
+    func testPickersAndJumpButton() {
+        let model = DisassemblyHeaderViewModel.make(pc: Address(0x1000), items: [], frames: [], includeRelated: false,
+                                                    architecture: .x86_64, syntax: .att, mode: .mixedSourceAndAssembly,
+                                                    visibleColumns: DisassemblyColumn.defaultVisible)
+        XCTAssertEqual(model.jumpToPC, .init(help: "Jump back to active Program Counter (\(Address(0x1000).shortHex))",
+                                             action: .jumpTo(Address(0x1000))))
+
+        let syntax = model.syntaxPicker
+        XCTAssertEqual(syntax?.options.map(\.title), ["Intel", "AT&T"])
+        XCTAssertEqual(syntax?.selectedID, DisassemblySyntax.att.rawValue)
+        XCTAssertEqual(syntax?.action(for: DisassemblySyntax.intel.rawValue), .setSyntax(.intel))
+        XCTAssertNil(syntax?.action(for: "nope"))
+
+        XCTAssertEqual(model.modePicker.options.map(\.action), DisassemblyMode.allCases.map { .setMode($0) })
+        XCTAssertEqual(model.modePicker.selectedID, DisassemblyMode.mixedSourceAndAssembly.rawValue)
+    }
+
+    func testPaneModelCombinesHeaderAndCanvas() {
+        let items = [item(0x1000, fn: "kmain")]
+        let pane = DisassemblyPaneViewModel.make(
+            items: items, branchArrows: [], frames: frames, section: nil, includeRelated: true,
+            activePC: Address(0x1000), selectedAddress: nil, highlightedSourceLine: nil, highlightedToken: nil,
+            breakpoints: [], registers: [], visibleColumns: [.mnemonic], architecture: .aarch64, syntax: .intel,
+            mode: .assemblyOnly, capabilities: [])
+        XCTAssertEqual(pane.header, DisassemblyHeaderViewModel.make(
+            pc: Address(0x1000), items: items, frames: frames, includeRelated: true, architecture: .aarch64,
+            syntax: .intel, mode: .assemblyOnly, visibleColumns: [.mnemonic]))
+        XCTAssertEqual(pane.canvas, DisassemblyViewModel.make(
+            items: items, branchArrows: [], activePC: Address(0x1000), selectedAddress: nil, highlightedSourceLine: nil,
+            highlightedToken: nil, breakpoints: [], registers: [], visibleColumns: [.mnemonic], architecture: .aarch64,
+            syntax: .intel, capabilities: []))
+        XCTAssertEqual(pane.header.functionName, "kmain")
+        XCTAssertEqual(pane.canvas.activeRow, 0)
+    }
+
+    @MainActor
+    func testCanvasActionsRouteThroughPaneHandler() {
+        let store = DebugStore(registry: BackendRegistry(), defaults: UserDefaults(suiteName: "archer-tests-\(UUID().uuidString)")!)
+        store.disassembly.items = [item(0x1000, fn: nil)]
+        store.handle(DisassemblyPaneAction.canvas(.select(Address(0x1000))))
+        XCTAssertEqual(store.disassembly.selectedAddress, Address(0x1000))
+        store.handle(DisassemblyPaneAction.canvas(.highlightToken("x0")))
+        XCTAssertEqual(store.disassembly.highlightedToken, "x0")
     }
 }

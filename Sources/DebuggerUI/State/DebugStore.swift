@@ -385,10 +385,10 @@ public final class DebugStore {
         }
     }
 
-    /// Selects an instruction and highlights its source line.
-    public func selectDisassemblyInstruction(_ ins: DisassemblyInstruction) {
-        disassembly.selectedAddress = ins.address
-        if let line = ins.sourceLine {
+    /// Selects the instruction at `address` and highlights its source line.
+    public func selectDisassemblyInstruction(at address: Address) {
+        disassembly.selectedAddress = address
+        if let line = DisassemblyItemQueries.instruction(at: address, in: disassembly.items)?.sourceLine {
             source.highlight(line: line)
         }
     }

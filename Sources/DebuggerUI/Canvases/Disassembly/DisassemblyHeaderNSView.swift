@@ -9,7 +9,9 @@ final class DisassemblyHeaderNSView: NSView {
     var horizontalScrollOffset: CGFloat = 0
     /// Local width changes (resize, reset widths) that only need a relayout.
     var onColumnsChanged: (() -> Void)?
-    var onAction: ((DisassemblyCanvasAction) -> Void)?
+    /// Rows of the show/hide columns menu, from the view model.
+    var columnMenu: [DisassemblyColumnMenuItem] = []
+    var onAction: ((DisassemblyAction) -> Void)?
 
     private var hoveredDivider: DisassemblyColumn?
     private var resizingColumn: DisassemblyColumn?
@@ -57,7 +59,7 @@ final class DisassemblyHeaderNSView: NSView {
         let menu = NSMenu(title: "Disassembly Columns")
         menu.autoenablesItems = false
 
-        for entry in DisassemblyColumnMenuItem.items(visibleColumns: visibleColumns) {
+        for entry in columnMenu {
             let item = NSMenuItem(
                 title: entry.column.title,
                 action: #selector(handleToggleColumnMenuItem(_:)),

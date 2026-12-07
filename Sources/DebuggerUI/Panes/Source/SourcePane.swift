@@ -1,18 +1,22 @@
 import SwiftUI
 
-/// Source pane chrome: header, open-file tabs, and either the canvas or an empty state.
+/// Source pane: header, open-file tabs, and either the canvas or an empty state.
 ///
-/// Pure view: renders a `SourcePaneModel`, reports `SourcePaneAction`s, and embeds the
-/// canvas supplied by the caller.
-public struct SourcePane<Canvas: View>: View {
+/// Pure view: renders a `SourcePaneModel` and reports `SourcePaneAction`s; canvas intents arrive
+/// wrapped in `.canvas`. Hover cards are fetched through `evaluateHover`.
+public struct SourcePane: View {
     public let model: SourcePaneModel
     public let onAction: (SourcePaneAction) -> Void
-    private let canvas: () -> Canvas
+    public let evaluateHover: ((String) async -> SourceHoverCardViewModel?)?
 
-    public init(model: SourcePaneModel, onAction: @escaping (SourcePaneAction) -> Void, @ViewBuilder canvas: @escaping () -> Canvas) {
+    public init(
+        model: SourcePaneModel,
+        onAction: @escaping (SourcePaneAction) -> Void,
+        evaluateHover: ((String) async -> SourceHoverCardViewModel?)? = nil
+    ) {
         self.model = model
         self.onAction = onAction
-        self.canvas = canvas
+        self.evaluateHover = evaluateHover
     }
 
     public var body: some View {
@@ -32,8 +36,8 @@ public struct SourcePane<Canvas: View>: View {
             Divider()
 
             switch model.content {
-            case .canvas:
-                canvas()
+            case .canvas(let canvas):
+                SourceCanvasView(model: canvas, onAction: { onAction(.canvas($0)) }, evaluateHover: evaluateHover)
             case .missing(let path):
                 SourceEmptyState(missingPath: path, onAction: onAction)
             case .noFile:
@@ -53,8 +57,7 @@ struct SourcePane_Previews: PreviewProvider {
                 openTabs: [OpenSourceTab(path: "/src/kernel/main.c", lines: []), OpenSourceTab(path: "/src/kernel/mmu.c", lines: [])],
                 breakpoints: [], availableFiles: ["/src/kernel/main.c", "/src/kernel/mmu.c"]
             ),
-            onAction: { _ in },
-            canvas: { Color.black }
+            onAction: { _ in }
         )
         .frame(width: 640, height: 360)
     }

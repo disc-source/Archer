@@ -1,5 +1,4 @@
 import SwiftUI
-import DebuggerCore
 
 /// Address / expression field, memory space picker, Write (patch) button, and base address.
 struct HexPaneHeader: View {
@@ -16,15 +15,15 @@ struct HexPaneHeader: View {
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 11.5, design: .monospaced))
                 .frame(maxWidth: 280)
-                .onSubmit { onAction(.navigate(.parse(addressInput))) }
+                .onSubmit { onAction(.navigate(input: addressInput)) }
 
-            if model.showsMemorySpacePicker {
+            if let picker = model.memorySpacePicker {
                 Picker("", selection: Binding(
-                    get: { model.memorySpace },
-                    set: { onAction(.setMemorySpace($0)) }
+                    get: { picker.selectedID },
+                    set: { id in picker.action(for: id).map(onAction) }
                 )) {
-                    ForEach(MemorySpace.allCases) { sp in
-                        Text(sp.rawValue).tag(sp)
+                    ForEach(picker.options) { option in
+                        Text(option.title).tag(option.id)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -46,8 +45,8 @@ struct HexPaneHeader: View {
                 .popover(isPresented: $isPatchPresented, arrowEdge: .bottom) {
                     MemoryPatchPopover(
                         draft: $patchDraft,
-                        onWrite: { address, bytes in
-                            onAction(.writeMemory(address: address, bytes: bytes))
+                        onWrite: {
+                            onAction(.writeMemory(patchDraft))
                             patchDraft.bytes = ""
                             isPatchPresented = false
                         },

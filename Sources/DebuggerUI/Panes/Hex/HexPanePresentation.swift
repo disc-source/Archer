@@ -55,13 +55,13 @@ public struct MemoryPatchDraft: Hashable, Sendable {
     }
 }
 
-/// Complete input for the hex pane header (the grid has its own model).
+/// Everything the hex pane renders: header, search bar and grid, already decided.
 public struct HexPaneModel: Hashable, Sendable {
     public let baseAddressText: String
     /// How much is read at the base, e.g. "256 B" or "4 KiB".
     public let byteCountText: String
-    public let memorySpace: MemorySpace
-    public let showsMemorySpacePicker: Bool
+    /// Virtual / physical picker; nil hides it.
+    public let memorySpacePicker: Choice?
     public let showsPatchButton: Bool
     public let canPatch: Bool
     public let defaultPatchAddress: String
@@ -73,15 +73,33 @@ public struct HexPaneModel: Hashable, Sendable {
     public let searchFailed: Bool
     /// Enables the previous / next match buttons.
     public let canStepMatches: Bool
+    public let grid: HexGridViewModel
 
-    public init(baseAddressText: String, byteCountText: String = "", memorySpace: MemorySpace, showsMemorySpacePicker: Bool,
+    /// A segmented picker: options in order, one selected.
+    public struct Choice: Hashable, Sendable {
+        public struct Option: Identifiable, Hashable, Sendable {
+            public let id: String
+            public let title: String
+            public let action: HexPaneAction
+        }
+
+        public let options: [Option]
+        public let selectedID: String
+
+        public func action(for id: String) -> HexPaneAction? {
+            options.first { $0.id == id }?.action
+        }
+    }
+
+    public var showsMemorySpacePicker: Bool { memorySpacePicker != nil }
+
+    public init(baseAddressText: String, byteCountText: String = "", memorySpacePicker: Choice?,
                 showsPatchButton: Bool, canPatch: Bool, defaultPatchAddress: String,
                 searchQuery: HexSearchQuery = HexSearchQuery(), searchStatusText: String? = nil,
-                searchFailed: Bool = false, canStepMatches: Bool = false) {
+                searchFailed: Bool = false, canStepMatches: Bool = false, grid: HexGridViewModel = .empty) {
         self.baseAddressText = baseAddressText
         self.byteCountText = byteCountText
-        self.memorySpace = memorySpace
-        self.showsMemorySpacePicker = showsMemorySpacePicker
+        self.memorySpacePicker = memorySpacePicker
         self.showsPatchButton = showsPatchButton
         self.canPatch = canPatch
         self.defaultPatchAddress = defaultPatchAddress
@@ -89,6 +107,7 @@ public struct HexPaneModel: Hashable, Sendable {
         self.searchStatusText = searchStatusText
         self.searchFailed = searchFailed
         self.canStepMatches = canStepMatches
+        self.grid = grid
     }
 
     public static func make(
@@ -99,34 +118,46 @@ public struct HexPaneModel: Hashable, Sendable {
         isPaused: Bool,
         inspectorLabel: String,
         searchQuery: HexSearchQuery = HexSearchQuery(),
-        searchMatchCount: Int = 0,
+        searchMatches: [Int] = [],
         searchIndex: Int? = nil,
-        hasMemory: Bool = true
+        chunk: MemoryChunk? = nil,
+        changedOffsets: Set<Int> = [],
+        selectedOffset: Int? = nil,
+        architecture: TargetArchitecture = .aarch64
     ) -> HexPaneModel {
-        HexPaneModel(
+        let currentMatch = searchIndex.flatMap { searchMatches.indices.contains($0) ? searchMatches[$0] : nil }
+        return HexPaneModel(
             baseAddressText: baseAddress.shortHex,
             byteCountText: MemoryRangeDraft.sizeText(UInt64(max(0, byteCount))),
-            memorySpace: memorySpace,
-            showsMemorySpacePicker: capabilities.contains(.physicalMemoryRead),
+            memorySpacePicker: capabilities.contains(.physicalMemoryRead)
+                ? Choice(options: MemorySpace.allCases.map { .init(id: $0.rawValue, title: $0.rawValue, action: .setMemorySpace($0)) },
+                         selectedID: memorySpace.rawValue)
+                : nil,
             showsPatchButton: capabilities.contains(.memoryWrite),
             canPatch: isPaused,
             defaultPatchAddress: MemoryPatchDraft.defaultAddress(inspectorLabel: inspectorLabel, base: baseAddress),
             searchQuery: searchQuery,
-            searchStatusText: HexSearch.statusText(query: searchQuery, matchCount: searchMatchCount,
-                                                   currentIndex: searchIndex, hasMemory: hasMemory),
-            searchFailed: !searchQuery.isEmpty && searchMatchCount == 0,
-            canStepMatches: searchMatchCount > 1
+            searchStatusText: HexSearch.statusText(query: searchQuery, matchCount: searchMatches.count,
+                                                   currentIndex: searchIndex, hasMemory: chunk != nil),
+            searchFailed: !searchQuery.isEmpty && searchMatches.isEmpty,
+            canStepMatches: searchMatches.count > 1,
+            grid: .make(chunk: chunk, changedOffsets: changedOffsets, architecture: architecture,
+                        searchMatches: searchMatches, searchLength: searchQuery.pattern?.count ?? 0,
+                        currentMatchOffset: currentMatch, selectedOffset: selectedOffset)
         )
     }
 }
 
-/// User intents emitted by the hex pane header.
+/// User intents emitted by the hex pane: header and search bar, and the grid wrapped in `.grid`.
 public enum HexPaneAction: Hashable, Sendable {
-    case navigate(HexNavigationTarget)
+    /// Text typed in the address field: a literal address, or an expression to lock to.
+    case navigate(input: String)
     case setMemorySpace(MemorySpace)
-    case writeMemory(address: Address, bytes: Data)
+    /// The patch form as submitted; ignored unless it parses.
+    case writeMemory(MemoryPatchDraft)
     /// Search the loaded bytes.
     case search(HexSearchQuery)
     case nextMatch
     case previousMatch
+    case grid(HexGridAction)
 }
