@@ -206,17 +206,21 @@ public final class DisassemblyStore {
         }
     }
 
-    /// Shows `primaryItems` immediately, then (when including related code) merges in short
-    /// listings around up to four out-of-range branch targets.
+    /// Shows `primaryItems`, merged (when including related code) with short listings around up
+    /// to four out-of-range branch targets. The listing is published once, so a step does not
+    /// flash the bare window before the merged one.
     private func apply(primaryItems: [DisassemblyItem]) async {
         guard let session, let backend = session.backend else { return }
 
-        items = primaryItems
-        branchArrows = analyze(primaryItems)
+        let primaryArrows = analyze(primaryItems)
+        let publishPrimary = {
+            self.items = primaryItems
+            self.branchArrows = primaryArrows
+        }
 
-        guard includeRelated, !primaryItems.isEmpty, !Task.isCancelled else { return }
-        let missingTargets = DisassemblyItemQueries.missingBranchTargets(arrows: branchArrows, loaded: primaryItems)
-        guard !missingTargets.isEmpty else { return }
+        guard includeRelated, !primaryItems.isEmpty, !Task.isCancelled else { return publishPrimary() }
+        let missingTargets = DisassemblyItemQueries.missingBranchTargets(arrows: primaryArrows, loaded: primaryItems)
+        guard !missingTargets.isEmpty else { return publishPrimary() }
 
         var blocks: [[DisassemblyItem]] = [primaryItems]
         for target in missingTargets {
@@ -226,7 +230,8 @@ public final class DisassemblyStore {
                 blocks.append(extra)
             }
         }
-        guard !Task.isCancelled, blocks.count > 1 else { return }
+        guard !Task.isCancelled else { return }
+        guard blocks.count > 1 else { return publishPrimary() }
 
         let merged = DisassemblyItemQueries.merge(blocks)
         items = merged

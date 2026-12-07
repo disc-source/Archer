@@ -106,6 +106,9 @@ public final class DisassemblyContainerView: NSView {
         let pcChanged = old.activeAddress != model.activeAddress
         let listingChanged = old.rows != model.rows
         let selectionMoved = old.selectedRow != model.selectedRow || listingChanged
+        // A reload replaces the rows; remember which instruction sits at the top of the view so
+        // it stays put instead of the content jumping under a fixed scroll offset.
+        let anchor = listingChanged ? topVisibleInstruction(in: old) : nil
 
         canvas.model = model
         canvas.onAction = onAction
@@ -127,6 +130,15 @@ public final class DisassemblyContainerView: NSView {
 
         updateCanvasGeometry()
 
+        if let anchor, let row = model.rows.firstIndex(where: { $0.instruction?.address == anchor.address }) {
+            let y = min(max(0, CGFloat(row) * canvas.rowHeight - anchor.offset),
+                        max(0, canvas.frame.height - scrollView.contentSize.height))
+            if y != scrollView.contentView.bounds.origin.y {
+                scrollView.contentView.scroll(to: NSPoint(x: scrollView.contentView.bounds.origin.x, y: y))
+                scrollView.reflectScrolledClipView(scrollView.contentView)
+            }
+        }
+
         if pcChanged, let row = model.activeRow {
             let targetY = CGFloat(row) * canvas.rowHeight
             let visible = scrollView.documentVisibleRect
@@ -141,6 +153,21 @@ public final class DisassemblyContainerView: NSView {
                 canvas.scrollToVisible(NSRect(x: 0, y: max(0, targetY - 100), width: 10, height: 220))
             }
         }
+    }
+
+    /// The first instruction at or below the top of the visible rect in `model`'s listing, and
+    /// how far its row sits from the top of the view.
+    private func topVisibleInstruction(in model: DisassemblyViewModel) -> (address: Address, offset: CGFloat)? {
+        guard !model.rows.isEmpty else { return nil }
+        let top = scrollView.documentVisibleRect.minY
+        let first = max(0, Int(top / canvas.rowHeight))
+        guard first < model.rows.count else { return nil }
+        for row in first..<model.rows.count {
+            if let address = model.rows[row].instruction?.address {
+                return (address, CGFloat(row) * canvas.rowHeight - top)
+            }
+        }
+        return nil
     }
 
     private func updateCanvasGeometry() {
