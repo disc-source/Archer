@@ -141,9 +141,11 @@ extension PerspectiveRegistry {
             .split(.horizontal, [
                 .component(.source, size: SizeHints(minWidth: 340)),
                 .component(.disassembly, size: SizeHints(minWidth: 400)),
-                .split(.vertical, [.component(.registers), .component(.localsAndWatches)], size: sidebar),
             ]),
-            bottomDrawer,
+            .split(.horizontal, [
+                bottomDrawer,
+                .split(.vertical, [.component(.registers), .component(.localsAndWatches)], size: sidebar),
+            ], size: SizeHints(minHeight: 220, idealHeight: 300)),
         ])
     )
 
