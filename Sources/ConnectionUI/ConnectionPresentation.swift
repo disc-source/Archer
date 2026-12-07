@@ -8,13 +8,16 @@ public struct BackendCardModel: Identifiable, Hashable, Sendable {
     public let subtitle: String
     public let iconName: String
     public let isSelected: Bool
+    /// File formats and notable capabilities, shown as small tags.
+    public let chips: [String]
 
-    public init(id: String, displayName: String, subtitle: String, iconName: String, isSelected: Bool) {
+    public init(id: String, displayName: String, subtitle: String, iconName: String, isSelected: Bool, chips: [String] = []) {
         self.id = id
         self.displayName = displayName
         self.subtitle = subtitle
         self.iconName = iconName
         self.isSelected = isSelected
+        self.chips = chips
     }
 
     public static func make(descriptors: [BackendDescriptor], selectedID: String) -> [BackendCardModel] {
@@ -24,7 +27,8 @@ public struct BackendCardModel: Identifiable, Hashable, Sendable {
                 displayName: desc.displayName,
                 subtitle: desc.subtitle,
                 iconName: desc.iconName,
-                isSelected: desc.id == selectedID
+                isSelected: desc.id == selectedID,
+                chips: CapabilityChips.make(desc)
             )
         }
     }
@@ -99,6 +103,11 @@ public struct ConnectionFormModel: Equatable, Sendable {
     public let details: ConnectionDetailsModel
     /// Problems with the draft's path values, by field key (e.g. a missing working directory).
     public let pathIssues: [String: PathIssue]
+    /// What the picked file will give a session; nil when the backend takes no file, or while
+    /// the file is being read.
+    public let insight: TargetInsightModel?
+    /// Targets connected to before (the startup page's Recent list).
+    public let recents: [RecentTargetModel]
 
     public init(
         backends: [BackendCardModel],
@@ -106,7 +115,9 @@ public struct ConnectionFormModel: Equatable, Sendable {
         rows: [ConnectionFieldRow],
         testResult: ConnectionTestResult?,
         details: ConnectionDetailsModel = ConnectionDetailsModel(),
-        pathIssues: [String: PathIssue] = [:]
+        pathIssues: [String: PathIssue] = [:],
+        insight: TargetInsightModel? = nil,
+        recents: [RecentTargetModel] = []
     ) {
         self.backends = backends
         self.backendID = backendID
@@ -114,13 +125,18 @@ public struct ConnectionFormModel: Equatable, Sendable {
         self.testResult = testResult
         self.details = details
         self.pathIssues = pathIssues
+        self.insight = insight
+        self.recents = recents
     }
 
     public static func make(
         descriptors: [BackendDescriptor],
         config: TargetConnectionConfig,
         testResult: ConnectionTestResult?,
-        details: ConnectionDetailsModel = ConnectionDetailsModel()
+        details: ConnectionDetailsModel = ConnectionDetailsModel(),
+        inspection: TargetInspection? = nil,
+        perspectives: StartPerspectiveOptions = .none,
+        recents: [RecentTargetModel] = []
     ) -> ConnectionFormModel {
         let fields = descriptors.first { $0.id == config.backendID }?.connectionFields ?? []
         let rows = rows(for: fields, config: config)
@@ -130,7 +146,10 @@ public struct ConnectionFormModel: Equatable, Sendable {
             rows: rows,
             testResult: testResult,
             details: details,
-            pathIssues: pathIssues(in: rows, config: config)
+            pathIssues: pathIssues(in: rows, config: config),
+            insight: TargetInsightModel.make(descriptors: descriptors, config: config, inspection: inspection,
+                                             perspectives: perspectives),
+            recents: recents
         )
     }
 
@@ -194,4 +213,11 @@ public enum ConnectionAction: Equatable, Sendable {
     case connect(TargetConnectionConfig)
     /// The draft changed, so the previous diagnostic no longer applies.
     case clearTestResult
+    /// Switch to backend `id`, taking the current file along (the insight card's suggestion).
+    case switchBackend(String)
+    /// Use the file at the path as the target (a drop on the startup page); picks a backend
+    /// that debugs it.
+    case openFile(String)
+    /// Restore the recent target with this id.
+    case openRecent(String)
 }

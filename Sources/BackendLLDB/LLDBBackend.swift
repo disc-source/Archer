@@ -76,6 +76,7 @@ public actor LLDBBackend: DebuggerBackend {
             capabilities: capabilities(logTraffic: logTraffic),
             iconName: "apple.terminal",
             connectionFields: LLDBConnectionSettings.fields,
+            targetFiles: LLDBConnectionSettings.targetFiles,
             logFormatter: DAPLogFormatter(),
             factory: { LLDBBackend(logTraffic: logTraffic) }
         )
@@ -154,11 +155,19 @@ public actor LLDBBackend: DebuggerBackend {
             }
         }
 
-        if let machInfo = Self.inspectMachO(atPath: programPath) {
+        if let info = BinaryInspector.inspect(path: programPath, dsymPath: lldb.dsymPath, preferring: lldb.architectureSlice),
+           info.format.isSameFamily(as: .machO) {
             checks.append(ConnectionTestCheck(
                 label: "Mach-O Executable",
                 passed: true,
-                detail: "\(programPath) (\(machInfo.summary))"
+                detail: "\(programPath) (\(info.summary))"
+            ))
+            checks.append(ConnectionTestCheck(
+                label: "Debug Info",
+                passed: info.debugInfo.isAvailable,
+                detail: info.debugInfo.isAvailable
+                    ? info.debugInfo.displayName
+                    : "None found: disassembly only (build with -g, keep the .o files or a dSYM)"
             ))
         } else {
             checks.append(ConnectionTestCheck(
@@ -206,8 +215,9 @@ public actor LLDBBackend: DebuggerBackend {
             throw BackendError.launchFailed("Executable not found or not executable: '\(programPath)'")
         }
 
-        if let machInfo = Self.inspectMachO(atPath: programPath) {
-            currentArch = machInfo.architecture
+        let binary = BinaryInspector.inspect(path: programPath, preferring: lldb.architectureSlice)
+        if let binary, binary.architecture != .unknown {
+            currentArch = binary.architecture
         } else if config.architecture != .unknown {
             currentArch = config.architecture
         } else {
@@ -255,6 +265,10 @@ public actor LLDBBackend: DebuggerBackend {
         ]
         if !cwd.isEmpty {
             launchArgs["cwd"] = .string(cwd)
+        }
+        // A universal binary runs its slice for this Mac unless another one is asked for.
+        if let binary, binary.slices.count > 1, let triple = LLDBConnectionSettings.targetTriple(for: currentArch) {
+            launchArgs["targetTriple"] = .string(triple)
         }
         if !lldb.dsymPath.isEmpty {
             guard FileManager.default.fileExists(atPath: lldb.dsymPath) else {
@@ -1336,36 +1350,7 @@ public actor LLDBBackend: DebuggerBackend {
         }
     }
 
-    // MARK: - Static Helpers (Mach-O Inspection, Shell Args, Memory Regions)
-
-    public struct MachOInfo: Sendable {
-        public let architecture: TargetArchitecture
-        public let summary: String
-    }
-
-    public static func inspectMachO(atPath path: String) -> MachOInfo? {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 16), data.count >= 8 else { return nil }
-
-        let magic = data.withUnsafeBytes { $0.load(as: UInt32.self) }
-        switch magic {
-        case 0xFEEDFACF, 0xCFFAEDFE: // MH_MAGIC_64 / MH_CIGAM_64
-            let cputype = data.withUnsafeBytes { $0.load(fromByteOffset: 4, as: UInt32.self) }
-            if cputype == 0x0100000C { // CPU_TYPE_ARM64
-                return MachOInfo(architecture: .aarch64, summary: "Mach-O 64-bit arm64")
-            } else if cputype == 0x01000007 { // CPU_TYPE_X86_64
-                return MachOInfo(architecture: .x86_64, summary: "Mach-O 64-bit x86_64")
-            }
-            return MachOInfo(architecture: .aarch64, summary: "Mach-O 64-bit")
-        case 0xCAFEBABE, 0xBEBAFECA, 0xCAFEBABF, 0xBFBAFECA: // Universal / Fat Mach-O
-            return MachOInfo(architecture: .aarch64, summary: "Mach-O Universal")
-        case 0xFEEDFACE, 0xCEFAEDFE: // 32-bit Mach-O
-            return MachOInfo(architecture: .arm32, summary: "Mach-O 32-bit")
-        default:
-            return nil
-        }
-    }
+    // MARK: - Static Helpers (Shell Args, Memory Regions)
 
     /// LLDB reports AArch64 x29/x30 under their ABI aliases `fp`/`lr`. Map them back to the
     /// architectural names so the register list reads x0…x30 contiguously, keeping the role as an annotation.

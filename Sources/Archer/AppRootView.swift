@@ -15,6 +15,7 @@ struct AppRootView: View {
                 StartupConnectionContainer(
                     store: coordinator.connection,
                     status: coordinator.connectionScreenStatus,
+                    perspectives: coordinator.startPerspectives,
                     onConnect: { coordinator.start($0) }
                 )
             }

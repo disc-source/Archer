@@ -64,12 +64,17 @@ public enum SourcePaneContent: Hashable, Sendable {
     case canvas(SourceCanvasViewModel)
     /// Debug info names a file that could not be found locally.
     case missing(path: String)
+    /// Paused where the debug info names no source file (none was built in, or it's a library
+    /// without it). `canLoadSymbols` offers loading a dSYM.
+    case noDebugInfo(canLoadSymbols: Bool)
     case noFile
 
     /// The canvas when the file has text, else why there is nothing to show.
-    public static func make(canvas: SourceCanvasViewModel, missingPath: String?) -> SourcePaneContent {
+    public static func make(canvas: SourceCanvasViewModel, missingPath: String?,
+                            pausedWithoutSource: Bool = false, canLoadSymbols: Bool = false) -> SourcePaneContent {
         if !canvas.document.lines.isEmpty { return .canvas(canvas) }
         if let missingPath { return .missing(path: missingPath) }
+        if pausedWithoutSource { return .noDebugInfo(canLoadSymbols: canLoadSymbols) }
         return .noFile
     }
 }
@@ -126,7 +131,8 @@ public struct SourcePaneModel: Hashable, Sendable {
         isPaused: Bool = false,
         activePC: Address? = nil,
         frameIndex: Int = 0,
-        threadID: String? = nil
+        threadID: String? = nil,
+        canLoadSymbols: Bool = false
     ) -> SourcePaneModel {
         let canvas = SourceCanvasViewModel.make(
             activeFile: activeFile, pcFile: pcFile, lines: activeLines, pcLine: activeLine,
@@ -135,7 +141,9 @@ public struct SourcePaneModel: Hashable, Sendable {
         return SourcePaneModel(
             header: .make(activeFile: activeFile, pcFile: pcFile, activeLine: activeLine),
             tabs: SourceTabModel.make(tabs: openTabs, activeFile: activeFile, pcFile: pcFile, breakpoints: breakpoints),
-            content: .make(canvas: canvas, missingPath: missingPath),
+            content: .make(canvas: canvas, missingPath: missingPath,
+                           pausedWithoutSource: isPaused && activePC != nil && pcFile == nil,
+                           canLoadSymbols: canLoadSymbols),
             availableFiles: availableFiles,
             openPaths: Set(openTabs.map(\.path))
         )
@@ -149,5 +157,9 @@ public enum SourcePaneAction: Hashable, Sendable {
     case selectTab(path: String)
     case closeTab(path: String)
     case addSearchRoot(path: String)
+    /// Load a debug-symbol file (a dSYM) for the target.
+    case loadDebugSymbols(path: String)
+    /// Switch to the Low-Level perspective, for code without source.
+    case showLowLevel
     case canvas(SourceCanvasAction)
 }

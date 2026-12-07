@@ -40,6 +40,8 @@ public struct SourcePane: View {
                 SourceCanvasView(model: canvas, onAction: { onAction(.canvas($0)) }, evaluateHover: evaluateHover)
             case .missing(let path):
                 SourceEmptyState(missingPath: path, onAction: onAction)
+            case .noDebugInfo(let canLoadSymbols):
+                SourceNoDebugInfoState(canLoadSymbols: canLoadSymbols, onAction: onAction)
             case .noFile:
                 SourceEmptyState(missingPath: nil, onAction: onAction)
             }

@@ -10,18 +10,21 @@ import DebuggerCore
 public struct StartupConnectionContainer: View {
     let store: ConnectionStore
     let status: SessionStatus
+    let perspectives: StartPerspectiveOptions
     let onConnect: (TargetConnectionConfig) -> Void
     @State private var config = TargetConnectionConfig()
 
-    public init(store: ConnectionStore, status: SessionStatus, onConnect: @escaping (TargetConnectionConfig) -> Void) {
+    public init(store: ConnectionStore, status: SessionStatus, perspectives: StartPerspectiveOptions = .none,
+                onConnect: @escaping (TargetConnectionConfig) -> Void) {
         self.store = store
         self.status = status
+        self.perspectives = perspectives
         self.onConnect = onConnect
     }
 
     public var body: some View {
         StartupConnectionView(
-            form: store.form(for: config, status: status),
+            form: store.form(for: config, status: status, perspectives: perspectives),
             controls: ConnectionControlsModel(status: status, isTesting: store.isTesting),
             config: $config,
             onAction: { store.handle($0, draft: $config, onConnect: onConnect) }
@@ -31,17 +34,29 @@ public struct StartupConnectionContainer: View {
             store.clearDetailsResult()
         }
         .onChange(of: config.backendID) { store.clearDetailsResult() }
+        // Re-read the target whenever the file, its dSYM, the slice or the backend changes.
+        .task(id: store.inspectionRequest(for: config)) {
+            await store.inspect(config)
+        }
+        .task {
+            await store.refreshRecentStates()
+        }
     }
 }
 
 extension ConnectionStore {
     /// The connection form for the draft `config`.
-    func form(for config: TargetConnectionConfig, status: SessionStatus) -> ConnectionFormModel {
-        .make(
-            descriptors: registry.allDescriptors(),
+    func form(for config: TargetConnectionConfig, status: SessionStatus,
+              perspectives: StartPerspectiveOptions = .none) -> ConnectionFormModel {
+        let descriptors = registry.allDescriptors()
+        return .make(
+            descriptors: descriptors,
             config: config,
             testResult: lastTestResult,
-            details: ConnectionDetailsModel(status: status, isFetching: isFetchingDetails, result: lastDetailsResult)
+            details: ConnectionDetailsModel(status: status, isFetching: isFetchingDetails, result: lastDetailsResult),
+            inspection: inspection,
+            perspectives: perspectives,
+            recents: RecentTargetModel.make(recentTargets, states: recentStates, descriptors: descriptors, draft: config)
         )
     }
 
@@ -59,10 +74,23 @@ extension ConnectionStore {
             }
         case .connect(let config):
             save(config)
+            recordRecent(config)
             clearTestResult()
             onConnect(config)
         case .clearTestResult:
             clearTestResult()
+        case .switchBackend(let id):
+            let descriptors = registry.allDescriptors()
+            guard let target = descriptors.first(where: { $0.id == id }) else { return }
+            draft.wrappedValue = ConnectionConfigEditor.switchingBackend(to: target, in: draft.wrappedValue,
+                                                                         descriptors: descriptors)
+        case .openFile(let path):
+            let format = BinaryInspector.inspect(path: path)?.format
+            draft.wrappedValue = ConnectionConfigEditor.openingFile(path, format: format, in: draft.wrappedValue,
+                                                                    descriptors: registry.allDescriptors())
+        case .openRecent(let id):
+            guard let entry = recentTargets.first(where: { $0.id == id }) else { return }
+            draft.wrappedValue = entry.config
         }
     }
 }

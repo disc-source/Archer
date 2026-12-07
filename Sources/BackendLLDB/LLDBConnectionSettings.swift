@@ -51,6 +51,12 @@ public struct LLDBConnectionSettings: Equatable, Sendable {
         public static let stopOnEntry = ConnectionField(
             key: "stopOnEntry", label: "Stop on entry (pause before running)", kind: .toggle, defaultValue: .bool(true)
         )
+        /// The slice of a universal executable to debug (a `TargetArchitecture` raw value; empty
+        /// for this Mac's own). Set from the connection form's slice picker; not a form row.
+        public static let architectureSlice = ConnectionField(
+            key: "architectureSlice", label: "Universal Binary Slice", kind: .text, defaultValue: .string(""),
+            flag: "slice"
+        )
         /// Program to launch when no executable is set (a symbol file chosen for GDB); not shown in the form.
         public static let symbolFilePath = ConnectionField(
             key: "symbolFilePath", label: "Symbol File", kind: .text, defaultValue: .string("")
@@ -70,6 +76,8 @@ public struct LLDBConnectionSettings: Equatable, Sendable {
     public var lldbBinaryPath: String
     public var stopOnEntry: Bool
     public var symbolFilePath: String
+    /// The universal-binary slice asked for, if any.
+    public var architectureSlice: TargetArchitecture?
 
     public init(_ config: TargetConnectionConfig) {
         executablePath = config.string(Field.executablePath)
@@ -78,6 +86,24 @@ public struct LLDBConnectionSettings: Equatable, Sendable {
         lldbBinaryPath = config.string(Field.lldbBinaryPath)
         stopOnEntry = config.bool(Field.stopOnEntry)
         symbolFilePath = config.string(Field.symbolFilePath)
+        architectureSlice = TargetArchitecture(rawValue: config.string(Field.architectureSlice))
+    }
+
+    /// What the connection form inspects: the executable, its dSYM and the slice to debug.
+    public static let targetFiles = TargetFileSupport(
+        formats: [.machO],
+        programFieldKey: Field.executablePath.key,
+        debugSymbolsFieldKey: Field.dsymPath.key,
+        architectureSliceKey: Field.architectureSlice.key
+    )
+
+    /// The LLDB target triple for `arch`, when it names a slice LLDB can pick.
+    public static func targetTriple(for arch: TargetArchitecture) -> String? {
+        switch arch {
+        case .aarch64: "arm64-apple-macosx"
+        case .x86_64: "x86_64-apple-macosx"
+        default: nil
+        }
     }
 
     /// The program to launch: the executable, else the symbol file.

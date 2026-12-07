@@ -15,6 +15,10 @@ public struct TargetConnectionConfig: Codable, Sendable, Equatable {
         static let all: Set<String> = [backendID, workingDirectory, architecture, disassemblySyntax]
     }
 
+    /// The setting naming the perspective a session opens in (a perspective id); empty or
+    /// missing means automatic: Low-Level when the target has no source-level debug info.
+    public static let startPerspectiveKey = "startPerspective"
+
     public var backendID: String
     public var workingDirectory: String
     public var architecture: TargetArchitecture

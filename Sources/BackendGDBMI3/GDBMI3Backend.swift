@@ -54,6 +54,7 @@ public actor GDBMI3Backend: DebuggerBackend {
             capabilities: capabilities(logTraffic: logTraffic),
             iconName: "network",
             connectionFields: GDBConnectionSettings.fields,
+            targetFiles: GDBConnectionSettings.targetFiles,
             logFormatter: MI3LogFormatter(),
             factory: { GDBMI3Backend(logTraffic: logTraffic) }
         )

@@ -29,7 +29,8 @@ public struct SourcePaneContainer: View {
                 isPaused: store.status.isPaused,
                 activePC: store.activePC,
                 frameIndex: store.selectedFrameIndex,
-                threadID: store.currentThreadID
+                threadID: store.currentThreadID,
+                canLoadSymbols: store.capabilities.contains(.debugSymbolLoading)
             ),
             onAction: { store.handle($0) },
             evaluateHover: { expr in
@@ -48,6 +49,8 @@ extension DebugStore {
         case .selectTab(let path): source.selectTab(path: path)
         case .closeTab(let path): source.closeTab(path: path)
         case .addSearchRoot(let path): source.addSearchRoot(path)
+        case .loadDebugSymbols(let path): loadSymbols(path: path, textOffset: nil)
+        case .showLowLevel: selectPerspective(PerspectiveRegistry.lowLevel.id)
         case .canvas(let canvasAction): handle(canvasAction)
         }
     }

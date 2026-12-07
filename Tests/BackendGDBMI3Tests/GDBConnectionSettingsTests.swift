@@ -37,7 +37,11 @@ final class GDBConnectionSettingsTests: XCTestCase {
         ])
         XCTAssertEqual(GDBConnectionSettings.Field.port.refresh, .remoteDetails)
         XCTAssertEqual(GDBConnectionSettings.Field.symbolFilePath.derives,
-                       [.parentDirectory(into: TargetConnectionConfig.CommonKey.workingDirectory)])
+                       [.parentDirectory(into: TargetConnectionConfig.CommonKey.workingDirectory),
+                        .architecture(into: TargetConnectionConfig.CommonKey.architecture)])
+        XCTAssertEqual(GDBConnectionSettings.targetFiles.formats, [.elf])
+        XCTAssertEqual(GDBConnectionSettings.targetFiles.programFieldKey, "symbolFilePath")
+        XCTAssertNotNil(GDBConnectionSettings.targetFiles.emptyProgramNote, "no symbol file is worth a word")
         XCTAssertTrue(GDBConnectionSettings.Field.port.sharesRow)
         XCTAssertEqual(GDBConnectionSettings.Field.sshTarget.visibleWhen,
                        ConnectionCondition("transport", isOneOf: [.string(GDBTransport.sshRemote.rawValue)]))

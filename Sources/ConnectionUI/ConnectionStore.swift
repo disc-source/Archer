@@ -7,6 +7,7 @@ import DebuggerCore
 @MainActor
 public final class ConnectionStore {
     static let savedConfigKey = "dev.sahayaraj.archer.lastConnectionConfig"
+    static let recentTargetsKey = "dev.sahayaraj.archer.recentTargets"
 
     public let registry: BackendRegistry
     /// The last config saved by a test or connect; seeds the connection form.
@@ -16,6 +17,12 @@ public final class ConnectionStore {
     public private(set) var isFetchingDetails = false
     /// Report of the last details fetch; kept when the draft changes (the fetch itself changes it).
     public private(set) var lastDetailsResult: ConnectionTestResult?
+    /// What was read from the draft's target file (see `inspect`).
+    public private(set) var inspection: TargetInspection?
+    /// Targets connected to before, newest first.
+    public private(set) var recentTargets: [RecentTarget]
+    /// How each recent target's file looks now, by id (see `refreshRecentStates`).
+    public private(set) var recentStates: [String: RecentTargetState] = [:]
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -26,6 +33,8 @@ public final class ConnectionStore {
             from: defaults.data(forKey: Self.savedConfigKey),
             availableBackendIDs: registry.allDescriptors().map(\.id)
         )
+        self.recentTargets = defaults.data(forKey: Self.recentTargetsKey)
+            .flatMap { try? JSONDecoder().decode([RecentTarget].self, from: $0) } ?? []
     }
 
     /// Decodes the saved config, falling back to the first registered backend when the saved
@@ -89,6 +98,67 @@ public final class ConnectionStore {
         let result = await probeBackend.fetchConnectionDetails(config: config)
         lastDetailsResult = result.report
         return result.updates
+    }
+
+    // MARK: - Target file
+
+    /// The inspection request for `config`'s target file; nil when its backend takes no file.
+    public func inspectionRequest(for config: TargetConnectionConfig) -> TargetInspectionRequest? {
+        registry.allDescriptors().first { $0.id == config.backendID }?.targetFiles?.request(for: config)
+    }
+
+    /// Reads the draft's target file off the main actor and keeps the result in `inspection`.
+    /// A result that arrives after the draft moved on to another file is still kept: the form
+    /// shows it only while it matches the draft.
+    public func inspect(_ config: TargetConnectionConfig) async {
+        guard let request = inspectionRequest(for: config) else { return }
+        guard !request.path.isEmpty else {
+            inspection = TargetInspection(request: request, info: nil)
+            return
+        }
+        let info = await Task.detached(priority: .userInitiated) { request.inspect() }.value
+        inspection = TargetInspection(request: request, info: info)
+    }
+
+    /// What `config`'s target offers, from the last inspection when it matches, else read now.
+    public func assessment(for config: TargetConnectionConfig) -> TargetAssessment? {
+        let descriptors = registry.allDescriptors()
+        guard let backend = descriptors.first(where: { $0.id == config.backendID }),
+              let request = backend.targetFiles?.request(for: config) else { return nil }
+        let info = inspection?.request == request ? inspection?.info : request.inspect()
+        return TargetAssessment.make(info: info, request: request, backend: backend, all: descriptors)
+    }
+
+    // MARK: - Recent targets
+
+    /// Records `config` as the newest recent target.
+    func recordRecent(_ config: TargetConnectionConfig) {
+        let request = inspectionRequest(for: config)
+        let info = inspection?.request == request ? inspection?.info : request?.inspect()
+        guard let entry = RecentTargets.entry(for: config, descriptors: registry.allDescriptors(), uuid: info?.uuid) else { return }
+        recentTargets = RecentTargets.recording(entry, in: recentTargets)
+        recentStates[entry.id] = .unchanged
+        if let data = try? JSONEncoder().encode(recentTargets) {
+            defaults.set(data, forKey: Self.recentTargetsKey)
+        }
+    }
+
+    /// Checks each recent target's file off the main actor: gone, or rebuilt since.
+    public func refreshRecentStates() async {
+        let list = recentTargets
+        let states = await Task.detached(priority: .utility) { () -> [String: RecentTargetState] in
+            var states: [String: RecentTargetState] = [:]
+            for entry in list {
+                guard FileManager.default.fileExists(atPath: entry.path) else {
+                    states[entry.id] = .missing
+                    continue
+                }
+                let uuid = entry.uuid == nil ? nil : BinaryInspector.inspect(path: entry.path)?.uuid
+                states[entry.id] = entry.uuid != nil && uuid != entry.uuid ? .rebuilt : .unchanged
+            }
+            return states
+        }.value
+        recentStates = states
     }
 
     public func clearDetailsResult() {

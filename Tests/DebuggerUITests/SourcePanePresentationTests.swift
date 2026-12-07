@@ -35,6 +35,21 @@ final class SourcePanePresentationTests: XCTestCase {
         XCTAssertEqual(SourcePaneContent.make(canvas: withText, missingPath: "/x.c"), .canvas(withText))
         XCTAssertEqual(SourcePaneContent.make(canvas: empty, missingPath: "/x.c"), .missing(path: "/x.c"))
         XCTAssertEqual(SourcePaneContent.make(canvas: empty, missingPath: nil), .noFile)
+        XCTAssertEqual(SourcePaneContent.make(canvas: empty, missingPath: nil, pausedWithoutSource: true, canLoadSymbols: true),
+                       .noDebugInfo(canLoadSymbols: true))
+        XCTAssertEqual(SourcePaneContent.make(canvas: withText, missingPath: nil, pausedWithoutSource: true), .canvas(withText),
+                       "an open file still shows")
+    }
+
+    func testPausedWhereDebugInfoNamesNoFileOffersTheWayOut() {
+        let noSource = SourcePaneModel.make(activeFile: nil, activeLine: nil, pcFile: nil, activeLines: [], missingPath: nil,
+                                            openTabs: [], breakpoints: [], availableFiles: [],
+                                            isPaused: true, activePC: Address(0x1000), canLoadSymbols: false)
+        XCTAssertEqual(noSource.content, .noDebugInfo(canLoadSymbols: false))
+        let running = SourcePaneModel.make(activeFile: nil, activeLine: nil, pcFile: nil, activeLines: [], missingPath: nil,
+                                           openTabs: [], breakpoints: [], availableFiles: [],
+                                           isPaused: false, activePC: Address(0x1000))
+        XCTAssertEqual(running.content, .noFile)
     }
 
     func testBrowserFilter() {

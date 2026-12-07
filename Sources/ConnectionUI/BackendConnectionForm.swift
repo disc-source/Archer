@@ -26,7 +26,7 @@ public struct BackendConnectionForm: View {
                 Text("1. Debugger Backend")
                     .font(.headline)
 
-                HStack(spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
                     ForEach(model.backends) { card in
                         Button {
                             config = ConnectionConfigEditor.selectingBackend(card.id, in: config)
@@ -36,6 +36,8 @@ public struct BackendConnectionForm: View {
                         .buttonStyle(.plain)
                     }
                 }
+                // Cards share the tallest card's height.
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             // 2. Backend-Specific Settings
@@ -63,6 +65,11 @@ public struct BackendConnectionForm: View {
                 }
                 .formStyle(.grouped)
                 .onChange(of: config) { onAction(.clearTestResult) }
+            }
+
+            // What the picked file gives a session, before connecting
+            if let insight = model.insight {
+                TargetInsightCard(insight: insight, config: $config, onAction: onAction)
             }
 
             // 3. Diagnostics: target details fetched by a refresh button, then Test Connection
@@ -269,6 +276,51 @@ private enum PathIssueStyle {
     }
 }
 
+/// Lays chips out left to right, wrapping onto new lines.
+private struct ChipFlow: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        let height = rows.last.map { $0.y + $0.height } ?? 0
+        let width = rows.map(\.width).max() ?? 0
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for row in arrange(subviews, width: bounds.width) {
+            for (index, x) in row.items {
+                subviews[index].place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + row.y), proposal: .unspecified)
+            }
+        }
+    }
+
+    private struct Row {
+        var items: [(Int, CGFloat)] = []
+        var y: CGFloat
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> [Row] {
+        var rows = [Row(y: 0)]
+        for (index, view) in subviews.enumerated() {
+            let size = view.sizeThatFits(.unspecified)
+            if !rows[rows.count - 1].items.isEmpty, rows[rows.count - 1].width + spacing + size.width > width {
+                let last = rows[rows.count - 1]
+                rows.append(Row(y: last.y + last.height + spacing))
+            }
+            var row = rows[rows.count - 1]
+            let x = row.items.isEmpty ? 0 : row.width + spacing
+            row.items.append((index, x))
+            row.width = x + size.width
+            row.height = max(row.height, size.height)
+            rows[rows.count - 1] = row
+        }
+        return rows
+    }
+}
+
 private struct BackendCard: View {
     let card: BackendCardModel
 
@@ -290,9 +342,24 @@ private struct BackendCard: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.leading)
+            if !card.chips.isEmpty {
+                ChipFlow(spacing: 4) {
+                    ForEach(card.chips, id: \.self) { chip in
+                        Text(chip)
+                            .font(.system(size: 10, weight: .medium))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.secondary.opacity(0.14)))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.top, 2)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Supports: \(card.chips.joined(separator: ", "))")
+            }
         }
         .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(card.isSelected ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor))
         .overlay(
             RoundedRectangle(cornerRadius: 10)

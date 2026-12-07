@@ -9,6 +9,7 @@ public struct StartupConnectionView: View {
     public let controls: ConnectionControlsModel
     @Binding public var config: TargetConnectionConfig
     public let onAction: (ConnectionAction) -> Void
+    @State private var isDropTargeted = false
 
     public init(form: ConnectionFormModel, controls: ConnectionControlsModel, config: Binding<TargetConnectionConfig>,
                 onAction: @escaping (ConnectionAction) -> Void) {
@@ -25,6 +26,10 @@ public struct StartupConnectionView: View {
 
                 if let message = controls.errorMessage {
                     ConnectionErrorBanner(message: message)
+                }
+
+                if !form.recents.isEmpty {
+                    RecentTargetsList(recents: form.recents, onOpen: { onAction(.openRecent($0)) })
                 }
 
                 BackendConnectionForm(model: form, config: $config, onAction: onAction)
@@ -59,6 +64,93 @@ public struct StartupConnectionView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        // Drop a program or symbol file anywhere: the backend that debugs it is picked.
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first(where: \.isFileURL) else { return false }
+            onAction(.openFile(url.path))
+            return true
+        } isTargeted: { isDropTargeted = $0 }
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8, 6]))
+                    .background(Color.accentColor.opacity(0.06))
+                    .overlay {
+                        Label("Drop a program or symbol file to debug it", systemImage: "arrow.down.doc")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+/// The targets connected to before; picking one restores its whole configuration.
+private struct RecentTargetsList: View {
+    let recents: [RecentTargetModel]
+    let onOpen: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Recent")
+                .font(.headline)
+            VStack(spacing: 0) {
+                ForEach(recents) { recent in
+                    Button { onOpen(recent.id) } label: { row(recent) }
+                        .buttonStyle(.plain)
+                    if recent.id != recents.last?.id {
+                        Divider()
+                    }
+                }
+            }
+            .background(Color(nsColor: .controlBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25)))
+        }
+    }
+
+    private func row(_ recent: RecentTargetModel) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: recent.state == .missing ? "questionmark.square.dashed" : "doc")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(recent.fileName)
+                .font(.system(size: 12, weight: recent.isCurrent ? .semibold : .regular, design: .monospaced))
+            Text(recent.detail)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.head)
+            Spacer()
+            switch recent.state {
+            case .missing:
+                badge("missing", color: .red)
+            case .rebuilt:
+                badge("rebuilt", color: .blue)
+            case .unchanged:
+                EmptyView()
+            }
+            if recent.isCurrent {
+                Image(systemName: "checkmark")
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityLabel("Current")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .opacity(recent.state == .missing ? 0.55 : 1)
+    }
+
+    private func badge(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(color.opacity(0.15)))
+            .foregroundStyle(color)
     }
 }
 
@@ -78,7 +170,7 @@ private struct StartupHeader: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Archer")
                     .font(.largeTitle.bold())
-                Text("Select a debugger backend, configure your connection, and test before launching.")
+                Text("Select a debugger backend, configure your connection, and test before launching. Or drop a program here.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }

@@ -150,11 +150,21 @@ public enum ConnectionDerivation: Hashable, Sendable {
     /// `X.app/Contents/MacOS/X`, `X.app.dSYM` beside the app.
     case adjacentDSYM(into: String)
 
+    /// The architecture read from the binary's header goes into field `into`.
+    case architecture(into: String)
+
     /// The field this rule fills.
     public var targetKey: String {
         switch self {
-        case .parentDirectory(let key), .adjacentDSYM(let key): key
+        case .parentDirectory(let key), .adjacentDSYM(let key), .architecture(let key): key
         }
+    }
+
+    /// Whether the rule replaces a value already set. A picked binary's architecture always
+    /// wins over the picker's default, since the picker always holds some value.
+    var replacesExisting: Bool {
+        if case .architecture = self { return true }
+        return false
     }
 
     /// The value this rule derives from `path`, or nil when there is none on disk.
@@ -169,6 +179,10 @@ public enum ConnectionDerivation: Hashable, Sendable {
             return fm.fileExists(atPath: dir, isDirectory: &isDir) && isDir.boolValue ? dir : nil
         case .adjacentDSYM:
             return Self.dsymCandidates(for: url).map(\.path).first { fm.fileExists(atPath: $0) }
+        case .architecture:
+            guard let arch = BinaryInspector.inspect(path: url.path, fileManager: fm)?.architecture,
+                  arch != .unknown else { return nil }
+            return arch.rawValue
         }
     }
 
@@ -197,7 +211,7 @@ public enum ConnectionDerivation: Hashable, Sendable {
         var config = config
         for rule in rules {
             let current = config[rule.targetKey]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard overwrite || current.isEmpty, let value = rule.value(forPath: path, fileManager: fm) else { continue }
+            guard overwrite || current.isEmpty || rule.replacesExisting, let value = rule.value(forPath: path, fileManager: fm) else { continue }
             config[rule.targetKey] = .string(value)
         }
         return config
