@@ -139,7 +139,8 @@ public final class DebugStore {
         selectedFrameIndex = 0
         threads = []
         currentThreadID = nil
-        disassembly.reset()
+        // The backend applies the configured syntax at connect; the header must show the same.
+        disassembly.reset(syntax: config.disassemblySyntax)
         registers.reset()
         variables.reset()
         memory.reset()

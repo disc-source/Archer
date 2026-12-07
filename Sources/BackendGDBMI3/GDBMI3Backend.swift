@@ -385,9 +385,13 @@ public actor GDBMI3Backend: DebuggerBackend {
             await runTolerated("-gdb-set architecture \(target.architecture.rawValue)", level: .default)
         }
 
-        if target.architecture == .x86_64 || target.architecture == .x86_32 || target.architecture == .x86_16 {
-            await runTolerated("-gdb-set disassembly-flavor \(target.disassemblySyntax.rawValue)", level: .default)
-        }
+        // Always, not only for an x86 architecture setting: with `auto` (or a wrong one) the
+        // target can still turn out x86, e.g. QEMU, and gdb's own default is AT&T while the
+        // workspace shows the configured syntax. The flavor is global, so it holds whatever
+        // architecture is detected later. A gdb built without x86 support has no such setting.
+        let isX86 = [.x86_64, .x86_32, .x86_16].contains(target.architecture)
+        await runTolerated("-gdb-set disassembly-flavor \(target.disassemblySyntax.rawValue)",
+                           level: isX86 ? .default : .debug)
 
         if !gdb.symbolFilePath.isEmpty {
             try await loadSymbols(path: gdb.symbolFilePath, textOffset: gdb.symbolTextOffset)

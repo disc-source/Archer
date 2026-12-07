@@ -242,7 +242,9 @@ public final class DisassemblyStore {
         )
     }
 
-    func reset() {
+    /// Clears the listing for a new session whose backend was told to use `syntax`.
+    func reset(syntax: DisassemblySyntax) {
+        self.syntax = syntax
         cancelLoads()
         selectedAddress = nil
         section = nil

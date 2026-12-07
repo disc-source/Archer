@@ -199,9 +199,11 @@ final class FeatureStoresTests: XCTestCase {
         XCTAssertEqual(store.focusAddress, Address(0x500))
 
         store.highlight(token: "rax")
-        store.reset()
+        XCTAssertEqual(store.syntax, .intel)
+        store.reset(syntax: .att)
         XCTAssertNil(store.selectedAddress)
         XCTAssertNil(store.highlightedToken)
+        XCTAssertEqual(store.syntax, .att, "the header shows the syntax the backend was told")
     }
 
     // MARK: - Memory
