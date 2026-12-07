@@ -79,6 +79,32 @@ public struct BackendConnectionForm: View {
 
     @ViewBuilder
     private func control(for field: ConnectionField, inRow: Bool) -> some View {
+        if let refresh = field.refresh {
+            HStack(spacing: 6) {
+                baseControl(for: field, inRow: inRow)
+                refreshButton(refresh, for: field)
+            }
+        } else {
+            baseControl(for: field, inRow: inRow)
+        }
+    }
+
+    @ViewBuilder
+    private func refreshButton(_ refresh: ConnectionRefresh, for field: ConnectionField) -> some View {
+        switch refresh {
+        case .derivations:
+            Button {
+                config = ConnectionConfigEditor.applyingDerivations(of: field, in: config, overwrite: true)
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .buttonStyle(.borderless)
+            .help("Refresh the working directory and dSYM from this file")
+        }
+    }
+
+    @ViewBuilder
+    private func baseControl(for field: ConnectionField, inRow: Bool) -> some View {
         switch field.kind {
         case .text:
             TextField(field.label, text: stringBinding(field))
@@ -102,7 +128,8 @@ public struct BackendConnectionForm: View {
             }
         case .path(let spec):
             PathField(field.label, path: stringBinding(field), detected: detectedPaths[field.key] ?? [],
-                      browse: { pick(spec) })
+                      browse: { pick(spec) },
+                      onPicked: { config = ConnectionConfigEditor.applyingDerivations(of: field, in: config, overwrite: false) })
         }
     }
 
@@ -149,12 +176,16 @@ private struct PathField: View {
     @Binding var path: String
     let detected: [String]
     let browse: () -> String?
+    /// Runs after a path is chosen from Browse… or the Detected menu (not while typing).
+    let onPicked: () -> Void
 
-    init(_ title: String, path: Binding<String>, detected: [String] = [], browse: @escaping () -> String?) {
+    init(_ title: String, path: Binding<String>, detected: [String] = [], browse: @escaping () -> String?,
+         onPicked: @escaping () -> Void = {}) {
         self.title = title
         self._path = path
         self.detected = detected
         self.browse = browse
+        self.onPicked = onPicked
     }
 
     var body: some View {
@@ -164,13 +195,19 @@ private struct PathField: View {
             if !detected.isEmpty {
                 Menu("Detected") {
                     ForEach(detected, id: \.self) { candidate in
-                        Button(candidate) { path = candidate }
+                        Button(candidate) {
+                            path = candidate
+                            onPicked()
+                        }
                     }
                 }
                 .frame(width: 96)
             }
             Button("Browse…") {
-                if let chosen = browse() { path = chosen }
+                if let chosen = browse() {
+                    path = chosen
+                    onPicked()
+                }
             }
         }
     }

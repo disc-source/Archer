@@ -37,6 +37,17 @@ public enum ConnectionConfigEditor {
         config.backendID = id
         return config
     }
+
+    /// Fills the settings `field` derives from the path it holds (see `ConnectionDerivation`).
+    /// Only empty settings are filled unless `overwrite` is set.
+    public static func applyingDerivations(
+        of field: ConnectionField,
+        in config: TargetConnectionConfig,
+        overwrite: Bool
+    ) -> TargetConnectionConfig {
+        guard !field.derives.isEmpty else { return config }
+        return ConnectionDerivation.apply(field.derives, path: config.string(field), to: config, overwrite: overwrite)
+    }
 }
 
 /// Settings fields laid out on one form row.

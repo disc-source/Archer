@@ -63,7 +63,8 @@ public struct GDBConnectionSettings: Equatable, Sendable {
         public static let symbolFilePath = ConnectionField(
             key: "symbolFilePath", label: "ELF Symbol File (optional)",
             kind: .path(ConnectionPathSpec(browseTitle: "Select ELF Symbol File")),
-            defaultValue: .string("")
+            defaultValue: .string(""),
+            derives: [.parentDirectory(into: TargetConnectionConfig.CommonKey.workingDirectory)]
         )
         /// Hex load offset for the symbol file's .text; not shown in the form.
         public static let symbolTextOffset = ConnectionField(
@@ -78,7 +79,7 @@ public struct GDBConnectionSettings: Equatable, Sendable {
     /// The form, in display order.
     public static let fields: [ConnectionField] = [
         Field.transport, Field.gdbBinaryPath, Field.sshTarget, Field.host, Field.port,
-        Field.symbolFilePath, Field.architecture, .x86DisassemblySyntax, Field.useExtendedRemote,
+        Field.symbolFilePath, .workingDirectory(), Field.architecture, .x86DisassemblySyntax, Field.useExtendedRemote,
     ]
 
     public var transport: GDBTransport

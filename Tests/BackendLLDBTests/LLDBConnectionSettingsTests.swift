@@ -26,6 +26,12 @@ final class LLDBConnectionSettingsTests: XCTestCase {
         XCTAssertEqual(spec.selects, .directory)
         XCTAssertEqual(LLDBBackend.descriptor.iconName, "apple.terminal")
         XCTAssertTrue(LLDBBackend.descriptor.capabilities.contains(.debugSymbolLoading))
+        let exe = LLDBConnectionSettings.Field.executablePath
+        XCTAssertEqual(exe.refresh, .derivations)
+        XCTAssertEqual(exe.derives, [
+            .parentDirectory(into: TargetConnectionConfig.CommonKey.workingDirectory),
+            .adjacentDSYM(into: LLDBConnectionSettings.Field.dsymPath.key),
+        ])
     }
 
     func testDsymPathIsTrimmed() {

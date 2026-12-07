@@ -32,9 +32,11 @@ final class GDBConnectionSettingsTests: XCTestCase {
 
     func testFormFields() {
         XCTAssertEqual(GDBConnectionSettings.fields.map(\.key), [
-            "transport", "gdbBinaryPath", "sshTarget", "host", "port", "symbolFilePath",
+            "transport", "gdbBinaryPath", "sshTarget", "host", "port", "symbolFilePath", "workingDirectory",
             "architecture", "disassemblySyntax", "useExtendedRemote",
         ])
+        XCTAssertEqual(GDBConnectionSettings.Field.symbolFilePath.derives,
+                       [.parentDirectory(into: TargetConnectionConfig.CommonKey.workingDirectory)])
         XCTAssertTrue(GDBConnectionSettings.Field.port.sharesRow)
         XCTAssertEqual(GDBConnectionSettings.Field.sshTarget.visibleWhen,
                        ConnectionCondition("transport", isOneOf: [.string(GDBTransport.sshRemote.rawValue)]))

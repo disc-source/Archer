@@ -86,6 +86,74 @@ public struct ConnectionPathSpec: Hashable, Sendable {
     }
 }
 
+/// A setting a path field fills in from the path picked into it (e.g. the working directory).
+public enum ConnectionDerivation: Hashable, Sendable {
+    /// The folder containing the path goes into field `into`.
+    case parentDirectory(into: String)
+    /// A `.dSYM` bundle next to the path goes into field `into`: `<path>.dSYM`, or for
+    /// `X.app/Contents/MacOS/X`, `X.app.dSYM` beside the app.
+    case adjacentDSYM(into: String)
+
+    /// The field this rule fills.
+    public var targetKey: String {
+        switch self {
+        case .parentDirectory(let key), .adjacentDSYM(let key): key
+        }
+    }
+
+    /// The value this rule derives from `path`, or nil when there is none on disk.
+    public func value(forPath path: String, fileManager fm: FileManager = .default) -> String? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let url = URL(fileURLWithPath: trimmed).standardizedFileURL
+        switch self {
+        case .parentDirectory:
+            let dir = url.deletingLastPathComponent().path
+            var isDir: ObjCBool = false
+            return fm.fileExists(atPath: dir, isDirectory: &isDir) && isDir.boolValue ? dir : nil
+        case .adjacentDSYM:
+            return Self.dsymCandidates(for: url).map(\.path).first { fm.fileExists(atPath: $0) }
+        }
+    }
+
+    static func dsymCandidates(for url: URL) -> [URL] {
+        var candidates = [url.appendingPathExtension("dSYM")]
+        // X.app/Contents/MacOS/X → X.app.dSYM next to X.app
+        let macOS = url.deletingLastPathComponent()
+        let contents = macOS.deletingLastPathComponent()
+        let bundle = contents.deletingLastPathComponent()
+        if macOS.lastPathComponent == "MacOS", contents.lastPathComponent == "Contents",
+           !bundle.pathExtension.isEmpty {
+            candidates.append(bundle.appendingPathExtension("dSYM"))
+        }
+        return candidates
+    }
+
+    /// Applies `rules` for `path` to `config`. Fields that already hold a value are kept
+    /// unless `overwrite` is set; rules that find nothing leave their field alone.
+    public static func apply(
+        _ rules: [ConnectionDerivation],
+        path: String,
+        to config: TargetConnectionConfig,
+        overwrite: Bool,
+        fileManager fm: FileManager = .default
+    ) -> TargetConnectionConfig {
+        var config = config
+        for rule in rules {
+            let current = config[rule.targetKey]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard overwrite || current.isEmpty, let value = rule.value(forPath: path, fileManager: fm) else { continue }
+            config[rule.targetKey] = .string(value)
+        }
+        return config
+    }
+}
+
+/// What the small refresh button beside a field does.
+public enum ConnectionRefresh: Hashable, Sendable {
+    /// Re-run the field's `derives` rules, replacing values already set.
+    case derivations
+}
+
 /// Shows a field only while the setting `key` has one of `values`.
 public struct ConnectionCondition: Hashable, Sendable {
     public let key: String
@@ -121,6 +189,10 @@ public struct ConnectionField: Identifiable, Hashable, Sendable {
     public let sharesRow: Bool
     /// The command-line option, without the leading `--` (by default the key in kebab case).
     public let flag: String
+    /// Settings filled in from a path picked into this field.
+    public let derives: [ConnectionDerivation]
+    /// A refresh button shown after the field, if any.
+    public let refresh: ConnectionRefresh?
 
     public var id: String { key }
 
@@ -131,7 +203,9 @@ public struct ConnectionField: Identifiable, Hashable, Sendable {
         defaultValue: ConnectionValue,
         visibleWhen: ConnectionCondition? = nil,
         sharesRow: Bool = false,
-        flag: String? = nil
+        flag: String? = nil,
+        derives: [ConnectionDerivation] = [],
+        refresh: ConnectionRefresh? = nil
     ) {
         self.key = key
         self.label = label
@@ -140,6 +214,8 @@ public struct ConnectionField: Identifiable, Hashable, Sendable {
         self.visibleWhen = visibleWhen
         self.sharesRow = sharesRow
         self.flag = flag ?? Self.kebabCase(key)
+        self.derives = derives
+        self.refresh = refresh
     }
 
     /// `gdbBinaryPath` → `gdb-binary-path`, `fixtureID` → `fixture-id`.

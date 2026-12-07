@@ -28,7 +28,12 @@ public struct LLDBConnectionSettings: Equatable, Sendable {
         public static let executablePath = ConnectionField(
             key: "executablePath", label: "Mach-O Executable (e.g. /path/to/hello)",
             kind: .path(ConnectionPathSpec(browseTitle: "Select Mach-O Executable")),
-            defaultValue: .string("")
+            defaultValue: .string(""),
+            derives: [
+                .parentDirectory(into: TargetConnectionConfig.CommonKey.workingDirectory),
+                .adjacentDSYM(into: "dsymPath"),
+            ],
+            refresh: .derivations
         )
         public static let executableArgs = ConnectionField(
             key: "executableArgs", label: "Program Arguments (optional)", kind: .text, defaultValue: .string("")

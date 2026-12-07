@@ -105,4 +105,21 @@ final class ConnectionPresentationTests: XCTestCase {
         XCTAssertTrue(ConnectionControlsModel(status: .running, isTesting: false).canDisconnect)
         XCTAssertEqual(ConnectionControlsModel(status: .error("Timed out"), isTesting: false).errorMessage, "Timed out")
     }
+
+    func testApplyingDerivationsUsesTheFieldsPath() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("archer-form-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let exe = dir.appendingPathComponent("hello").path
+        FileManager.default.createFile(atPath: exe, contents: Data())
+
+        let field = ConnectionField(key: "exe", label: "Exe", kind: .text, defaultValue: .string(""),
+                                    derives: [.parentDirectory(into: TargetConnectionConfig.CommonKey.workingDirectory)])
+        let base = TargetConnectionConfig(workingDirectory: "/kept", settings: ["exe": .string(exe)])
+        XCTAssertEqual(ConnectionConfigEditor.applyingDerivations(of: field, in: base, overwrite: false).workingDirectory, "/kept")
+        let refreshed = ConnectionConfigEditor.applyingDerivations(of: field, in: base, overwrite: true)
+        XCTAssertEqual(refreshed.workingDirectory, URL(fileURLWithPath: exe).standardizedFileURL.deletingLastPathComponent().path)
+        // A field without rules leaves the config untouched.
+        XCTAssertEqual(ConnectionConfigEditor.applyingDerivations(of: host, in: base, overwrite: true), base)
+    }
 }
