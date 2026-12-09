@@ -115,6 +115,28 @@ final class SourceCanvasPresentationTests: XCTestCase {
 
     // MARK: - Canvas helpers
 
+    func testScrollTargetFollowsTheHighlightedOrPCLine() {
+        func model(path: String = "/src/kernel/main.c", pc: Int?, highlighted: Int?) -> SourceCanvasViewModel {
+            SourceCanvasViewModel.make(
+                activeFile: path, pcFile: pc == nil ? nil : path, lines: (1...40).map { "l\($0)" }, pcLine: pc,
+                highlightedLine: highlighted, breakpoints: [], disassembly: [], locals: [],
+                isPaused: true, activePC: nil, frameIndex: 0, threadID: nil)
+        }
+        let atStop = model(pc: 22, highlighted: 22)
+        // A new stop moves the PC.
+        XCTAssertEqual(SourceCanvasLayout.scrollTarget(from: model(pc: 9, highlighted: 9), to: atStop), 22)
+        // Selecting a caller frame moves only the highlight.
+        XCTAssertEqual(SourceCanvasLayout.scrollTarget(from: atStop, to: model(pc: 22, highlighted: 35)), 35)
+        // A stop without source: no PC line, the nearest caller highlighted.
+        XCTAssertEqual(SourceCanvasLayout.scrollTarget(from: atStop, to: model(pc: nil, highlighted: 9)), 9)
+        // A fresh view (empty model) scrolls to the line straight away.
+        XCTAssertEqual(SourceCanvasLayout.scrollTarget(
+            from: model(path: "", pc: nil, highlighted: nil), to: model(pc: nil, highlighted: 24)), 24)
+        // Nothing moved, or nothing to follow.
+        XCTAssertNil(SourceCanvasLayout.scrollTarget(from: atStop, to: atStop))
+        XCTAssertNil(SourceCanvasLayout.scrollTarget(from: atStop, to: model(pc: nil, highlighted: nil)))
+    }
+
     func testLayoutHelpers() {
         XCTAssertEqual(SourceCanvasLayout.gutterDigitCount(lineCount: 0), 3)
         XCTAssertEqual(SourceCanvasLayout.gutterDigitCount(lineCount: 999), 3)

@@ -283,6 +283,16 @@ extension SourceCanvasViewModel {
 
 /// Geometry rules for the canvas that do not depend on AppKit.
 enum SourceCanvasLayout {
+    /// Line to bring into view when the model changes from `old` to `new`: the highlighted line
+    /// (a selected frame or a synced instruction) or else the PC line, when either of them changed,
+    /// or when a different file is shown. Nil when nothing the view should follow has moved.
+    static func scrollTarget(from old: SourceCanvasViewModel, to new: SourceCanvasViewModel) -> Int? {
+        let moved = old.activeLine != new.activeLine || old.highlightedLine != new.highlightedLine
+            || old.document.path != new.document.path
+        guard moved, let line = new.highlightedLine ?? new.activeLine, line > 0 else { return nil }
+        return line
+    }
+
     /// Gutter is sized for at least 3 digits, growing for 4+/5+ digit files.
     static func gutterDigitCount(lineCount: Int) -> Int {
         max(3, String(max(1, lineCount)).count)

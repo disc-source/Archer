@@ -37,7 +37,7 @@ public struct SourceCanvasView: NSViewRepresentable {
 
     public func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let canvas = scrollView.documentView as? SourceNSView else { return }
-        let lineChanged = canvas.model.activeLine != model.activeLine
+        let scrollTarget = SourceCanvasLayout.scrollTarget(from: canvas.model, to: model)
         canvas.update(model: model)
         canvas.onAction = onAction
         canvas.evaluateHover = evaluateHover
@@ -47,7 +47,7 @@ public struct SourceCanvasView: NSViewRepresentable {
         canvas.frame = NSRect(x: 0, y: 0, width: minWidth, height: height)
         canvas.needsDisplay = true
 
-        if lineChanged, let line = model.activeLine, line > 0 {
+        if let line = scrollTarget {
             let targetY = CGFloat(line - 1) * canvas.rowHeight
             let visibleRect = scrollView.documentVisibleRect
             if targetY < visibleRect.minY + 40 || targetY > visibleRect.maxY - 60 {
