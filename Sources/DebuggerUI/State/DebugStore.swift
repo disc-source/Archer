@@ -567,6 +567,8 @@ public final class DebugStore {
             if let loc = primarySourceLoc ?? disasmLoc {
                 self.source.setPCLine(loc.line)
                 await self.source.load(location: loc, isActivePC: true)
+            } else if self.activePC != nil {
+                await self.source.showStopWithoutSource(nearest: self.stackFrames.lazy.compactMap(\.location).first)
             }
 
             if forceFull || self.source.availableFiles.isEmpty {

@@ -153,6 +153,18 @@ public final class SourceStore {
         highlightedLine = line
     }
 
+    /// For a stop in code without source (a system library, say): forgets the previous PC line, so
+    /// the pane no longer marks a line the program has left, and shows `nearest`, the innermost
+    /// caller that has source, highlighted but not marked as the PC.
+    func showStopWithoutSource(nearest: SourceLocation?) async {
+        activeLine = nil
+        pcFile = nil
+        highlightedLine = nil
+        guard let nearest else { return }
+        await load(location: nearest)
+        highlightedLine = nearest.line
+    }
+
     /// Clears everything for a new session; the connection's working directory becomes the first search root.
     func reset(for config: TargetConnectionConfig) async {
         await cache.clear()

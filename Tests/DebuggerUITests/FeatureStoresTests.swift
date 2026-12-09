@@ -337,4 +337,39 @@ final class FeatureStoresTests: XCTestCase {
         XCTAssertNil(source.activeFile)
         XCTAssertTrue(source.activeLines.isEmpty)
     }
+
+    /// Runs `body` on the main actor and spins the run loop until it finishes.
+    @MainActor
+    private func runToCompletion(_ body: @escaping @MainActor () async -> Void) {
+        var done = false
+        Task { @MainActor in await body(); done = true }
+        let deadline = Date().addingTimeInterval(2)
+        while !done && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.005)) }
+        XCTAssertTrue(done)
+    }
+
+    @MainActor
+    func testStopWithoutSourceForgetsThePCLineAndShowsTheNearestCaller() {
+        let source = SourceStore()
+        source.tabs = [OpenSourceTab(path: "/src/words.c", lines: (1...30).map { "line \($0)" })]
+        source.setPCLine(22)
+        runToCompletion {
+            await source.load(location: SourceLocation(file: "words.c", fullPath: "/src/words.c", line: 22), isActivePC: true)
+        }
+        XCTAssertEqual(source.pcFile, "/src/words.c")
+
+        // Stopped inside a library function called from line 9.
+        runToCompletion {
+            await source.showStopWithoutSource(nearest: SourceLocation(file: "words.c", fullPath: "/src/words.c", line: 9))
+        }
+        XCTAssertNil(source.activeLine)
+        XCTAssertNil(source.pcFile)
+        XCTAssertEqual(source.activeFile, "/src/words.c")
+        XCTAssertEqual(source.highlightedLine, 9)
+
+        // No frame with source at all: nothing is marked.
+        runToCompletion { await source.showStopWithoutSource(nearest: nil) }
+        XCTAssertNil(source.activeLine)
+        XCTAssertNil(source.highlightedLine)
+    }
 }
