@@ -746,6 +746,10 @@ public final class DebugStore {
 extension DebugStore: DebugSession {
     var registerValues: [RegisterValue] { registers.values }
     var topFrameLocation: SourceLocation? { stackFrames.first?.location }
+    /// Source location of the selected frame, the one the locals belong to.
+    public var selectedFrameLocation: SourceLocation? {
+        stackFrames.first { $0.level == selectedFrameIndex }?.location
+    }
     var referencedSourcePaths: [String] {
         stackFrames.compactMap { $0.location?.fullPath } + breakpoints.items.compactMap { $0.location?.fullPath }
     }

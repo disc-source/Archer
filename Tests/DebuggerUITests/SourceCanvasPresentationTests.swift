@@ -36,13 +36,41 @@ final class SourceCanvasPresentationTests: XCTestCase {
         XCTAssertEqual(SourceCanvasViewModel.breakpointLines(activeFile: nil, breakpoints: breakpoints, disassembly: disassembly), [])
     }
 
-    func testInlineValuesSummariseFirstThreeLocalsOnPCLine() {
+    func testInlineValuesSummariseFirstThreeLocals() {
         let locals = (1...4).map { VariableNode(id: "v\($0)", name: "v\($0)", typeName: "int", value: "\($0)") }
-        XCTAssertEqual(SourceCanvasViewModel.inlineValues(viewingPCFile: true, pcLine: 42, locals: locals),
-                       [42: "v1=1, v2=2, v3=3"])
-        XCTAssertEqual(SourceCanvasViewModel.inlineValues(viewingPCFile: false, pcLine: 42, locals: locals), [:])
-        XCTAssertEqual(SourceCanvasViewModel.inlineValues(viewingPCFile: true, pcLine: nil, locals: locals), [:])
-        XCTAssertEqual(SourceCanvasViewModel.inlineValues(viewingPCFile: true, pcLine: 42, locals: []), [:])
+        XCTAssertEqual(SourceCanvasViewModel.inlineValues(line: 42, locals: locals), [42: "v1=1, v2=2, v3=3"])
+        XCTAssertEqual(SourceCanvasViewModel.inlineValues(line: nil, locals: locals), [:])
+        XCTAssertEqual(SourceCanvasViewModel.inlineValues(line: 42, locals: []), [:])
+    }
+
+    func testLocalsLineFollowsTheSelectedFrame() {
+        let caller = SourceLocation(file: "kernel/main.c", fullPath: file, line: 24)
+        // A frame with a location: its line, but only in its own file.
+        XCTAssertEqual(SourceCanvasViewModel.localsLine(
+            activeFile: file, viewingPCFile: true, pcLine: 9, frameIndex: 1, frameLocation: caller), 24)
+        XCTAssertNil(SourceCanvasViewModel.localsLine(
+            activeFile: "/other.c", viewingPCFile: false, pcLine: 9, frameIndex: 1, frameLocation: caller))
+        XCTAssertNil(SourceCanvasViewModel.localsLine(
+            activeFile: nil, viewingPCFile: false, pcLine: 9, frameIndex: 1, frameLocation: caller))
+        // No location: the PC line, for the innermost frame only.
+        XCTAssertEqual(SourceCanvasViewModel.localsLine(
+            activeFile: file, viewingPCFile: true, pcLine: 9, frameIndex: 0, frameLocation: nil), 9)
+        XCTAssertNil(SourceCanvasViewModel.localsLine(
+            activeFile: file, viewingPCFile: false, pcLine: 9, frameIndex: 0, frameLocation: nil))
+        XCTAssertNil(SourceCanvasViewModel.localsLine(
+            activeFile: file, viewingPCFile: true, pcLine: 9, frameIndex: 1, frameLocation: nil))
+    }
+
+    func testCallerLocalsAreNotDrawnOnThePCLine() {
+        // Stopped on line 9 (in add), with the caller main selected: main's locals go on its line 24.
+        let lines = (1...30).map { "line \($0)" }
+        let model = SourceCanvasViewModel.make(
+            activeFile: file, pcFile: file, lines: lines, pcLine: 9, highlightedLine: 24, breakpoints: [],
+            disassembly: [], locals: [VariableNode(id: "i", name: "i", typeName: "int", value: "7")],
+            isPaused: true, activePC: nil, frameIndex: 1, threadID: nil,
+            frameLocation: SourceLocation(file: "kernel/main.c", fullPath: file, line: 24))
+        XCTAssertEqual(model.inlineAnnotations, [24: "   // i=7"])
+        XCTAssertEqual(model.activeLine, 9)
     }
 
     func testHoverContextKeyChangesWithStopContext() {

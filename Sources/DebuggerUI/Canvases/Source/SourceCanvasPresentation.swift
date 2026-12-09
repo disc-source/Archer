@@ -201,15 +201,18 @@ extension SourceCanvasViewModel {
         activePC: Address?,
         frameIndex: Int,
         threadID: String?,
+        frameLocation: SourceLocation? = nil,
         canAddWatch: Bool = true
     ) -> SourceCanvasViewModel {
         let viewingPC = isViewingPCFile(activeFile: activeFile, pcFile: pcFile)
+        let valuesLine = localsLine(activeFile: activeFile, viewingPCFile: viewingPC, pcLine: pcLine,
+                                    frameIndex: frameIndex, frameLocation: frameLocation)
         return SourceCanvasViewModel(
             document: SourceDocumentViewModel(path: activeFile ?? "", lines: lines),
             activeLine: viewingPC ? pcLine : nil,
             highlightedLine: highlightedLine,
             breakpointLines: breakpointLines(activeFile: activeFile, breakpoints: breakpoints, disassembly: disassembly),
-            inlineAnnotations: inlineValues(viewingPCFile: viewingPC, pcLine: pcLine, locals: locals).mapValues { "   // " + $0 },
+            inlineAnnotations: inlineValues(line: valuesLine, locals: locals).mapValues { "   // " + $0 },
             isHoverEnabled: isPaused,
             hoverContextKey: hoverContextKey(activePC: activePC, frameIndex: frameIndex, threadID: threadID,
                                              activeFile: activeFile, locals: locals),
@@ -249,11 +252,24 @@ extension SourceCanvasViewModel {
         return lines
     }
 
-    /// Up to three locals summarised on the PC line, e.g. `[42: "i=1, n=10, p=0x0"]`.
-    public static func inlineValues(viewingPCFile: Bool, pcLine: Int?, locals: [VariableNode]) -> [Int: String] {
-        guard viewingPCFile, let pcLine, !locals.isEmpty else { return [:] }
+    /// The line in `activeFile` that the locals belong to: the selected frame's line when its source
+    /// location is known (nil if that is in another file), otherwise the PC line for the innermost frame.
+    /// The locals are always the selected frame's, so they must never be drawn on another frame's line.
+    public static func localsLine(
+        activeFile: String?, viewingPCFile: Bool, pcLine: Int?, frameIndex: Int, frameLocation: SourceLocation?
+    ) -> Int? {
+        if let frameLocation {
+            guard let activeFile, frameLocation.matches(filePath: activeFile) else { return nil }
+            return frameLocation.line
+        }
+        return viewingPCFile && frameIndex == 0 ? pcLine : nil
+    }
+
+    /// Up to three locals summarised on `line`, e.g. `[42: "i=1, n=10, p=0x0"]`.
+    public static func inlineValues(line: Int?, locals: [VariableNode]) -> [Int: String] {
+        guard let line, !locals.isEmpty else { return [:] }
         let summary = locals.prefix(3).map { "\($0.name)=\($0.value)" }.joined(separator: ", ")
-        return [pcLine: summary]
+        return [line: summary]
     }
 
     public static func hoverContextKey(

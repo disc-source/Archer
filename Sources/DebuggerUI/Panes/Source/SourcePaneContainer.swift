@@ -30,6 +30,7 @@ public struct SourcePaneContainer: View {
                 activePC: store.activePC,
                 frameIndex: store.selectedFrameIndex,
                 threadID: store.currentThreadID,
+                frameLocation: store.selectedFrameLocation,
                 canLoadSymbols: store.capabilities.contains(.debugSymbolLoading)
             ),
             onAction: { store.handle($0) },

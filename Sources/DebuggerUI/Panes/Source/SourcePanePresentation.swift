@@ -132,12 +132,14 @@ public struct SourcePaneModel: Hashable, Sendable {
         activePC: Address? = nil,
         frameIndex: Int = 0,
         threadID: String? = nil,
+        frameLocation: SourceLocation? = nil,
         canLoadSymbols: Bool = false
     ) -> SourcePaneModel {
         let canvas = SourceCanvasViewModel.make(
             activeFile: activeFile, pcFile: pcFile, lines: activeLines, pcLine: activeLine,
             highlightedLine: highlightedLine, breakpoints: breakpoints, disassembly: disassembly, locals: locals,
-            isPaused: isPaused, activePC: activePC, frameIndex: frameIndex, threadID: threadID)
+            isPaused: isPaused, activePC: activePC, frameIndex: frameIndex, threadID: threadID,
+            frameLocation: frameLocation)
         return SourcePaneModel(
             header: .make(activeFile: activeFile, pcFile: pcFile, activeLine: activeLine),
             tabs: SourceTabModel.make(tabs: openTabs, activeFile: activeFile, pcFile: pcFile, breakpoints: breakpoints),
