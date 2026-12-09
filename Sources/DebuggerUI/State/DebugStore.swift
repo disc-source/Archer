@@ -568,7 +568,10 @@ public final class DebugStore {
                 self.source.setPCLine(loc.line)
                 await self.source.load(location: loc, isActivePC: true)
             } else if self.activePC != nil {
-                await self.source.showStopWithoutSource(nearest: self.stackFrames.lazy.compactMap(\.location).first)
+                // The selected frame's line if it has one (a refresh must not undo a frame selection),
+                // else the innermost caller with source.
+                await self.source.showStopWithoutSource(
+                    nearest: self.selectedFrameLocation ?? self.stackFrames.lazy.compactMap(\.location).first)
             }
 
             if forceFull || self.source.availableFiles.isEmpty {

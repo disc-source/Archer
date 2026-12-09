@@ -154,8 +154,8 @@ public final class SourceStore {
     }
 
     /// For a stop in code without source (a system library, say): forgets the previous PC line, so
-    /// the pane no longer marks a line the program has left, and shows `nearest`, the innermost
-    /// caller that has source, highlighted but not marked as the PC.
+    /// the pane no longer marks a line the program has left, and shows `nearest` (the selected
+    /// frame's line, or the innermost caller with source) highlighted but not marked as the PC.
     func showStopWithoutSource(nearest: SourceLocation?) async {
         activeLine = nil
         pcFile = nil
