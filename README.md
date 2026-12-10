@@ -63,6 +63,8 @@ scripts/run_lldb.sh .build/debug/hello --executable-args "a b" --no-stop-on-entr
 scripts/run_mock.sh x86 --syntax att
 ```
 
+To test against live debuggers rather than the mock backend, `TestAssets/` holds small C, C++, Rust and Swift programs for LLDB and freestanding aarch64/x86_64 kernels for QEMU, with scripts that build them and launch Archer connected: `TestAssets/debug_lldb.sh rust`, `TestAssets/debug_qemu.sh x86_64`. See [TestAssets/README.md](TestAssets/README.md).
+
 ## Logging
 
 Archer logs to macOS unified logging under the subsystem `dev.sahayaraj.archer`, with the categories `gdb`, `lldb`, `wire` (every message sent to or received from gdb / lldb-dap) and `session` (Archer's own messages: connection and fetch failures, failed actions, symbols loaded). Archer's own messages appear only here, never in the app's tabs. By default only `notice` and `error` messages are kept: session lifecycle, degraded behavior and failures. `info` (debugger stderr) and `debug` (tolerated failures, wire traffic) cost almost nothing until turned on.
